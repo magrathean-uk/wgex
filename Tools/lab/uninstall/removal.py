@@ -6,9 +6,9 @@
 
 Phases (run them in this order; each is one process, the guest keeps the baseline between them):
   setup                  plant the sentinels (a file beside the app container, a keychain item of another service)
-  import                 two saved tunnels with preshared keys and one draft; the store digests are saved as the baseline. For the
-                         keep path wgex-lab-default must already be saved: reinstall keep --continue connects it, and the
-                         store must still equal this baseline then
+  import                 two saved tunnels with preshared keys and one draft; the store digests are saved as the baseline.
+                         wgex-lab-default must already be saved, else the phase stops before it changes anything: reinstall
+                         keep --continue connects it, and the store must still equal this baseline then
   remove click|ax|purge  Settings > Service > Uninstall WGEX; confirm by a mouse click (click, purge) or by an accessibility
                          press with no click (ax); purge ticks "also remove profiles and settings". Then read launchd and the
                          background item list independently of the app's screen, Quit, and check the data
@@ -78,9 +78,9 @@ def steps(phase, variant=None, app=None, resume=False):
     purged = phase == "reinstall" and variant == "purge"
     table = dict(
         setup=[("plant", "plant the sentinel file beside the container and a keychain item of another service; read both back")],
-        **{"import": [("saved", "import two synthetic tunnels with preshared keys through the app; they connect nowhere"),
+        **{"import": [("fixture", f"{LAB_PROFILE} must already be saved, because the baseline of the keep path must hold it; else FAIL, nothing changed"),
+                      ("saved", "import two synthetic tunnels with preshared keys through the app; they connect nowhere"),
                       ("draft", "Create Empty Tunnel (name, address, Save): a draft with no peer"),
-                      ("fixture", f"keep path: {LAB_PROFILE} must already be saved, because the baseline must hold it"),
                       ("baseline", f"save the store digests as snapshot {BASELINE}; check two saved tunnels and one draft")]},
         remove=sheet + ([("purge", "tick Also remove profiles and settings; read the toggle back")] if variant == "purge" else [])
         + removal,
@@ -106,7 +106,7 @@ def steps(phase, variant=None, app=None, resume=False):
                 ("sentinel", "sentinels intact")],
         reinstall=([("service", "the service from the approval is running: one pf reference, one background item"),
                     ("fixture", f"{LAB_PROFILE} was imported after the purge, else NEEDS-OWNER and no connection") if purged else
-                    ("data", f"keep: digests equal the baseline, and {LAB_PROFILE} is saved, else FAIL and no connection"),
+                    ("data", f"keep: digests equal the baseline; {LAB_PROFILE} is saved, else no connection"),
                     ("connect", f"connect {LAB_PROFILE}; the lab peer's latest handshake is newer than the connect")] if resume else
                    [("install", f"just lab clean install {app or 'WGEX.app'} (same or newer build; --newer demands a higher build)"),
                     ("first", "open the app; for 30 s no job and no enabled item (no unexpected onboarding registration)"),
@@ -209,6 +209,8 @@ def run(phase, variant, args, lab, report):
                            "the keychain item could not be added (is the login keychain unlocked in the console session?)"))
         report.add(*L.guarded("sentinel", lambda: L.sentinel_checks(lab.fields("sentinel", "check"))))
     elif phase == "import":
+        if not rows.profile_id(LAB_PROFILE):
+            raise Stop(f"precondition: {LAB_PROFILE} is not saved and the baseline must hold it: {FIXTURE_IMPORT}, then rerun import")
         for name, block in SAVED:
             lab.import_tunnel(name, block)
         lab.create_draft(DRAFT)
@@ -321,8 +323,8 @@ def reinstall(lab, report, variant, args):
                                                           "then rerun: reinstall purge --continue"))
             return
         if not ident:
-            raise Stop(f"{LAB_PROFILE} is not saved; the keep path needs it before the baseline: {FIXTURE_IMPORT}, "
-                       "then start again from the import phase")
+            raise Stop(f"{LAB_PROFILE} is not saved, but it belongs in the baseline: delete the wgex-lab-keep-* tunnels in the app, "
+                       f"{FIXTURE_IMPORT}, then start again from import")
         epoch = lab.peer_clock()
         connected = lab.fields("connect", ident.upper(), "60")
         report.add(L.check("connected", connected.get("phase") == "active" and connected.get("ping") == "ok",

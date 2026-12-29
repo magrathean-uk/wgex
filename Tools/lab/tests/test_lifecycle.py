@@ -530,6 +530,12 @@ class ReinstallLab(FakeLab):
         super().guest(action, *args, **kw)
         return self.baseline if action == "snapshot" else ""
 
+    def import_tunnel(self, name, block, mtu=""):
+        self.log.add("import " + name)
+
+    def create_draft(self, name):
+        self.log.add("draft " + name)
+
     def watch_no_reregister(self, seconds, step=10):
         return L.service_view(services(job="absent", pid="none", pf=0, btm=[]))
 
@@ -592,11 +598,30 @@ class ReinstallFixtureTests(unittest.TestCase):
         late = ReinstallLab({A: OLD, B: DRAFT}, fixture=True, baseline={B: DRAFT})
         self.assertEqual(self.reinstall(late, "keep", resume=True)[1]["profileDocumentsUnchanged"]["status"], "FAIL")
 
-    def test_keep_without_the_fixture_fails_and_says_it_belongs_before_the_baseline(self):
+    def test_import_without_the_fixture_stops_before_it_creates_a_tunnel_or_a_baseline(self):
+        lab = ReinstallLab({}, fixture=False)
+        with self.assertRaises(KEEP.Stop) as stop:
+            KEEP.run("import", None, None, lab, L.Report(None, io.StringIO()))
+        self.assertIn(self.IMPORT, str(stop.exception))
+        self.assertLess(len(f"Stop: {stop.exception}"), 300)
+        self.assertEqual(lab.log.calls, ["stage"])
+
+    def test_import_with_the_fixture_saves_the_baseline_after_the_tunnels(self):
+        lab = ReinstallLab({A: OLD, B: DRAFT, A.replace("1", "2"): OLD}, fixture=True)
+        report = L.Report(None, io.StringIO())
+        KEEP.run("import", None, None, lab, report)
+        self.assertEqual(report.code(), 0)
+        self.assertEqual(lab.log.calls[1:5], ["import wgex-lab-keep-a", "import wgex-lab-keep-b", "draft wgex-lab-keep-draft",
+                                              "guest snapshot save"])
+
+    def test_keep_without_the_fixture_fails_and_names_a_restart_that_works(self):
         lab = ReinstallLab({B: DRAFT}, fixture=False)
         with self.assertRaises(KEEP.Stop) as stop:
             self.reinstall(lab, "keep", resume=True)
-        self.assertIn("before the baseline", str(stop.exception))
+        advice = str(stop.exception)
+        # The kept tunnels go first: import would create them a second time.
+        positions = [advice.index(part) for part in ("delete the wgex-lab-keep-* tunnels", self.IMPORT, "start again from import")]
+        self.assertEqual(positions, sorted(positions))
         self.assertLess(len(f"Stop: {stop.exception}"), 300)  # main() cuts the FAIL detail there
         self.assertFalse(any(call.startswith("guest connect") for call in lab.log.calls), lab.log.calls)
 
@@ -608,7 +633,7 @@ class ReinstallFixtureTests(unittest.TestCase):
         names_ = [name for name, _ in KEEP.steps("reinstall", "purge", resume=True)]
         self.assertLess(names_.index("fixture"), names_.index("connect"))
         phases = [name for name, _ in KEEP.steps("import")]
-        self.assertLess(phases.index("fixture"), phases.index("baseline"))
+        self.assertLess(phases.index("fixture"), phases.index("saved"))
         self.assertIn("must already be saved", plan("import"))
 
 
