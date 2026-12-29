@@ -10,7 +10,7 @@ import WGEXNEProvider
 /// Answers each resolve from a per-call script: pass, fail, park until released (ignoring cancellation), or find an
 /// address for the named peers only.
 private actor ScriptedResolver: ProviderEndpointResolving {
-    enum Step { case pass, fail, park, only([PublicKey]) }
+    enum Step { case pass, fail, park, only([PublicKey]), answer([PublicKey: Endpoint]) }
 
     private(set) var calls = 0
     private var script: [Int: Step] = [:]
@@ -37,22 +37,25 @@ private actor ScriptedResolver: ProviderEndpointResolving {
         calls += 1
         let call = calls
         switch script[call] ?? .pass {
-        case .pass, .only: return [:]
+        case .pass, .only, .answer: return [:]
         case .fail: throw TunnelError.backendUnavailable
         case .park: return try await withCheckedThrowingContinuation { parked[call] = $0 }
         }
     }
 
     func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
-        guard case let .only(keys)? = script[calls + 1] else {
+        let found: [PublicKey: Endpoint]
+        switch script[calls + 1] {
+        case let .only(keys)?:
+            found = Dictionary(uniqueKeysWithValues: profile.peers.filter { keys.contains($0.publicKey) }
+                .compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } })
+        case let .answer(endpoints)?:
+            found = endpoints
+        default:
             return try await EndpointResolution(endpoints: resolve(profile, interfaceIndex: interfaceIndex))
         }
         calls += 1
-        let found = profile.peers.filter { keys.contains($0.publicKey) }
-            .compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } }
-        return EndpointResolution(
-            endpoints: Dictionary(uniqueKeysWithValues: found), unresolved: Set(profile.peers.map(\.publicKey)).subtracting(keys),
-        )
+        return EndpointResolution(endpoints: found, unresolved: Set(profile.peers.map(\.publicKey)).subtracting(found.keys))
     }
 }
 
@@ -470,8 +473,12 @@ private struct ProviderPathRetryTests {
         try await h.start()
         await h.resolver.script(call: 2, .only([keys[0]]))
         await h.resolver.script(call: 3, .only([keys[0]]))
-        await h.resolver.script(call: 4, .only(keys))
+        // The retry finds the missing peer somewhere else than the profile says.
+        let first = try #require(profile.peers[0].endpoint)
+        let moved = try Endpoint("203.0.113.9:51820")
+        await h.resolver.script(call: 4, .answer([keys[0]: first, keys[1]: moved]))
         try await h.path(7)
+        #expect(await h.engine.endpointUpdates == [[keys[0]: first]])
         #expect(await h.count(one) == 1)
         #expect(await h.count(bump7) == 1)
         #expect(await h.count(.forceHandshake) == 1)
@@ -486,6 +493,7 @@ private struct ProviderPathRetryTests {
         await eventually { await h.count(.forceHandshakeWith(keys[1])) == 1 }
         #expect(await h.count(one) == 2)
         #expect(await h.count(.updateEndpoints(count: 2)) == 0)
+        #expect(await h.engine.endpointUpdates == [[keys[0]: first], [keys[1]: moved]])
         // The first peer's session and the sockets are left alone, and the tunnel does not say it is reconnecting.
         #expect(await h.count(.forceHandshakeWith(keys[0])) == 0)
         #expect(await h.count(.forceHandshake) == 1)

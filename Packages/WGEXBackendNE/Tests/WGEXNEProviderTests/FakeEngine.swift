@@ -43,6 +43,8 @@ public actor FakeEngine: EngineControlling {
 
     /// Calls received so far.
     public private(set) var calls: [Call] = []
+    /// The endpoints of each accepted update, kept apart from ``calls``.
+    public private(set) var endpointUpdates: [[PublicKey: Endpoint]] = []
     /// True between `up` and `down`.
     public private(set) var isUp = false
     /// True after `shutdown`.
@@ -91,6 +93,7 @@ public actor FakeEngine: EngineControlling {
     /// Records the update.
     public func updateEndpoints(_ updates: [PublicKey: Endpoint]) throws(EngineError) {
         try record(.updateEndpoints(count: updates.count), point: "updateEndpoints")
+        endpointUpdates.append(updates)
     }
 
     /// Marks the engine up.
