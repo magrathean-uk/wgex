@@ -48,6 +48,8 @@ package extension TunnelController {
         failed = finished || failed
         // A stop that was replaced leaves PostDown to the operation that finishes the teardown.
         try check(generation)
+        // Only the stop that still owns the generation forgets the endpoints: a late return must not clear the next tunnel's.
+        rotation.clearEndpoints()
         await runDownHooks(.postDown, budget: hookBudget); try check(generation)
         maintenanceState.retryAt = nil
         if !failed {
@@ -204,7 +206,6 @@ package extension TunnelController {
                 try await self.deletePendingSecrets(profileID, generation: generation)
             }
         } || failed
-        rotation.clearEndpoints()
         return failed
     }
 }

@@ -200,6 +200,30 @@ private struct ControllerEndpointTests {
         #expect(await StatusAssessment(status: harness.controller.status, platform: .mac).standing == .active)
     }
 
+    @Test
+    func `a stop that returns after its watchdog leaves the next tunnel's endpoints alone`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let controller = harness.controller, gate = StepGate(point: .createEngine)
+        let engine = try #require(await harness.ports.engine)
+        await engine.parkShutdown(using: gate)
+        let stop = Task {
+            _ = try? await controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+        }
+        await gate.wait()
+        let stale = await controller.operation
+        await controller.operationExpired(id: controller.operationID)
+        try await controller.reconcileAtStartup()
+        _ = try await harness.start()
+        let selected = await controller.selectedEndpoints
+        #expect(!selected.isEmpty)
+        await gate.release()
+        _ = await stale?.result
+        await stop.value
+        #expect(await controller.selectedEndpoints == selected)
+        harness.clock.advance(.seconds(10)); try await controller.tick()
+        #expect(await controller.selectedEndpoints != selected, "the silent server is still rotated")
+    }
+
     /// A tunnel with nothing to send would otherwise wait for its first traffic; one that has sent already shakes hands itself.
     @Test(arguments: [UInt64(0), 148])
     func `a start asks a server for a handshake only when nothing was sent to it yet`(sent: UInt64) async throws {
