@@ -8,8 +8,10 @@
 # Run as the console user, beside its helpers (guard.sh, ax-dump.applescript, arrow-keys.applescript). The supported way is the
 # clean-guest route (no SSH), which stages this script and the helpers, runs it and judges its output:
 #   just lab clean smoke --out DIR [--launches N] [--timeout SECONDS]
-# By hand over SSH, `just lab gui run` stages only the helpers in the guest's lab/gui directory. Copy this script there first,
-# from the repository root, and again after a restore, a reboot or a change to it:
+# By hand over SSH: the guest must accept it (on the clean guest `just lab clean ssh` sets it up, once per restored snapshot
+# that lacks it), and `just lab gui run` stages only the helpers in the guest's lab/gui directory. Copy this script there first,
+# from the repository root, and again after a restore, a reboot or a change to it. One SSH command ends after 600 s, about 40
+# launches: ask for fewer, or set WGEX_LAB_SSH_DEADLINE (at most 900).
 #   just lab ssh 'mkdir -p ~/lab/gui && cat >~/lab/gui/smoke-launch.sh' <Tools/lab/tart/guest/smoke-launch.sh
 #   just lab gui run bash /Users/<lab user>/lab/gui/smoke-launch.sh [LAUNCHES] [--timeout SECONDS]
 # Waits are element waits: the targeted AX walk of ax-dump.applescript is polled against a deadline, with no fixed sleeps.
