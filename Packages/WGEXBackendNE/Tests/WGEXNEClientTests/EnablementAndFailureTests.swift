@@ -204,6 +204,38 @@ private struct EnablementAndFailureTests {
         await client.shutdown()
     }
 
+    /// Refused, so that the tunnel stays as it was and only the request itself can end the earlier attempt.
+    @Test(arguments: [true, false])
+    func `a reason that comes after a stop or a removal was asked for is dropped`(removes: Bool) async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.scriptDisconnectReason(.timedOut)
+        await system.holdNextReason()
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .disconnected)
+        await system.waitUntilReasonHeld()
+        let idle = await updates.until { $0.phase == .idle }
+        #expect(idle != nil)
+        if removes {
+            await system.failRemove(.backendUnavailable)
+            await #expect(throws: TunnelError.backendUnavailable) { try await client.remove(first.id, purgeSecrets: false) }
+        } else {
+            await system.failStop(.backendUnavailable)
+            await #expect(throws: TunnelError.backendUnavailable) { try await client.stop(first.id) }
+        }
+        await system.releaseReason()
+        for _ in 0 ..< 200 {
+            await Task.yield()
+        }
+        var tail = Updates(client)
+        let current = await tail.until { _ in true }
+        #expect(current?.phase == .idle)
+        #expect(current?.recentEvents.contains { $0.kind == .failed(.timedOut) } == false)
+        await client.shutdown()
+    }
+
     @Test
     func `a newer start is never overwritten by the reason for the earlier failure`() async throws {
         let (first, _) = try Profiles.pair()

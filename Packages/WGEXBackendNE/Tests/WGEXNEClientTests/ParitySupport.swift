@@ -40,6 +40,7 @@ package actor ParitySystem: VPNManagerSystem {
     private var reload = ReloadOutcome.reply(.ok)
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
+    private var removeFailure: TunnelError?
     private var saveFailures = 0
     private var loadsBeforeFailure = 0
     private var loadFailures = 0
@@ -140,20 +141,6 @@ package actor ParitySystem: VPNManagerSystem {
         return reason
     }
 
-    /// The next question for a reason is answered with what is scripted now, but only on `releaseReason()`.
-    package func holdNextReason() {
-        holdsReason = true
-    }
-
-    package func waitUntilReasonHeld() async {
-        var iterator = reasonHeldSignal.stream.makeAsyncIterator()
-        _ = await iterator.next()
-    }
-
-    package func releaseReason() {
-        heldReason?.resume(); heldReason = nil
-    }
-
     /// On-demand or Settings brings the tunnel back up; it reads the saved record.
     package func reconnect(_ manager: UUID) {
         running[manager] = stored.first { $0.id == manager }
@@ -252,8 +239,12 @@ package actor ParitySystem: VPNManagerSystem {
         known.insert(record.id)
     }
 
-    package func remove(_ id: UUID) {
-        calls.append("remove"); stored.removeAll { $0.id == id }; known.remove(id)
+    package func remove(_ id: UUID) throws {
+        calls.append("remove")
+        if let removeFailure {
+            throw removeFailure
+        }
+        stored.removeAll { $0.id == id }; known.remove(id)
     }
 
     package func start(_ id: UUID, transport _: UUID?) throws {
@@ -324,6 +315,26 @@ package actor ParitySystem: VPNManagerSystem {
         case .statistics: return try ProviderCodec.encode(ProviderReply.statistics(Self.sample))
         default: return try ProviderCodec.encode(ProviderReply.error(.backendUnavailable))
         }
+    }
+}
+
+package extension ParitySystem {
+    /// The next question for a reason is answered with what is scripted now, but only on `releaseReason()`.
+    func holdNextReason() {
+        holdsReason = true
+    }
+
+    func waitUntilReasonHeld() async {
+        var iterator = reasonHeldSignal.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func releaseReason() {
+        heldReason?.resume(); heldReason = nil
+    }
+
+    func failRemove(_ error: TunnelError?) {
+        removeFailure = error
     }
 }
 
