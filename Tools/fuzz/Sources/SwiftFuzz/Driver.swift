@@ -62,7 +62,8 @@ private enum Driver {
                 name: "replay-\(file.name)",
                 operation: "replay",
                 bytes: file.bytes,
-                mustReject: file.name.contains("negative-control-accepted"),
+                // "-control-i" marks a secret control, whatever result it was saved under: a duplicate member hides from the oracle.
+                mustReject: file.name.contains("negative-control-accepted") || file.name.contains("-control-i"),
                 mustAccept: file.name.contains("positive-control-rejected"),
                 save: false,
             )
