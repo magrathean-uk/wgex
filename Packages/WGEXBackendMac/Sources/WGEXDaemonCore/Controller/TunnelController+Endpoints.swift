@@ -37,6 +37,11 @@ extension TunnelController {
     }
 
     private func refreshEndpoints(generation: Generation, retry: Bool) async throws {
+        // A retry waits for the slot first: that wait ignores cancellation, and `maintenance` would take whatever
+        // generation it finds afterwards. A stale or cancelled retry must not reach it.
+        if retry {
+            await drainLifecycle()
+        }
         try check(generation)
         do {
             try await maintenance { controller, epoch in

@@ -52,6 +52,47 @@ private struct ControllerEndpointTests {
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
     }
 
+    @Test(arguments: [true, false])
+    func `a due retry that waited for the slot does nothing once it is stale`(replaced: Bool) async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        await harness.ports.setAnswers(["192.0.2.1"])
+        _ = try await harness.start()
+        let controller = harness.controller
+        harness.clock.advance(.seconds(10)); try await controller.tick()
+        try await waitForCondition { harness.clock.pendingSleeps.contains(.seconds(5)) }
+        let parking = Parking()
+        let (parked, sink) = AsyncStream<Void>.makeStream()
+        let busy = Watched {
+            try await controller.maintenance { _, _ in await parking.park(cancellable: false) { sink.yield(()) } }
+        }
+        defer { busy.cancel(); parking.release() }
+        for await _ in parked {
+            break
+        }
+        harness.clock.advance(.seconds(5)) // The retry is due and waits behind the parked operation.
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        let restart: Watched<Generation>?
+        if replaced {
+            let before = await controller.currentGeneration
+            restart = Watched { try await harness.start() }
+            try await waitForCondition { await controller.currentGeneration != before }
+        } else {
+            restart = nil
+            await controller.stopLookingForPeers()
+        }
+        parking.release()
+        _ = try? await busy.outcome()
+        _ = try await restart?.outcome().get()
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        try await waitForCondition { await controller.operation == nil }
+        #expect(harness.trace.calls.filter { $0 == "resolver.resolve" }.count == (replaced ? 2 : 1))
+        _ = try await controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+    }
+
     @Test
     func `successful handshake cancels a pending all candidates retry`() async throws {
         let harness = try ControllerHarness(); try await harness.install()
