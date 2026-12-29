@@ -118,7 +118,7 @@ private struct StatusTruthTests {
         let deadline = ContinuousClock.now + .seconds(10)
         while await transport.requests.count < setup + 2, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
-            }
+        }
         #expect(await Array(transport.requests.dropFirst(setup)) == [.subscribeEvents(includeLogs: false), .status])
         await client.disconnect()
     }

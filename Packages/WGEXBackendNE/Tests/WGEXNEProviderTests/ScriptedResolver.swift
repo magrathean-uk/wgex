@@ -43,8 +43,10 @@ actor ScriptedResolver: ProviderEndpointResolving {
         let found: [PublicKey: Endpoint]
         switch script[calls + 1] {
         case let .only(keys)?:
-            found = Dictionary(uniqueKeysWithValues: profile.peers.filter { keys.contains($0.publicKey) }
-                .compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } })
+            found = Dictionary(
+                uniqueKeysWithValues: profile.peers.filter { keys.contains($0.publicKey) }
+                    .compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } },
+            )
         case let .answer(endpoints)?:
             found = endpoints
         default:

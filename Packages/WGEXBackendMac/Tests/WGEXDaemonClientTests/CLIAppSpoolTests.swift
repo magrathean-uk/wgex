@@ -66,7 +66,7 @@ private struct CLIAppSpoolTests {
             guard FileManager.default.fileExists(atPath: asked.path) else { return nil as Bool? }
             try Data("not json".utf8).write(to: url)
             return true
-        }, while: { () async -> Void in
+        }, while: { () async in
             await #expect(throws: CLIAppSpoolError.unreadableAnswer) {
                 try await spool.submit(request, wait: 5, poll: .milliseconds(10))
             }

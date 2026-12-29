@@ -297,11 +297,11 @@
             stopped.measuredAt = date
             model.receive(stopped, at: date)
             func expectOnlyBravoStarting() {
-            let rows = MacMenuPresentation(model: model).rows
-            #expect(rows.filter(\.checked).isEmpty)
-            #expect(rows.filter { $0.indentation == 1 }.map(\.title) == ["Activating \u{201C}Bravo\u{201D}…"])
-            #expect(!rows.contains { $0.title.hasPrefix("Download") || $0.title.hasPrefix("Handshake") })
-        }
+                let rows = MacMenuPresentation(model: model).rows
+                #expect(rows.filter(\.checked).isEmpty)
+                #expect(rows.filter { $0.indentation == 1 }.map(\.title) == ["Activating \u{201C}Bravo\u{201D}…"])
+                #expect(!rows.contains { $0.title.hasPrefix("Download") || $0.title.hasPrefix("Handshake") })
+            }
             expectOnlyBravoStarting()
             // A sample of the stopped tunnel that arrives late.
             try model.receiveStatistics(sample(of: a))

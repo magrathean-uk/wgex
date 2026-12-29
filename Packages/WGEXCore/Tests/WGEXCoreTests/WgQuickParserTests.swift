@@ -167,15 +167,14 @@ private struct WgQuickParserTests {
             "H4",
         ]
         let line = "\(vector.field) = \(vector.value)"
-        let text: String
-        if ["Address", "AllowedIPs", "PrivateKey", "PublicKey"].contains(vector.field) {
+        let text: String = if ["Address", "AllowedIPs", "PrivateKey", "PublicKey"].contains(vector.field) {
             // These four have a line in the minimal configuration, which the vector takes over.
-            text = try CodecFixtures.minimal().split(separator: "\n", omittingEmptySubsequences: false)
+            try CodecFixtures.minimal().split(separator: "\n", omittingEmptySubsequences: false)
                 .map { $0.hasPrefix("\(vector.field) = ") ? line : String($0) }.joined(separator: "\n")
         } else if interfaceFields.contains(vector.field) {
-            text = try CodecFixtures.minimal(interface: line)
+            try CodecFixtures.minimal(interface: line)
         } else {
-            text = try CodecFixtures.minimal(peer: line)
+            try CodecFixtures.minimal(peer: line)
         }
         var bytes = Array(text.utf8)
         if let code = vector.code {

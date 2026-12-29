@@ -62,9 +62,9 @@
                 // Asked from inside the look, so that the step is right and only the running look stands in the way.
                 if let looking {
                     #expect(looking.onboardingStep == .turnOffWireGuard && looking.migration.turnOffState == .checking)
-            looking.askToContinueAnyway()
-            #expect(!looking.migration.confirmingContinueAnyway)
-        }
+                    looking.askToContinueAnyway()
+                    #expect(!looking.migration.confirmingContinueAnyway)
+                }
                 return MigrationTestScan.scan(.tunnelActive, active: ["home"])
             }
             await looking.migration.checkWireGuard()

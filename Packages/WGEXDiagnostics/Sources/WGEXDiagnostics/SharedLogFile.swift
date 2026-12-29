@@ -26,7 +26,7 @@ public final class SharedLogFile: Sendable {
     /// The system call that takes the bytes; a test replaces it to fail a write as a full disk does.
     private let write: Write
 
-    internal typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+    typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
 
     public convenience init(
         directory: URL,
@@ -37,7 +37,7 @@ public final class SharedLogFile: Sendable {
         self.init(directory: directory, name: name, capBytes: capBytes, redactor: redactor) { Darwin.write($0, $1, $2) }
     }
 
-    internal init(
+    init(
         directory: URL,
         name: String = "wgex-shared.log",
         capBytes: Int = SharedLogFile.defaultCapBytes,
