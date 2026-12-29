@@ -40,6 +40,7 @@ class Guest(M08.Rows):
         self.fixture, self.conf, self.review, self.selected = "first", None, None, None
         self.up, self.accepts, self.deletes, self.misread = False, True, True, False
         self.tunnels, self.stored = {}, 0
+        self.asking, self.held = False, None  # the Keep File / Move to Trash sheet, and a file it holds back
         for name in others:
             self.store(name, "other", "")
 
@@ -50,7 +51,10 @@ class Guest(M08.Rows):
     # Session.
     def lab(self, *argv, check=True):
         if argv[:3] == ("gui", "run", "open"):
-            self.review = self.conf
+            if self.asking:
+                self.held = self.conf
+            else:
+                self.review = self.conf
         elif argv[:2] == ("gui", "keys"):
             self.selected = min(self.tunnels)
         return b""
@@ -91,6 +95,8 @@ class Guest(M08.Rows):
         return self.review is not None if identifier.startswith("wgex.importReview.") else True
 
     def shown(self, identifier):
+        if identifier == "wgex.importReview.keepFile":
+            return self.asking
         return identifier == "wgex.importReview.duplicate" and any(
             name == ROUTED or tunnel["fixture"] == self.review["fixture"] for name, tunnel in self.tunnels.items())
 
@@ -104,6 +110,9 @@ class Guest(M08.Rows):
         elif identifier == "wgex.importReview.importLabel" and self.accepts:
             # Keep Both, the sheet's default: a name already taken gets a number.
             self.store(ROUTED + " 2" if ROUTED in self.tunnels else ROUTED, **self.review)
+            self.review, self.asking = None, True
+        elif identifier == "wgex.importReview.keepFile" and self.asking:
+            self.asking, self.review, self.held = False, self.held, None
 
 
 class RoutedEndpointImportTests(unittest.TestCase):
