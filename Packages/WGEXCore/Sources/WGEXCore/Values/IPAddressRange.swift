@@ -59,13 +59,6 @@ public struct IPAddressRange: Codable, Sendable, Hashable, Comparable, CustomStr
         }
     }
 
-    package var ipv4Bounds: ClosedRange<UInt64>? {
-        guard !isIPv6 else { return nil }
-        let value = octets.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        let hostMask = (UInt64(1) << (32 - Int(networkPrefixLength))) - 1
-        return (value & ~hostMask) ... (value | hostMask)
-    }
-
     public var stringRepresentation: String {
         "\(address)/\(networkPrefixLength)"
     }
