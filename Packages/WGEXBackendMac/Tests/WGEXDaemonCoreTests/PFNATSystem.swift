@@ -56,10 +56,6 @@ package actor PFNATSystem: PacketFilterSystem {
         }
     }
 
-    package func seedState(_ line: String) {
-        states.append(line)
-    }
-
     /// `.fails` makes the en0 flush fail; `.leavesStates` makes every flush succeed without removing a state.
     package func flushOutcome(_ value: FlushOutcome) {
         flush = value
@@ -324,6 +320,10 @@ package actor PFNATSystem: PacketFilterSystem {
 
 /// M08-T19 additions: the state table, a journal probe at nat loads and the empty read-back fault.
 package extension PFNATSystem {
+    func seedState(_ line: String) {
+        states.append(line)
+    }
+
     var stateLines: [String] {
         states
     }

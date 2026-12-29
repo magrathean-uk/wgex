@@ -62,7 +62,7 @@ internal enum PortNATFixture {
     }
 }
 
-extension PFNATSystem {
+internal extension PFNATSystem {
     /// The blocking commits, from the first release on, that came while the daemon's reference was gone or pf was disabled.
     /// Loads before that release are left out: the replacement that comes before the first `-E` is in order.
     var blockingCommitsWithoutReference: [Int] {
