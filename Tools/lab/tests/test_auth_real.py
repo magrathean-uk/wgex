@@ -199,6 +199,27 @@ class WriteReport(unittest.TestCase):
         self.assertEqual((self.directory / "verdict.json").read_bytes(), AUTH.bounded(dict(row="AUTH-REAL", liveAcceptance=True)))
 
 
+class ReportAndScript(unittest.TestCase):
+    """Assertions that need no approval sheet or fill fixture."""
+
+    def test_report_destination(self):
+        self.assertEqual(AUTH.report_destination(True, None, "/r", "/b"), Path("/r").resolve())
+        self.assertEqual(AUTH.report_destination(False, "background-item approval: System Settings", "/r", "/b"), Path("/r").resolve())
+        self.assertEqual(AUTH.report_destination(False, None, "/r", "/b"), Path("/b/lab-verdict-failures").resolve())
+
+    def test_sheet_cancel_is_a_press_not_a_keystroke(self):
+        script = (LAB / "tart/guest/auth-real.sh").read_text()
+        block = script[script.index("  settings-sheet-cancel)"):script.index("  approval-log)")]
+        self.assertIn('perform action "AXPress" of last button of group 1 of sheet 1 of window 1', block)
+        self.assertNotIn("key code", block)
+        self.assertNotIn("keystroke", block)
+
+    def test_readme_names_the_console_step(self):
+        text = AUTH.readme(dict(guest="macos27-wgex", consoleStep="background-item approval: System Settings",
+                                approval=dict(sheetClosed=True), gaps=["row stopped: x"]))
+        self.assertIn("Console step: background-item approval: System Settings (sheet closed after cancel: true)", text)
+
+
 class ApprovalSheet(unittest.TestCase):
     """Live run 5: the background-item switch raised a password sheet on System Settings, not SecurityAgent."""
 
@@ -317,23 +338,6 @@ class ApprovalSheet(unittest.TestCase):
         self.approve(probe, "item=background-switch-WGEX was=1 pressed=no")
         self.assertEqual(probe.calls, [])
         self.assertIn(("gui", "activate", "WGEX"), probe.session.labs)
-
-    def test_report_destination(self):
-        self.assertEqual(AUTH.report_destination(True, None, "/r", "/b"), Path("/r").resolve())
-        self.assertEqual(AUTH.report_destination(False, "background-item approval: System Settings", "/r", "/b"), Path("/r").resolve())
-        self.assertEqual(AUTH.report_destination(False, None, "/r", "/b"), Path("/b/lab-verdict-failures").resolve())
-
-    def test_sheet_cancel_is_a_press_not_a_keystroke(self):
-        script = (LAB / "tart/guest/auth-real.sh").read_text()
-        block = script[script.index("  settings-sheet-cancel)"):script.index("  approval-log)")]
-        self.assertIn('perform action "AXPress" of last button of group 1 of sheet 1 of window 1', block)
-        self.assertNotIn("key code", block)
-        self.assertNotIn("keystroke", block)
-
-    def test_readme_names_the_console_step(self):
-        text = AUTH.readme(dict(guest="macos27-wgex", consoleStep="background-item approval: System Settings",
-                                approval=dict(sheetClosed=True), gaps=["row stopped: x"]))
-        self.assertIn("Console step: background-item approval: System Settings (sheet closed after cancel: true)", text)
 
 
 APPROVAL_LINE = ("2026-11-11 08:48:17.682 Df authd[202:1fbd] [com.apple.Authorization:authd] Validating shared credential admin "
