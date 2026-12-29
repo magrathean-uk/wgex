@@ -83,11 +83,10 @@ def record(profile="split", **change):
         **{"counters-1": f"peer handshake=1005 rx=900 tx=800 now=1020\nguest iface={TUN} ibytes=9000 obytes=8000"},
         **{"status-resolver": f"{RESOLVER_SET}\nstatus phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
         resolver="\n".join([
-            "== capture resolver en0",
+            "== capture resolver en0", *([] if dns or full else [query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5")]),
             f"== capture resolver {TUN}",
             *([query(110.0, DNS, QUERY_B)] if dns else [query(110.0, T.CHANGED_RESOLVER, QUERY_B)] if full else []),
             "== wg0 resolver", *([query(110.0, DNS, QUERY_B)] if dns else []),
-            *([] if dns or full else ["== capture resolver en0", query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5")]),
             f"dns-query name={QUERY_B}"]),
         after=snapshot())
     steps.update(change)
@@ -105,6 +104,13 @@ class PassingRecordsTests(unittest.TestCase):
             result = verdicts(profile)
             failing = {name: detail for name, (met, detail) in result.items() if not met}
             self.assertEqual(failing, {}, profile)
+
+    def test_a_window_names_each_interface_once_as_the_guest_does(self):
+        for profile in ("split", "full", "nodns", "nodns-split"):
+            for step, text in T.split_steps(record(profile)).items():
+                with self.subTest(profile=profile, step=step):
+                    headings = [line for line in text.splitlines() if line.startswith("== ")]
+                    self.assertEqual(len(headings), len(set(headings)), headings)
 
     def test_a_missing_step_is_a_failed_check_not_a_pass(self):
         broken = record("split").replace("@@ resolver\n", "@@ other\n")
@@ -164,6 +170,34 @@ class ObserverFailureTests(unittest.TestCase):
             self.assertFalse(any(result[name] for name in names), profile)
 
 
+class RepeatedBlockTests(unittest.TestCase):
+    """A second block of the same capture adds to the first: no packet that fails a check is lost to a later heading."""
+    PROBE = (T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
+
+    def test_a_packet_in_either_block_fails_its_check(self):
+        for profile, heading, line, name in (
+                ("full", "== capture up en0", query(101.0, SYSTEM, QUERY_A, "192.168.64.5"), "dnsNotOnPhysical"),
+                ("full", "== capture resolver en0", query(110.0, SYSTEM, QUERY_B, "192.168.64.5"), "resolverChangeNotOnPhysical"),
+                ("split", f"== capture up {TUN}", packet(100.0, ADDRESS, 4000, *self.PROBE), "splitNegativeControl"),
+                ("split", "== wg0 up", packet(100.0, ADDRESS, 4000, *self.PROBE), "splitNegativeControl"),
+                ("full", "== wg0 down", packet(50.0, ADDRESS, 4000, DNS, T.ECHO_PORT), "downFarEndSilent")):
+            text = record(profile)
+            self.assertEqual(text.count(heading + "\n"), 1, heading)
+            for order, blocks in (("first", f"{heading}\n{line}\n{heading}\n"), ("second", f"{heading}\n{heading}\n{line}\n")):
+                with self.subTest(heading=heading, packet=order):
+                    result = met(profile, text.replace(heading + "\n", blocks))
+                    self.assertEqual([check for check, ok in result.items() if not ok], [name])
+
+    def test_blocks_are_joined_in_the_order_of_the_record(self):
+        one, two = (packet(stamp, ADDRESS, 4000, *self.PROBE) for stamp in (1.0, 2.0))
+        guest, peer = T.captures(f"== capture up en0\n{one}\n== wg0 up\n{one}\n== capture up en0\n{two}\n== wg0 up\n{two}")
+        self.assertEqual([p["time"] for p in guest["en0"]], [1.0, 2.0])
+        self.assertEqual([p["time"] for p in peer], [1.0, 2.0])
+
+    def test_a_repeated_snapshot_section_still_replaces_the_earlier_one(self):
+        self.assertEqual(T.sections("== routes\nold\n== resolvers\nkept\n== routes\nnew"), {"routes": ["new"], "resolvers": ["kept"]})
+
+
 class BaselineTests(unittest.TestCase):
     def test_a_stale_handshake_or_flat_counters_fail(self):
         self.assertFalse(verdicts("split", **{"counters-1": "peer handshake=500 rx=900 tx=800 now=1020\nguest iface=utun5 ibytes=9000 obytes=8000"})["handshake"][0])
@@ -190,8 +224,8 @@ class BaselineTests(unittest.TestCase):
 class NegativeControlTests(unittest.TestCase):
     def test_a_split_probe_that_enters_the_tunnel_fails(self):
         probe = packet(100.0, ADDRESS, 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
-        text = record("split").replace("== wg0 up", f"== capture up {TUN}\n{probe}\n== wg0 up")
-        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", text).items)["splitNegativeControl"])
+        text = record("split").replace(f"== capture up {TUN}\n", f"== capture up {TUN}\n{probe}\n")
+        self.assertEqual([name for name, ok in met("split", text).items() if not ok], ["splitNegativeControl"])
 
     def test_a_full_probe_on_en0_instead_of_the_tunnel_fails(self):
         text = record("full").replace("== capture up en0", "== capture up en0\n" + packet(100.0, "192.168.64.5", 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT))
