@@ -129,7 +129,7 @@ shots_run() {
   }
   xcrun simctl shutdown "$udid" || true
   # The test skips when it is told neither the folder nor the device, and a skipped test passes.
-  [[ -n "$(find "$shots/$label" -name '*.png' -print -quit 2>/dev/null)" ]] || {
+  [[ -n "$(find "$shots/$label" -name '*.png' 2>/dev/null)" ]] || {
     echo "screenshots: the test passed without saving a picture for $label" >&2
     return 1
   }
