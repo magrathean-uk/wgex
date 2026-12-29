@@ -940,6 +940,12 @@ def redirects_stdout(segment):
     return any(match.group(1) != "/dev/null" for match in STDOUT_REDIRECT.finditer(segment))
 
 
+def discards_stdout(segment):
+    """True when the last redirection of stdout in the segment is to /dev/null."""
+    targets = STDOUT_REDIRECT.findall(OTHER_FD_REDIRECT.sub(" ", segment))
+    return targets[-1:] == ["/dev/null"]
+
+
 def path_operand_test(segment):
     """A function that says whether the word of segment starting at an index is a path and not a command: the operand of a
     named path consumer (PATH_CONSUMER) in the innermost command ($(...), (...) or backticks around the word start a command of
@@ -1063,7 +1069,7 @@ def xcodebuild_calls_without_filter(text):
                     continue
                 if XCODEBUILD_READ_ONLY.search(rest):
                     continue
-                if "-create-xcframework" in rest and ">/dev/null" in rest:
+                if "-create-xcframework" in rest and discards_stdout(segment):
                     continue
                 problems.append((number, line.strip()))
                 break
@@ -5781,7 +5787,11 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertEqual(xcodebuild_calls_without_filter('lab_mutate xcodebuild build \\\n  -scheme A 2>&1 |\n  xcodebuild_filter x\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter('x="$(xcodebuild -version)"\nxcodebuild -list -json\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter("xcodebuild build-for-testing -showBuildSettings >>f\n"), [])
-        self.assertEqual(xcodebuild_calls_without_filter('xcodebuild -create-xcframework "$@" -output o >/dev/null\n'), [])
+        for tail, unfiltered in ((">/dev/null", 0), ("> /dev/null", 0), ("1>/dev/null", 0), ("&>/dev/null", 0), (">/dev/null 2>&1", 0),
+                                 ("2>/dev/null", 1), ("2>/dev/null >build.log", 1), (">/dev/null >build.log", 1), ("", 1)):
+            with self.subTest(tail=tail):
+                call = f'xcodebuild -create-xcframework "$@" -output o {tail}\n'
+                self.assertEqual(len(xcodebuild_calls_without_filter(call)), unfiltered)
         self.assertEqual(xcodebuild_calls_without_filter("# xcodebuild build is described here\n"), [])
         for good in ('echo "run xcodebuild build"\n', "echo xcodebuild build next\n", 'echo "a; b"; xcodebuild -list\n',
                      'printf "; xcodebuild build\n"\n', "XCB=/usr/bin/xcodebuild\n", "XCB=xcodebuild\n",
