@@ -122,10 +122,10 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(any("RT-22 failed" in w for w in data["verdicts"]["mac"]["withheld"]))
 
     def test_waivers_with_reasons_alone_give_pass_with_waivers(self):
-        scopes = {"26": scope(UNINSTALL={"status": "waived", "reason": "owner: not on this build"})}
+        scopes = {"26": scope(UNINSTALL={"status": "waived", "reason": "  owner: not on this build "})}
         status, verdicts, data = self.verdicts(scopes=scopes)
         self.assertEqual((status, verdicts["mac"]), (0, "pass-with-waivers"))
-        self.assertIn("owner: not on this build", data["verdicts"]["mac"]["waived"][0])
+        self.assertEqual(data["verdicts"]["mac"]["waived"], ["macOS 26 row UNINSTALL: owner: not on this build"])
 
     def test_a_missing_macos_27_ledger_withholds_mac_without_being_a_fault(self):
         status, verdicts, data = self.verdicts(ledgers={"26": ledger("26")})
@@ -222,6 +222,22 @@ class Faults(unittest.TestCase):
         self.assertEqual(verdicts["experimental"]["verdict"], "invalid")
         _, text = self.fault(review=["licences=waived"])
         self.assertIn("review licences is waived without a reason", text)
+
+    def test_a_waiver_reason_that_is_not_text_invalidates_only_its_track(self):
+        unavailable = {"iphone": device("iphone", results={"C6": "not-available"}), "ipad": device("ipad")}
+        for reason in (None, 42, 0, True, ["owner: not on this build"], [], {"why": "no SIM"}, " \n"):
+            for name, message, kw in (
+                    ("mac", "row UNINSTALL is waived without a reason", {"scopes": {"26": scope(UNINSTALL={"status": "waived", "reason": reason})}}),
+                    ("mobile", "waiver iphone:C6 has no reason", {"devices": unavailable, "waivers": [{"id": "iphone:C6", "reason": reason}]})):
+                with self.subTest(track=name, reason=reason):
+                    verdicts, _ = self.fault(**kw)
+                    self.assertEqual({track: v["verdict"] for track, v in verdicts.items()},
+                                     dict({"mac": "pass", "mobile": "pass", "experimental": "pass"}, **{name: "invalid"}))
+                    self.assertIn(message, " ".join(verdicts[name]["problems"]))
+                    self.assertEqual((verdicts[name]["counts"]["waived"], verdicts[name]["waived"]), (0, []))
+                    status, _, text = Run(self, **kw).go(as_json=False)
+                    self.assertEqual((status, text.count("verdict: pass\n"), text.count("verdict: invalid")), (1, 2, 1))
+                    self.assertIn(message, text)
 
     def test_device_records_name_the_commit_or_a_prefix_of_it(self):
         status, data, _ = Run(self, devices={"iphone": device("iphone", sha="a" * 7), "ipad": device("ipad")}).go()
