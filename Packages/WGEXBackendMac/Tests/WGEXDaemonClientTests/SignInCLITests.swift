@@ -79,6 +79,19 @@ private struct SignInCLITests {
     }
 
     @Test
+    func `Lockdown is named also while the protection is unknown`() async throws {
+        let (service, _, _, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService())
+        var status = verified(.blocked, age: 21)
+        status.lockdownActive = true
+        await service.setStatus(status)
+        let result = await cli.run(["signin", "extend", "--json"])
+        #expect(result.exitCode == 10)
+        #expect(try fields(result)["error"] as? String == "lockdownOn")
+        await client.disconnect()
+    }
+
+    @Test
     func `extend asks the service once and a second ask is refused without reaching it`() async throws {
         let (service, _, _, client) = clientFixture()
         let cli = WGEXCLICore(client: client, service: IdleService())
@@ -244,6 +257,19 @@ private struct SignInCLITests {
         #expect(result.exitCode == 0)
         #expect(try fields(result)["result"] as? String == "extended")
         #expect(try fields(result)["open"] is NSNull)
+
+        await openWindow(service, extended: false)
+        await transport.queue([
+            .statusTelemetry(StatusTelemetry(status: service.status)), .statusTelemetry(StatusTelemetry(status: verified(
+                .unknown,
+                age: 1,
+            ))),
+        ], for: .status)
+        let text = await cli.run(["signin", "extend"])
+        // Nothing invites a second ask, which the service would refuse.
+        #expect(text == CLIResult(
+            exitCode: 0, output: "extended\nThe time left could not be read back. Run wgex signin status to see it.\n",
+        ))
         await client.disconnect()
     }
 

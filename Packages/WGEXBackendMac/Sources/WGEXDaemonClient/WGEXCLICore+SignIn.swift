@@ -94,9 +94,10 @@ extension WGEXCLICore {
     /// extension was used, or the service is too old to say. An absent flag never reads as "not yet extended": a service that
     /// old opens a window when asked to extend.
     private func signInRefusal(_ status: TunnelStatus, json: Bool) -> CLIResult? {
-        if Self.windowIsOpen(status) == nil { return unknownWindow(json: json) }
         guard case .captiveWindow = status.protection else {
+            // A setting, not a measurement: under Lockdown no window extends, whatever the protection reads.
             if status.lockdownActive == true { return lockdownRefusal(json: json) }
+            if Self.windowIsOpen(status) == nil { return unknownWindow(json: json) }
             return render(
                 ["error": "noSignInWindow"], json: json, text: "noSignInWindow: no sign-in window is open\n", code: Self.refusedCode,
             )
@@ -150,7 +151,9 @@ extension WGEXCLICore {
 
     private static func signInText(_ status: TunnelStatus) -> String {
         guard case let .captiveWindow(expires) = status.protection else {
-            return windowIsOpen(status) == nil ? unknownWindowMessage + "\n" : "no sign-in window is open\n"
+            // Only after an extension that was granted: asked for a second time it would be refused.
+            guard windowIsOpen(status) != nil else { return "The time left could not be read back. Run wgex signin status to see it.\n" }
+            return "no sign-in window is open\n"
         }
         let extended = switch status.captiveWindowExtended {
         case true?: "extended: yes"
