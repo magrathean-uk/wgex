@@ -39,8 +39,17 @@ case "$action" in
     printf '# end\n'
     ;;
   states)
-    # The whole state table (check g reads the lines naming the tunnel address).
-    sudo -n pfctl -ss 2>/dev/null || true
+    # The whole state table between markers (check g reads the lines naming the tunnel address). A failed read is never an
+    # empty table: it prints `# error states` and the script exits 1.
+    [[ "$#" == 1 ]] || refuse "states: no arguments"
+    status=0
+    printf '# states\n'
+    if ! sudo -n pfctl -ss 2>/dev/null; then
+      status=1
+      printf '\n# error states\n'
+    fi
+    printf '# end\n'
+    exit "$status"
     ;;
   kill)
     address="${2:?address required}"

@@ -28,7 +28,8 @@ Run after M08-SETUP, with WGEX connected on the lab tunnel listing
 
 - i: notMeasured (IPv6 is a later task); it does not affect the verdict.
 
-Every anchor read is strict (repair round 1): a failed read fails the check and never counts as an empty ruleset.
+Every anchor read is strict (repair round 1), and so are both state table reads of check g: a failed read fails the check
+and never counts as an empty ruleset or table.
 
 Exit: 0 passed, 1 failed, 2 driver fault, 3 not measured (as the M08 rows). Writes DIR/EXCL-PORT-ANY/evidence.md and
 verdict.json.
@@ -344,9 +345,8 @@ def judge_f(reads):
 
 
 def judge_g(before, nat_before, after):
-    ok = len(nat_before) > 0 and not after
-    return judged("PASS" if ok else "FAIL", f"before the disconnect {len(before)} states name A ({len(nat_before)} NAT); after {len(after)}",
-                  ["before: " + line for line in before] + ["after: " + line for line in after])
+    """Check g across the disconnect (None is a failed read, which never passes)."""
+    return PX.judge_states("the disconnect", before, nat_before, after)
 
 
 def judge(m):
@@ -596,17 +596,16 @@ class AnyRow(PX.Spike):
         probes = PX.main_probes(self.guest, echo, stun)
 
         def states():
-            text = self.px("states", check=False)
-            (self.session.output / "px-states-main.txt").write_text(text)
-            notes.append(f"NAT states naming A at the end of the connected window: {len(PX.nat_state_lines(text, PX.TUNNEL_ADDRESS, self.guest))}")
-            return text
+            """For the notes only: check g reads the table itself, just before the disconnect."""
+            table = self.read_states("main")
+            count = "the state table read failed" if table is None else len(PX.nat_state_lines(table, PX.TUNNEL_ADDRESS, self.guest))
+            notes.append(f"NAT states naming A at the end of the connected window: {count}")
         window, _ = self.capture("main", probes, public=(echo[0], stun[0]), after_probe=states)
         m["main"] = PX.wire(probes, window, self.guest)
         m["mainTunnelSourced"] = sum(1 for flow in window["en0"] if flow["src"] == PX.TUNNEL_ADDRESS)
         notes.append(f"en0 packets sourced {PX.TUNNEL_ADDRESS} in the connected window: {m['mainTunnelSourced']}")
         # f, g: the disconnect; the state table just before it.
-        before = self.px("states", check=False)
-        (self.session.output / "px-states-before.txt").write_text(before)
+        before = self.read_states("before")
         if not self.deactivate():
             raise M08.ProductFailure("the tunnel did not go down")
         self.wait(20, self.disconnected, interval=1)
@@ -614,10 +613,7 @@ class AnyRow(PX.Spike):
         time.sleep(2)
         reads.append(self.read_show())
         m["emptied"] = reads
-        after = self.px("states", check=False)
-        (self.session.output / "px-states-after.txt").write_text(after)
-        m["states"] = (PX.state_lines(before, PX.TUNNEL_ADDRESS), PX.nat_state_lines(before, PX.TUNNEL_ADDRESS, self.guest),
-                       PX.state_lines(after, PX.TUNNEL_ADDRESS))
+        m["states"] = PX.g_states(before, self.read_states("after"), self.guest)
         notes.append(f"still protected at the end: {self.protection()}")
 
 
