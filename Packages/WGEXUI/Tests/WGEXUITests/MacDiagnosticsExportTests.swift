@@ -181,17 +181,27 @@
             #expect(try Self.contents(target) == ["keep"])
         }
 
-        @Test func `a second export while one runs is ignored and the sheet can be reset`() async {
+        @Test func `a second export while one runs is ignored and the sheet can be reset`() async throws {
             let gate = Gate()
             let record = Recorder()
             let export = MacDiagnosticsExport(
-                fetch: { includeLogs in record.fetches.append(includeLogs); await gate.wait(); return Self.archive },
+                // Only the first fetch waits, so that a second one let through returns and is counted instead of hanging.
+                fetch: { includeLogs in
+                    record.fetches.append(includeLogs)
+                    if record.fetches.count == 1 { await gate.wait() }
+                    return Self.archive
+                },
                 chooseDestination: { _ in nil },
             )
             let first = Task { await export.export() }
-            while record.fetches.isEmpty {
+            for _ in 0 ..< 10000 where record.fetches.isEmpty {
                 await Task.yield()
             }
+            if record.fetches.isEmpty {
+                await gate.open()
+                await first.value
+            }
+            try #require(!record.fetches.isEmpty, "the export never fetched")
             #expect(export.isWorking)
             await export.export()
             #expect(record.fetches.count == 1)
