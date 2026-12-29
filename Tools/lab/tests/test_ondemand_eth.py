@@ -283,6 +283,34 @@ class CheckTests(unittest.TestCase):
         del value["profiles"][0]
         self.assertIn("armedLinkCycleObserved", failed(value))
 
+    def withdrawn_cycle(self, keep=lambda after_down: True, unknown=(1, 0)):
+        """The failed checks of a withdrawn cycle, en0 down at 100 and up at 120, sampled every 0.25 s from 98 to 163. `keep` picks
+        the samples by their time after en0 went down; those in the `unknown` range read protection unknown."""
+        times = [98 + step / 4 for step in range(261)]
+        samples = [[at, "idle", "unknown" if unknown[0] <= at - 100 <= unknown[1] else "blocked", 1] for at in times if keep(at - 100)]
+        return self.judge(samples)
+
+    def judge(self, samples):
+        final = observation()["onDemand"]["removedAfterEn0"]["status"]
+        return [item["name"] for item in OD.withdrawn_cycle_checks(dict(down=100, up=120, samples=samples), final, 20) if not item["met"]]
+
+    def test_the_withdrawn_cycle_needs_samples_through_the_loss_and_the_settling(self):
+        unproven = ["withdrawnRuleStaysDown", "withdrawnOnePfReference"]
+        self.assertEqual(self.judge([[131, "idle", "blocked", 1]]), unproven, "one later sample saw nothing of the cycle")
+        self.assertEqual(self.judge([]), unproven)
+        for name, keep in (("the outage", lambda at: not 0 <= at <= 20), ("the start of the outage", lambda at: not 0 <= at <= 6),
+                           ("part of the outage", lambda at: not 7 < at < 14), ("the return and settling", lambda at: not 19 < at < 30.5),
+                           ("part of the settling", lambda at: not 22 < at < 29), ("the time after settling", lambda at: not 31 < at < 60)):
+            self.assertEqual(self.withdrawn_cycle(keep), unproven, "no samples in " + name)
+
+    def test_a_well_sampled_withdrawn_cycle_may_read_unknown_only_until_it_has_settled(self):
+        self.assertEqual(self.withdrawn_cycle(), [])
+        self.assertEqual(self.withdrawn_cycle(unknown=(0, 30)), [])
+        self.assertEqual(self.withdrawn_cycle(lambda at: at % 5 == 0, unknown=(0, 30)), [], "holes of exactly the bound")
+        self.assertEqual(self.withdrawn_cycle(unknown=(0, 30.25)), ["withdrawnRuleStaysDown"])
+        self.assertEqual(self.withdrawn_cycle(unknown=(-1, 30)), ["withdrawnRuleStaysDown"])
+        self.assertEqual(self.withdrawn_cycle(lambda at: at <= 30), ["withdrawnRuleStaysDown"], "never seen after it settled")
+
 
 FULL4 = "00000000-0000-4000-8000-000000000001"
 TOGGLE = "wgex.main.onDemandToggle." + FULL4

@@ -19,6 +19,8 @@ START_PATTERN = r"[A-Za-z]{3} [A-Za-z]{3} [ 0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}
 LOSS_BOUND_SECONDS = 60
 # EN0-LOSS's own recovery bound: after en0 returns the daemon is back to its steady state within this many seconds.
 SETTLE_SECONDS = 10
+# The longest hole between samples of the withdrawn-rule cycle (one about every 0.25 s live), as POWER-WAKE's "never" checks allow.
+SAMPLE_GAP_SECONDS = 5
 
 
 def check(name, met, **evidence):
@@ -68,11 +70,20 @@ def en0_item(observation, phase):
     return items[0] if len(items) == 1 else None
 
 
+def longest_gap(times, start, end):
+    """The longest stretch of [start, end] without a sample, both edges included."""
+    points = [start, *sorted(at for at in times if start <= at <= end), end]
+    return max(later - earlier for earlier, later in zip(points, points[1:]))
+
+
 def withdrawn_cycle_checks(item, status_after, loss_seconds):
     """With the rule withdrawn under Lockdown an en0 loss and return must leave the tunnel down and blocked: no tunnel phase, never
     protected or unprotected, and blocked again within SETTLE_SECONDS of en0 returning. While the link is down the daemon may
     report protection `unknown` (it cannot verify a network that is not there; guest run, one reference held throughout), so a
-    sample from en0 down to SETTLE_SECONDS after it is up may read unknown; none outside that span may."""
+    sample from en0 down to SETTLE_SECONDS after it is up may read unknown; none outside that span may.
+
+    The state and the reference count are credited only when samples cover the cycle: at least one while the link is down, and no
+    hole over SAMPLE_GAP_SECONDS from en0 down through settling to the last sample."""
     if item is None:
         gap = "the withdrawn-rule en0 cycle was not observed"
         return [check(name, False, gap=gap) for name in ("withdrawnLinkCycled", "withdrawnRuleStaysDown", "withdrawnOnePfReference")]
@@ -80,17 +91,21 @@ def withdrawn_cycle_checks(item, status_after, loss_seconds):
     down, up = item.get("down"), item.get("up")
     cycled = finite(down) and finite(up) and 0 < up - down <= LOSS_BOUND_SECONDS and up - down >= loss_seconds - 1
     after_up = [s for s in samples if cycled and s[0] > up + SETTLE_SECONDS]
+    link_down = [s for s in samples if cycled and down <= s[0] <= up]
+    times = [s[0] for s in samples]
+    gap = longest_gap(times, down, max([up + SETTLE_SECONDS, *times])) if cycled else None
+    covered = cycled and bool(link_down) and gap <= SAMPLE_GAP_SECONDS
 
     def held(sample):
         inside = down <= sample[0] <= up + SETTLE_SECONDS
         return sample[1] == "idle" and (sample[2] == "blocked" or (inside and sample[2] == "unknown"))
-    steady = cycled and bool(samples) and all(held(s) for s in samples)
+    steady = covered and all(held(s) for s in samples)
     return [check("withdrawnLinkCycled", cycled, lossSeconds=(up - down) if cycled else None),
             check("withdrawnRuleStaysDown", steady and bool(after_up) and withdrawn(status_after, "blocked"),
-                  samples=len(samples), samplesAfterSettle=len(after_up),
+                  samples=len(samples), samplesWhileLinkDown=len(link_down), samplesAfterSettle=len(after_up), maxGapSeconds=gap,
                   notIdleBlocked=sum(not (s[1] == "idle" and s[2] == "blocked") for s in samples),
                   unknownWhileLinkDown=sum(s[2] == "unknown" and cycled and down <= s[0] <= up + SETTLE_SECONDS for s in samples)),
-            check("withdrawnOnePfReference", bool(samples) and sorted({s[3] for s in samples}) == [1],
+            check("withdrawnOnePfReference", covered and sorted({s[3] for s in samples}) == [1], maxGapSeconds=gap,
                   referenceCounts=sorted({s[3] for s in samples}))]
 
 
