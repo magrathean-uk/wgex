@@ -176,8 +176,12 @@ func (r *Resolved) Observe(ctx context.Context, resource ports.Resource) (ports.
 		} else {
 			out.Domains = append(out.Domains, d.Name)
 		}
-		// A default route without the root domain does not send every name here.
 		out.DefaultRoute = out.DefaultRoute || (s.DefaultRoute && d == Domain{Name: ".", RoutingOnly: true})
+	}
+	// A default route without the root domain is neither policy: the link takes part in default lookups, but does not get every
+	// name. No intent says that, so nothing is verified. The resource says that the link is still ours, for a recovery.
+	if s.DefaultRoute && !out.DefaultRoute {
+		return ports.ResolverIntent{Resource: resource}, contract.Failure{Code: contract.ProtectionUnknown}
 	}
 	return out, nil
 }

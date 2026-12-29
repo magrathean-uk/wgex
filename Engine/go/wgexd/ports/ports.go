@@ -60,6 +60,7 @@ type ResolverIntent struct {
 }
 type Resolver interface {
 	Apply(context.Context, ResolverIntent) error
+	// Observe answers ProtectionUnknown with only the Resource set when the resource is ours but in a state no intent describes.
 	Observe(context.Context, Resource) (ResolverIntent, error)
 	Remove(context.Context, Resource) error
 	ResolveUnderlay(context.Context, string) ([]netip.Addr, error)

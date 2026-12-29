@@ -173,9 +173,8 @@ func TestFullTunnelAddsRoutingRootBeforeDNS(t *testing.T) {
 		}
 		// Without the root domain the link no longer takes every name.
 		peer.links[7] = LinkState{Servers: intent.Servers, DefaultRoute: true}
-		if got, err = r.Observe(ctx, res); err != nil || got.DefaultRoute {
-			t.Fatalf("lost root domain reads as a default route: %+v %v", got, err)
-		}
+		_, err = r.Observe(ctx, res)
+		code(t, err, contract.ProtectionUnknown)
 	}
 	for _, step := range []string{"default", "domains"} {
 		peer := &fakePeer{links: map[int32]LinkState{}, fail: step}
@@ -184,5 +183,35 @@ func TestFullTunnelAddsRoutingRootBeforeDNS(t *testing.T) {
 		if len(peer.links[7].Servers) != 0 {
 			t.Fatalf("servers installed after %s failure", step)
 		}
+	}
+}
+
+func TestSplitLinkThatGainsTheDefaultRouteIsNotVerified(t *testing.T) {
+	ctx := context.Background()
+	res := resource("7", "link")
+	peer := &fakePeer{links: map[int32]LinkState{}}
+	r := NewResolved(peer, func(context.Context, ports.Resource, int32) (bool, error) { return true, nil })
+	split := ports.ResolverIntent{Resource: res, Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}, Domains: []string{"~corp.test"}}
+	if err := r.Apply(ctx, split); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Observe(ctx, res); err != nil || !reflect.DeepEqual(got, split) {
+		t.Fatalf("unchanged split link: %+v %v", got, err)
+	}
+	// Another program lets the link take part in default lookups; servers and domains stay as they were.
+	link := peer.links[7]
+	link.DefaultRoute = true
+	peer.links[7] = link
+	got, err := r.Observe(ctx, res)
+	code(t, err, contract.ProtectionUnknown)
+	if got.Resource != res {
+		t.Fatalf("a recovery cannot tell that the link is ours: %+v", got)
+	}
+	// The next apply sees the difference and puts it right.
+	if err := r.Apply(ctx, split); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Observe(ctx, res); err != nil || !reflect.DeepEqual(got, split) {
+		t.Fatalf("repaired split link: %+v %v", got, err)
 	}
 }

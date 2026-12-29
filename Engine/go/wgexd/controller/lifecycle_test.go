@@ -31,6 +31,8 @@ type lifecycleFake struct {
 	routes   ports.RouteIntent
 	resolver ports.ResolverIntent
 	engine   ports.TunnelInfo
+	// resolverErr is returned with resolver by its Observe.
+	resolverErr error
 }
 
 func (f *lifecycleFake) call(s string) error {
@@ -86,7 +88,7 @@ func (f fakeResolver) Apply(_ context.Context, v ports.ResolverIntent) error {
 	return f.call("resolver:apply")
 }
 func (f fakeResolver) Observe(context.Context, ports.Resource) (ports.ResolverIntent, error) {
-	return f.resolver, f.call("resolver:observe")
+	return f.resolver, errors.Join(f.resolverErr, f.call("resolver:observe"))
 }
 func (f fakeResolver) Remove(context.Context, ports.Resource) error                  { return f.call("resolver:remove") }
 func (f fakeResolver) ResolveUnderlay(context.Context, string) ([]netip.Addr, error) { panic("unused") }
