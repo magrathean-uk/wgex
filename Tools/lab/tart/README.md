@@ -260,14 +260,13 @@ guard and say why in the refusal.
   (more than 4096 daemon status lines, counted from the Lab daemon's own log
   lines), `section-oversize` (a pf section over 1 MiB), `low-space` (a 4 MiB disk
   image filled to the last block), `readonly` (a read-only image), `denied` (a
-  folder that refuses writes), `cancelled`, `save-log`. The guest unpacks the
+  folder that refuses writes), `cancelled`, `save-log`. A window that could not be
+  read completely is recorded as `unreadable`, never as `idle`. The guest unpacks the
   archive and compares it with the keys of the imported lab profiles without
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
-  no lab key to compare against fails. A window that could not be read completely
-  is recorded as `unreadable`, never as showing no message. `redaction-setup`
-  cannot be made from outside the product and fails by name. `--dry-run` prints
-  the plan only.
+  no lab key to compare against fails. `redaction-setup` cannot be made from
+  outside the product and fails by name. `--dry-run` prints the plan only.
 
 ### Procedures: one list
 
