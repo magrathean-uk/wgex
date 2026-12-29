@@ -487,6 +487,22 @@ private struct OnDemandSSIDAndRestartTests {
     }
 
     @Test
+    func `a cancelled settle timer leaves the scheduled table`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.wifiOrEthernet(.exceptSSIDs(["Home"]))), underlay: OnDemandRig.wifi)
+        rig.reporters.withLock { $0 = 3 }
+        try await rig.arm(); try await rig.settling()
+        for remaining in [2, 1] {
+            rig.reporters.withLock { $0 = remaining }
+            await rig.controller.wifiReporterLost()
+            try await rig.settling()
+        }
+        // Only the current timer stays, without the idle helper that would sweep the cancelled ones.
+        try await waitForCondition { await rig.controller.onDemand.scheduled.count == 1 }
+        await rig.report(.ssid("Home"))
+        try await waitForCondition { await rig.controller.onDemand.scheduled.isEmpty }
+    }
+
+    @Test
     func `a Location change each way starts and then stops under an exclude list`() async throws {
         let rig = try await OnDemandRig(.interfaces(.wifiOrEthernet(.exceptSSIDs(["Home"]))), underlay: OnDemandRig.wifi)
         rig.reporters.withLock { $0 = 1 }

@@ -197,7 +197,11 @@ internal extension TunnelController {
         let token = UUID()
         onDemand.settleToken = token
         let task = Task { [weak self, clock] in
-            do { try await clock.sleep(for: duration) } catch { return }
+            do { try await clock.sleep(for: duration) }
+            catch {
+                await self?.finishScheduled(token)
+                return
+            }
             await self?.settlingEnded(token, asked: asked)
         }
         onDemand.settleTask = task
