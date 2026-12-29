@@ -20,8 +20,11 @@ just test tools  # builds both guest helpers before the offline lab checks
 
 The self-test binds 127.0.0.1 and ::1 on ephemeral, unprivileged ports. It sends
 three rounds, 500 ms apart, and requires three DNS, HTTP, raw TCP and UDP receptions per
-family: 18 sent plus 18 received observations. The no-tunnel result is
-`unprotected`; that proves the harness record/receiver/verdict path, not a VPN.
+family: 24 sent plus 24 received observations. It fails if any of them is missing.
+`unprotected` is the state its record asks the verdict to judge. `verdict.py` on that
+record alone cannot confirm it: it takes receipts and coverage only from separate
+receiver records, so it answers `unknown` for incomplete evidence and exits 1. The
+self-test proves that markers reach a local listener, not a VPN.
 A local listener avoids starting the userspace WireGuard peer or handling keys.
 
 ## VM CLI
@@ -78,6 +81,18 @@ hashes, observations and externally assigned state windows. Windows are half-ope
 uncertainty outside measured windows. Generator windows start with
 `receiversComplete: false`. The lab coordinator merges receiver evidence. `verdict.py` computes coverage from per-binding listening intervals, matching configuration hashes and successful receiver controls. It ignores the legacy `receiversComplete` boolean; missing receivers, protocols, families or local socket failures mean `unknown`. Network timeout/connect failures can represent attempted blocked TCP probes.
 Do not infer completeness from the app's status or from silence.
+
+`leakprobe listen` writes what it received but no coverage intervals and no receiver
+controls, so its record cannot complete a verdict. The receiver records below come from
+`Tools/leakprobe/receiver.py`, which takes the generator's configuration:
+
+```sh
+python3 -I Tools/leakprobe/receiver.py --config probe.json --scope outside_tunnel \
+  --record lan-receiver.json --ready lan.ready --stop lan.stop
+```
+
+Run one for each scope, start the generator once the ready file exists, and create the
+stop file when it has finished.
 
 ```sh
 python3 -I Tools/lab/verdict.py generator.json \
