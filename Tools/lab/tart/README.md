@@ -323,10 +323,12 @@ step explicitly says to use the guest terminal or the wrapper directory.
 
    ```sh
    unset WGEX_LAB_USER WGEX_LAB_VM WGEX_LAB_SNAPSHOT_PREFIX
-   export WGEX_LAB_GUEST=legacy                  # user labuser
-   export WGEX_LAB_KEY="$HOME/.ssh/id_ed25519"   # or the private key you will authorise in step 2
+   export WGEX_LAB_GUEST=legacy
+   export WGEX_LAB_KEY="$HOME/.ssh/id_ed25519"
    ```
 
+   The guest's account is then `labuser`. If you will authorise another key in
+   step 2, give the path of its private half instead.
    Repeat this in every new shell that runs a lab command for this guest, the
    agent loop below included. Then either clone a macOS 26 guest you already have: in the wrapper
    directory, `./vm-tart clone SOURCE_VM macos26-wgex`, where `SOURCE_VM` is a

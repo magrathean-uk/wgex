@@ -230,7 +230,8 @@ run_ok 'host 26 accepted' env FAKE_HOST_VERSION=26.6.2 bash "$base/create.sh" --
 run_ok 'create without approval only plans' bash "$base/create.sh" --dry-run
 absent 'no implicit download or VM mutation' 'vm-tart (create|set|run)'
 # Provisioning reads only the lab's own known-hosts file, so the printed steps must fill it first.
-if [[ "$(rg -o 'just lab trust|bash Tools/lab/tart/provision\.sh' "$work/output")" == $'just lab trust\nbash Tools/lab/tart/provision.sh' ]]; then
+# Each command stands alone on its line: a pasted trailing comment reaches `trust` as arguments in zsh, and it refuses them.
+if [[ "$(rg -o '^  (just lab trust|bash Tools/lab/tart/provision\.sh)$' "$work/output")" == $'  just lab trust\n  bash Tools/lab/tart/provision.sh' ]]; then
   ok 'the printed steps pin the host key before provisioning'
 else bad 'the printed steps pin the host key before provisioning'; fi
 run_ok 'approved creation argv' bash "$base/create.sh" --dry-run --yes-download
