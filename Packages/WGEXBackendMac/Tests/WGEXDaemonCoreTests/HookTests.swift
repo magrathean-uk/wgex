@@ -416,10 +416,23 @@ private struct HookControllerTests {
         await gate.wait()
         let fenced = await harness.controller.currentGeneration
         #expect(await harness.controller.status.phase == .stopping(fenced, reason: .userRequested), "not connected while PreDown runs")
-        let second = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
-        while await harness.controller.currentGeneration == fenced {
-            await Task.yield()
+        let ended = Mutex(false)
+        let second = Task {
+            defer { ended.withLock { $0 = true } }
+            try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         }
+        // PreDown ignores cancellation, so the gate has to open however this wait ends.
+        do {
+            try await waitForCondition {
+                await harness.controller.currentGeneration != fenced || ended.withLock { $0 }
+            }
+        } catch {
+            await gate.release()
+            _ = await first.result
+            _ = await second.result
+            throw error
+        }
+        #expect(await harness.controller.currentGeneration != fenced, "the second stop ended without superseding the first")
         await gate.release()
         _ = try await second.value
         _ = await first.result
