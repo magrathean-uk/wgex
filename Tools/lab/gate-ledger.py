@@ -13,7 +13,8 @@
 The three evidence classes stay apart: `lab` (a Lab build in the guest), `signed-test` (a signed test build) and `release`
 (Release products, which must carry no Lab code); a ledger has one class and verify refuses a mix. A candidate is a full
 commit SHA that a remote branch contains (a stranger can fetch it); HEAD must equal it and tracked files must be clean at
-every step. Reports older than the ledger's begin are stale. A log that only built tests executed none. Private artefacts
+every step. Reports older than the ledger's begin are stale. A log that only built tests executed none. A suite recorded
+more than once verifies only if every record of it passed: after a failure, begin a new ledger. Private artefacts
 never enter the ledger: it holds names, exits, counts, versions and digests (12 hex).
 Exit: 0 recorded/verified, 1 refused or verification failed, 2 usage.
 """
@@ -217,7 +218,7 @@ def verify_problems(ledger, qualification=False, initial=None, required=()):
                                                                               if initial_digests.get(k) != final_digests.get(k))))
     for name in required:
         match = [item for item in ledger["tests"] if item["name"] == name]
-        if not match or match[0]["executed"] < 1 or match[0]["failed"]:
+        if not match or any(item["executed"] < 1 or item["failed"] for item in match):
             problems.append("hosted tests %s: not executed or failing" % name)
     if qualification:
         if ledger["omissions"]:

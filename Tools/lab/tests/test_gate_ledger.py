@@ -244,6 +244,19 @@ class LedgerTests(unittest.TestCase):
         self.git[("rev-parse", "HEAD")] = "9" * 40
         self.assertTrue(any("HEAD is not the candidate" in p for p in G.verify_problems(self.finished())))
 
+    def test_a_required_suite_with_a_failed_record_never_verifies_whatever_the_order(self):
+        passed, failed, empty = (dict(name="mac", executed=n, failed=f) for n, f in ((5, 0), (5, 1), (0, 0)))
+        initial = self.finished()
+        for label, records, accepted in (("pass then failure", [passed, failed], False), ("failure then pass", [failed, passed], False),
+                                         ("pass then empty", [passed, empty], False), ("empty then pass", [empty, passed], False),
+                                         ("two passes", [passed, passed], True),
+                                         ("another suite failed", [passed, dict(failed, name="other")], True)):
+            ledger = self.finished(began="2026-12-20T12:00:00+00:00", tests=records)
+            expected = [] if accepted else ["hosted tests mac: not executed or failing"]
+            for qualification in (False, True):
+                with self.subTest(label, qualification=qualification):
+                    self.assertEqual(G.verify_problems(ledger, qualification, initial if qualification else None, ("mac",)), expected)
+
     def test_qualification_repeats_the_whole_gate_on_the_same_candidate_with_no_omissions(self):
         initial = self.finished(began="2026-12-20T10:00:00+00:00", steps=[dict(name="build", exit=65), dict(name="test", exit=0)],
                                 omissions=[dict(name="advisory-db", reason="offline")])
