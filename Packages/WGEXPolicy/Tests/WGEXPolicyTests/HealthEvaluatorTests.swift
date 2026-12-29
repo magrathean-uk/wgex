@@ -22,8 +22,13 @@ private struct HealthEvaluatorTests {
     func `thirty minutes idle without keepalive remains idle without a probe`() {
         let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
         clock.advance(.seconds(1800))
-        #expect(evaluator.evaluate().level == .idle)
-        #expect(evaluator.evaluate().requests.isEmpty)
+        // An evaluation changes the probe state, so both facts are read from the first one.
+        let first = evaluator.evaluate()
+        #expect(first.level == .idle)
+        #expect(first.requests.isEmpty)
+        let again = evaluator.evaluate()
+        #expect(again.level == .idle)
+        #expect(again.requests.isEmpty)
     }
 
     @Test
