@@ -42,11 +42,24 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 digest12() { shasum -a 256 | cut -c1-12; }
 is_uuid() { [[ "$1" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; }
 
+# The names in directory $1, one per line. Fails when it cannot be listed or entered: a failed read is never an empty directory.
+entries() { [[ ! -d "$1" || -x "$1" ]] && ls -A "$1" 2>/dev/null; }
+
 # The profile store: per tunnel the document digest, the key references and their presence, the MTU and peer count that mark
-# a revision; then the journal counts and whether any key value appears in the journal.
+# a revision; then the journal counts and whether any key value appears in the journal. The container, its documents and its
+# key folder count as absent only when a listing of their parent does not name them; any read that fails ends the action with
+# an error (`|| return 1`, because pending-wait calls this where errexit does not apply).
 store() {
-  local file id uuid refs path count keydir b64 hex matches=0 mtu peers missing referenced lines
-  printf 'containerPresent=%s\n' "$([[ -d $container ]] && echo true || echo false)"
+  local file id uuid refs path count keydir b64 hex matches=0 mtu peers missing referenced lines names present=false
+  names="$(entries "$support")" || return 1
+  if grep -qxF -- "${container##*/}" <<<"$names"; then
+    present=true
+    names="$(entries "$container")" || return 1
+  else
+    names=
+  fi
+  if grep -qx profiles <<<"$names"; then entries "$container/profiles" >/dev/null || return 1; fi
+  printf 'containerPresent=%s\n' "$present"
   for file in "$container/profiles"/*.json; do
     [[ -f "$file" && ! -L "$file" ]] || continue
     if ! id="$(plutil -extract profile.id raw -o - "$file" 2>/dev/null)" || ! is_uuid "$id"; then
@@ -79,7 +92,10 @@ store() {
     printf 'keysReferenced.%s=%s\nkeysMissing.%s=%s\n' "$id" "$referenced" "$id" "$missing"
     printf 'keyRefs.%s=%s\n' "$id" "$(printf '%s' "$lines" | digest12)"
   done
-  count="$(find "$container/lab-secrets" -type f -name '*.key' 2>/dev/null | wc -l | tr -d ' ')"
+  count=0
+  if grep -qx lab-secrets <<<"$names"; then
+    count="$(find "$container/lab-secrets" -type f -name '*.key' 2>/dev/null | wc -l | tr -d ' ')" || return 1
+  fi
   printf 'labSecretFiles=%s\n' "$count"
   if [[ ! -e "$journal" ]]; then
     echo 'journal=absent'

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,89 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(names(changed), {"profileDocumentsUnchanged": "ok", "keyReferencesUnchanged": "FAIL"})
         gone = L.digests_unchanged(view(store({A: OLD, B: DRAFT})), view(store({A: OLD})))
         self.assertEqual(set(names(gone).values()), {"FAIL"})
+
+
+class GuestStoreTests(unittest.TestCase):
+    """The guest's own `store` action over a store in a temporary home. The guard is a stub; plutil refuses every document."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        self.stage, self.bin, self.support = root / "stage", root / "bin", root / "home/Library/Application Support"
+        for path in (self.stage, self.bin, self.support):
+            path.mkdir(parents=True)
+        self.container = self.support / "WGEX"
+        source = (LAB / "lifecycle/guest-lifecycle.sh").read_text()
+        home = 'home="/Users/$lab_user"\n'
+        self.assertEqual(source.count(home), 1)
+        self.script = self.stage / "guest-lifecycle.sh"
+        self.script.write_text(source.replace(home, f"home={shlex.quote(str(root / 'home'))}\n"))
+        (self.stage / "guard.sh").write_text("guest_guard() { :; }\nguest_lab_user() { id -un; }\n")
+        self.fake("plutil", "exit 1")
+
+    def fake(self, name, body):
+        (self.bin / name).write_text("#!/bin/bash\n" + body + "\n")
+        (self.bin / name).chmod(0o755)
+
+    def answer(self, *action):
+        env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        return subprocess.run(["bash", str(self.script), *(action or ("store",))], capture_output=True, text=True, timeout=60, env=env, check=False)
+
+    def purge(self):
+        done = self.answer()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return names(L.purge_checks(view(done.stdout)))
+
+    def test_an_absent_container_is_a_complete_empty_observation(self):
+        done = self.answer()
+        self.assertEqual((done.returncode, done.stdout), (0, "containerPresent=false\nlabSecretFiles=0\njournal=absent\njournalKeyMatches=0\n"), done.stderr)
+        self.assertEqual(set(self.purge().values()), {"ok"})
+        self.assertEqual(self.answer("snapshot", "save", "after-purge").stdout, "saved=1\n")
+
+    def test_what_survives_a_purge_fails(self):
+        self.container.mkdir()
+        self.assertEqual(self.purge(), {"containerRemoved": "FAIL", "noProfilesLeft": "ok", "noKeyFilesLeft": "ok"})
+        (self.container / "lab-secrets/a").mkdir(parents=True)
+        (self.container / "lab-secrets/a/b.key").write_text("synthetic")
+        self.assertEqual(self.purge(), {"containerRemoved": "FAIL", "noProfilesLeft": "ok", "noKeyFilesLeft": "FAIL"})
+        (self.container / "profiles").mkdir()
+        (self.container / "profiles/a.json").write_text("{}")
+        with self.assertRaises(L.Unreadable):
+            view(self.answer().stdout)
+
+    def test_a_file_in_place_of_the_container_fails(self):
+        self.container.write_text("")
+        self.assertEqual(self.purge()["containerRemoved"], "FAIL")
+
+    def refused(self):
+        done = self.answer()
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        with self.assertRaises(L.Unreadable):
+            view(done.stdout)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every directory")
+    def test_an_unreadable_directory_is_never_empty(self):
+        (self.container / "profiles").mkdir(parents=True)
+        keys = self.container / "lab-secrets/a"
+        keys.mkdir(parents=True)
+        (keys / "b.key").write_text("synthetic")
+        for path in (self.support, self.container, self.container / "profiles", keys.parent, keys):
+            # Neither, list only, enter only. Of a folder that can only be listed, find may still count the key file by its name.
+            for mode in (0o000, 0o100) if path == keys else (0o000, 0o400, 0o100):
+                with self.subTest(path=path.name, mode=oct(mode)):
+                    self.addCleanup(path.chmod, 0o700)
+                    path.chmod(mode)
+                    self.refused()
+                    path.chmod(0o700)
+
+    def test_a_failed_listing_or_search_is_never_empty(self):
+        self.fake("ls", "exit 1")
+        self.refused()
+        (self.bin / "ls").unlink()
+        (self.container / "lab-secrets").mkdir(parents=True)
+        self.fake("find", "exit 1")
+        self.refused()
 
 
 class SaveRecoveryTests(unittest.TestCase):
