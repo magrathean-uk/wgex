@@ -11,14 +11,17 @@ Steps below carry the same identifiers as the checklist in `Tools/device/templat
 On your Mac, from a clean checkout of the revision under test:
 
 ```sh
+export CLEAN_DEV_BUILDS="$HOME/wgex-builds"   # absolute, outside the checkout
 just device check           # team, bundle identifiers, entitlements; no device needed
-just device build           # development-signed build for a generic iOS device
+just device build           # development-signed Debug build for a generic iOS device
 just device list            # attached devices
 just device install <device>
 just device record --device iphone --out ~/wgex-acceptance
 ```
 
 Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`. It leaves a small build file beside the app with the revision, the state of the tree and a digest of the app. `just device install` refuses an app that this file does not describe, and `just device record` reads the revision from it, so the record names the build and not what you have checked out by then. A record made from a dirty tree says so.
+
+`just device build` runs `just build ios-device`, which builds Debug only: a simulator build or an App Store archive cannot take its place. It stops before compiling if `CLEAN_DEV_BUILDS` is not set or is relative, if `WGEX_BUILD_ROOT` sends the output outside it, or if the folder you set is inside the checkout or is the one that directly holds it. Keep both variables the same for `install` and `record`, or they look for the app in another place. `--dry-run` does not stop for a wrong folder, and the paths it then prints are wrong too. The [build guide](../build.md#iphone-and-ipad-builds) explains each refusal.
 
 A record belongs to one build. If you build again before the sitting is complete, resuming is refused: start a new record in another folder, or pass `--sha` with the recorded revision if the device still holds the old build. A new record whose revision you state by hand with `--sha` says that the tree was not checked, and the decision record does not accept it.
 
