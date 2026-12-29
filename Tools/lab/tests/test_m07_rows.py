@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -232,6 +233,39 @@ class FocusTests(unittest.TestCase):
         for marker in ('item 4 of argv is "focus"', '(first UI element of e whose role is "AXTextArea")',
                        'set value of attribute "AXFocused" of target to true'):
             self.assertIn(marker, script)
+
+
+class EditorProbeTests(unittest.TestCase):
+    """The EDIT-TEXT diagnostic reports a marker as present only when ax-find read contains=yes for it."""
+
+    def note(self, answer):
+        """The probe's note when ax-find answers each contains read with answer (an exception is raised instead)."""
+        shown = "ax-find=found\trole=AXScrollArea\tvalue=<omitted>\tenabled=true\tframe=1,2,3,4"
+
+        def lab(*args, check=True):
+            if "contains" not in args:
+                return shown.encode()
+            if isinstance(answer, Exception):
+                raise answer
+            return answer.replace("FOUND", shown).encode()
+
+        rows = M.Rows.__new__(M.Rows)
+        rows.session, rows.attempt, rows.notes = SimpleNamespace(stage="/stage", output=None, lab=lab), 1, []
+        rows.editor_probe("after Return")
+        self.assertEqual(len(rows.notes), 1)
+        self.assertIn("text view frame (1, 2, 3, 4)", rows.notes[0])
+        return rows.notes[0]
+
+    def test_yes_is_present(self):
+        self.assertIn("[Interface] True, MTU = 1380 True", self.note("FOUND\tcontains=yes"))
+
+    def test_a_found_element_without_the_text_is_not_present(self):
+        self.assertIn("[Interface] False, MTU = 1380 False", self.note("FOUND\tcontains=no"))
+
+    def test_a_missing_or_unreadable_answer_is_not_present(self):
+        for answer in ("ax-find=missing", "", "FOUND", "FOUND\tcontains=", "FOUND\tcontains=maybe", RuntimeError("no answer")):
+            with self.subTest(answer=answer):
+                self.assertIn("[Interface] False, MTU = 1380 False", self.note(answer))
 
 
 class ExportRestoreTests(unittest.TestCase):
