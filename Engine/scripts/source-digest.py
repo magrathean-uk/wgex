@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SLICES = {"macos", "ios", "tvos", "ios-simulator", "tvos-simulator"}
 ARTEFACTS = ("provenance.json", "provenance-test.json", "WGEXEngine.xcframework", "WGEXEngineTest.xcframework")
 OWN_BINARY = "Packages/WGEXEngine/Binary"
+# What each builder copies from Engine/go into a slice's include directory. Swift imports the module from these files.
+HEADERS = ("bridge/wgex.h", "bridge/module.modulemap")
+TEST_HEADERS = ("bridge/wgex.h", "testsupport/wgex_test.h", "testsupport/module.modulemap")
 
 
 class SourceDiscoveryError(ValueError):
@@ -126,6 +129,13 @@ def verify(root, binary, test_support, toolchain=None):
     libraries = info["AvailableLibraries"]
     if len(libraries) != len(expected):
         raise ValueError("XCFramework has the wrong slice count")
+
+    def refuse_link(path, identifier, what):
+        if path.is_symlink() or not path.resolve().is_relative_to(xcf.resolve()):
+            raise ArtefactLinkError(f"symlinked engine artefact {xcf.name}/{identifier} "
+                                    f"(the {what} is a link or resolves outside the XCFramework); "
+                                    f"remove the link and run '{'just engine-test' if test_support else 'just engine'}' "
+                                    "before building")
     seen = set()
     for library in libraries:
         platform = library["SupportedPlatform"]
@@ -133,16 +143,21 @@ def verify(root, binary, test_support, toolchain=None):
         if key in seen or key not in expected or library["SupportedArchitectures"] != ["arm64"]:
             raise ValueError("unexpected XCFramework slice")
         seen.add(key)
-        archive = xcf / library["LibraryIdentifier"] / library["LibraryPath"]
-        if archive.is_symlink() or not archive.resolve().is_relative_to(xcf.resolve()):
-            raise ArtefactLinkError(f"symlinked engine artefact {xcf.name}/{library['LibraryIdentifier']} "
-                                    "(the archive is a link or resolves outside the XCFramework); "
-                                    f"remove the link and run '{'just engine-test' if test_support else 'just engine'}' "
-                                    "before building")
+        identifier = library["LibraryIdentifier"]
+        archive = xcf / identifier / library["LibraryPath"]
+        refuse_link(archive, identifier, "archive")
         if hashlib.sha256(archive.read_bytes()).hexdigest() != data["slices"][key]["libwgex_sha256"]:
             raise ValueError("XCFramework archive checksum differs")
         if digest.encode() not in archive.read_bytes():
             raise ValueError("XCFramework build info lacks the source digest")
+        headers = xcf / identifier / library["HeadersPath"]
+        refuse_link(headers, identifier, "headers directory")
+        for name in TEST_HEADERS if test_support else HEADERS:
+            source = root / "Engine/go" / name
+            packaged = headers / source.name
+            refuse_link(packaged, identifier, source.name)
+            if not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
+                raise ValueError(f"XCFramework {identifier}/{source.name} is missing or differs from Engine/go/{name}")
     if seen != expected:
         raise ValueError("XCFramework slice coverage differs")
 

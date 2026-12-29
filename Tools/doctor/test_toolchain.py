@@ -168,17 +168,20 @@ else: print(name, version)
     def engine_fixture(self):
         """A tree whose real build-xcframework.sh runs with the toolchain preflight and the compile stubbed."""
         library = self.tree / "Engine/scripts/lib.sh"
-        # create_xcframework writes the slice archives and Info.plist that source-digest.py --verify reads.
+        # create_xcframework writes the slice archives, headers and Info.plist that source-digest.py --verify reads.
         assemble = (self.tree / "assemble.py")
         assemble.write_text("""import pathlib, plistlib, shutil, sys
 target, libraries = pathlib.Path(sys.argv[1]), []
-for archive in (pathlib.Path(a) for a in sys.argv[2:] if a.endswith("libwgex.a")):
-    name = archive.parent.name
+for library, archive, option, headers in zip(*[iter(sys.argv[2:])] * 4, strict=True):
+    if (library, option) != ("-library", "-headers"):
+        sys.exit("unexpected arguments")
+    name = pathlib.Path(archive).parent.name
     (target / name).mkdir(parents=True)
     shutil.copy(archive, target / name / "libwgex.a")
+    shutil.copytree(headers, target / name / "Headers")
     platform = name.split("-")[0]
-    entry = {"LibraryIdentifier": name, "LibraryPath": "libwgex.a", "SupportedPlatform": platform,
-             "SupportedArchitectures": ["arm64"]}
+    entry = {"LibraryIdentifier": name, "LibraryPath": "libwgex.a", "HeadersPath": "Headers",
+             "SupportedPlatform": platform, "SupportedArchitectures": ["arm64"]}
     if name.endswith("-simulator"):
         entry["SupportedPlatformVariant"] = "simulator"
     libraries.append(entry)
@@ -195,8 +198,8 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         verify = self.tree / "Engine/scripts/verify-slices.sh"
         verify.write_text("#!/bin/bash\nexit 0\n")
         verify.chmod(0o755)
-        for name, content in (("bridge/wgex.h", "fixture"), ("bridge/module.modulemap", "fixture"),
-                              ("testsupport/wgex_test.h", "fixture"), ("testsupport/module.modulemap", "fixture"),
+        for name, content in (("bridge/wgex.h", "header"), ("bridge/module.modulemap", "module"),
+                              ("testsupport/wgex_test.h", "test header"), ("testsupport/module.modulemap", "test module"),
                               ("engine/engine.go", 'const WireGuardCommit = "abcd"\n')):
             path = self.tree / "Engine/go" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -396,6 +399,37 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertRegex(self.support_provenance()["toolchain_sha256"], r"[0-9a-f]{64}")
         self.assertEqual(self.support_build(changed).returncode, 0)
         self.assertEqual(self.engine_builds(), 5, "the rebuild must be a one-off")
+
+    def test_engine_rebuilds_once_when_a_slice_lost_its_headers_or_module_map(self):
+        # The archives alone do not make an engine current: Swift imports the module from the packaged headers.
+        self.engine_fixture()
+        versions = self.versions | {"go": "go1.28.10", "xcode": "28.0"}
+        built = 0
+        for build, slices, name, damaged, files in (
+                (self.engine_build, 5, "WGEXEngine.xcframework", "ios-simulator", ("wgex.h", "module.modulemap")),
+                (self.support_build, 1, "WGEXEngineTest.xcframework", "macos", ("wgex.h", "wgex_test.h", "module.modulemap"))):
+            headers = self.tree / "Packages/WGEXEngine/Binary" / name / damaged / "Headers"
+
+            def run(expected, message):
+                result = build(versions)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.engine_builds(), expected, message)
+                return result.stdout
+
+            built += slices
+            run(built, "the first build must build")
+            whole = {path.name: path.read_bytes() for path in headers.iterdir()}
+            self.assertEqual(sorted(whole), sorted(files))
+            faults = [("no Headers directory", lambda: shutil.rmtree(headers))]
+            for file in files:
+                faults += [(f"no {file}", (headers / file).unlink), (f"stale {file}", lambda file=file: (headers / file).write_text("stale"))]
+            for label, damage in faults:
+                with self.subTest(xcframework=name, fault=label):
+                    damage()
+                    built += slices
+                    self.assertNotIn("using existing", run(built, "an incomplete slice must rebuild"))
+                    self.assertEqual({path.name: path.read_bytes() for path in headers.iterdir()}, whole)
+                    self.assertIn("using existing", run(built, "the rebuild must be a one-off"))
 
     def test_engine_cache_key_reads_the_whole_go_version_output(self):
         # Same go1.28.10 token, different found output (the platform): the key is the output, not the third word.

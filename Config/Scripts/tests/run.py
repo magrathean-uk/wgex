@@ -2670,9 +2670,24 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n")
+        # Every header and module map differs, so a check that compares with the wrong one fails.
+        for name in ("bridge/wgex.h", "bridge/module.modulemap", "testsupport/wgex_test.h", "testsupport/module.modulemap"):
+            path = root / "Engine/go" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"fixture {name}\n")
         (root / "Toolchain.lock").write_text('[go]\nversion="one"\n[xcode]\nversion="one"\n[homebrew]\npython3="one"\n')
         self.track_fixture(root)
         return root
+
+    def package_headers(self, root, slice_dir, test_support=False):
+        """Copies the headers and the module map that the builder packages with a slice; returns the HeadersPath."""
+        headers = slice_dir / "Headers"
+        headers.mkdir()
+        names = (("bridge/wgex.h", "testsupport/wgex_test.h", "testsupport/module.modulemap") if test_support
+                 else ("bridge/wgex.h", "bridge/module.modulemap"))
+        for name in names:
+            shutil.copy(root / "Engine/go" / name, headers)
+        return headers.name
 
     def digest(self, root, *args, env=None):
         environment = {key: value for key, value in os.environ.items()
@@ -2776,6 +2791,7 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
             archive.parent.mkdir(parents=True)
             archive.write_bytes(digest.encode() + platform.encode())
             library = dict(LibraryIdentifier=directory, LibraryPath="libwgex.a",
+                           HeadersPath=self.package_headers(root, archive.parent),
                            SupportedPlatform=platform.split("-")[0], SupportedArchitectures=["arm64"])
             if platform.endswith("-simulator"):
                 library["SupportedPlatformVariant"] = "simulator"
@@ -2882,7 +2898,7 @@ create_xcframework() { mkdir -p "$1"; }
         self.assert_stand_in_toolchain(built / "engine/slices/macos/provenance.json")
         self.assertEqual(shared.read_text(), "shared cache must survive")
         self.copy_source(ROOT / "Engine/scripts/build-test-support.sh", root / "Engine/scripts/build-test-support.sh")
-        (root / "Engine/go/testsupport").mkdir()
+        (root / "Engine/go/testsupport").mkdir(exist_ok=True)
         for name in ("wgex_test.h", "module.modulemap"):
             (root / "Engine/go/testsupport" / name).write_text("fixture")
         shared = self.work / "cache/wgex-deps/go-macos-wgextest/keep"
@@ -2916,7 +2932,7 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             (root / "Engine/go/bridge" / name).write_text("fixture")
         (root / "Engine/go/engine").mkdir()
         (root / "Engine/go/engine/engine.go").write_text('const WireGuardCommit = "abcd"\n')
-        (root / "Engine/go/testsupport").mkdir()
+        (root / "Engine/go/testsupport").mkdir(exist_ok=True)
         for name in ("wgex_test.h", "module.modulemap"):
             (root / "Engine/go/testsupport" / name).write_text("fixture")
         tools = self.engine_tool_stand_ins()
@@ -2974,6 +2990,7 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             archive.parent.mkdir(parents=True)
             archive.write_bytes(digest.encode() + platform.encode())
             library = dict(LibraryIdentifier=directory, LibraryPath="libwgex.a",
+                           HeadersPath=self.package_headers(root, archive.parent, test_support),
                            SupportedPlatform=platform.split("-")[0], SupportedArchitectures=["arm64"])
             if platform.endswith("-simulator"):
                 library["SupportedPlatformVariant"] = "simulator"
@@ -3289,6 +3306,74 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
         info.write_bytes(original)
         self.assertEqual(self.digest(root, "--verify", str(binary)).returncode, 0)
 
+    def test_digest_verification_needs_the_headers_and_module_map_of_every_slice(self):
+        """A slice without the files that Swift imports the engine module from, or with other ones, is never reused."""
+        root = self.digest_tree()
+        binary = root / "Packages/WGEXEngine/Binary"
+        binary.mkdir(parents=True)
+        self.make_engine_binary(root, binary)
+        self.make_engine_binary(root, binary, test_support=True)
+        production = ("macos", "ios", "tvos", "ios-simulator", "tvos-simulator")
+        for flags, name, platforms, files, other_map in (
+                ((), "WGEXEngine.xcframework", production, ("wgex.h", "module.modulemap"), "testsupport"),
+                (("--test-support",), "WGEXEngineTest.xcframework", ("macos",),
+                 ("wgex.h", "wgex_test.h", "module.modulemap"), "bridge")):
+            xcf = binary / name
+
+            def verify():
+                return self.digest(root, "--verify", str(binary), *flags)
+
+            def refused(expect):
+                result = verify()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expect, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+            self.assertEqual(verify().returncode, 0)
+            for platform in platforms:
+                headers = xcf / f"{platform}-arm64/Headers"
+                with self.subTest(xcframework=name, platform=platform, fault="no Headers directory"):
+                    headers.rename(self.work / "headers-aside")
+                    refused(f"XCFramework {platform}-arm64/wgex.h is missing or differs")
+                    # Another directory of the same XCFramework with the right files is still not this slice's own.
+                    shutil.copytree(self.work / "headers-aside", xcf / "other-headers")
+                    headers.symlink_to("../other-headers", target_is_directory=True)
+                    refused(f"symlinked engine artefact {name}/{platform}-arm64 (the headers directory is a link")
+                    headers.unlink()
+                    shutil.rmtree(xcf / "other-headers")
+                    (self.work / "headers-aside").rename(headers)
+                for file in files:
+                    packaged = headers / file
+                    content = packaged.read_bytes()
+                    with self.subTest(xcframework=name, platform=platform, file=file):
+                        packaged.unlink()
+                        refused(f"XCFramework {platform}-arm64/{file} is missing or differs")
+                        packaged.write_bytes(content + b"stale\n")
+                        refused(f"XCFramework {platform}-arm64/{file} is missing or differs")
+                        # The right bytes behind a link out of the XCFramework are refused like a linked archive.
+                        packaged.unlink()
+                        outside = self.work / "outside-header"
+                        outside.write_bytes(content)
+                        packaged.symlink_to(outside)
+                        refused(f"symlinked engine artefact {name}/{platform}-arm64 (the {file} is a link")
+                        packaged.unlink()
+                        packaged.write_bytes(content)
+                        self.assertEqual(verify().returncode, 0)
+            # The module map of the other variant names another module, so it does not count as this one's.
+            packaged = xcf / "macos-arm64/Headers/module.modulemap"
+            content = packaged.read_bytes()
+            shutil.copy(root / "Engine/go" / other_map / "module.modulemap", packaged)
+            refused("XCFramework macos-arm64/module.modulemap is missing or differs")
+            packaged.write_bytes(content)
+            info = xcf / "Info.plist"
+            original = info.read_bytes()
+            libraries = plistlib.loads(original)
+            del libraries["AvailableLibraries"][0]["HeadersPath"]
+            info.write_bytes(plistlib.dumps(libraries))
+            refused("HeadersPath")
+            info.write_bytes(original)
+            self.assertEqual(verify().returncode, 0)
+
     def test_doctor_fails_a_linked_engine_binary_directory_or_parent(self):
         """M1-28 F1 and F5 (D3): doctor refuses a link on Binary, Packages/WGEXEngine or Packages with the same fix text."""
         tree, engine_row = self.doctor_engine_fixture()
@@ -3351,7 +3436,8 @@ for position, argument in enumerate(args):
     identifier = name + "-arm64"
     (out / identifier).mkdir()
     shutil.copy(archive, out / identifier / "libwgex.a")
-    entry = {"LibraryIdentifier": identifier, "LibraryPath": "libwgex.a",
+    shutil.copytree(args[args.index("-headers", position) + 1], out / identifier / "Headers")
+    entry = {"LibraryIdentifier": identifier, "LibraryPath": "libwgex.a", "HeadersPath": "Headers",
              "SupportedPlatform": name.split("-")[0], "SupportedArchitectures": ["arm64"]}
     if name.endswith("-simulator"):
         entry["SupportedPlatformVariant"] = "simulator"
