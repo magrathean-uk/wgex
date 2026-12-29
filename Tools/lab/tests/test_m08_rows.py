@@ -456,6 +456,97 @@ def failed(checks):
     return {item["name"].split(":", 1)[1] for item in checks if not item["met"]}
 
 
+class LifecycleStatusTests(unittest.TestCase):
+    """EXCL-REPLACE-SWITCH reads the active profile and the exclusions from the whole `wgex status --json` document: the shared
+    Session.status returns only the phase and the protection. The guest and the clock are faked."""
+    FIRST, SECOND = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-00000000000a"
+    APPLIED = dict(notApplied=[], heldToIPv4=[], unresolved=[], resolved=[])
+
+    def rows(self, *documents):
+        """Rows whose guest answers each status read with the next document (the last one stays), or with raw bytes."""
+        answers = list(documents)
+
+        class Session:
+            nonce = "n"
+
+            def __init__(self):
+                self.commands = []
+
+            def status(self, budget=None):
+                return dict(phase="active", protection="protected")
+
+            def ssh(self, command, check=True, deadline=None):
+                self.commands.append(command)
+                if command != "wgex status --json":
+                    return b""
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                return answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+
+        class Rows(M.Rows):
+            def anchor(self, label):
+                return ANCHOR
+
+            def read(self, identifier):
+                return "1 exclusion"
+
+            def route(self, destination):
+                return observed()["routes"][destination]
+
+            def nothing(self, *args, **kwargs):
+                pass
+
+            open_app = select_named = traffic = nothing
+
+        rows = Rows(Session(), types.SimpleNamespace(CLI="wgex"), 1)
+        rows.guest, rows.ever = GUEST, set()
+        return rows
+
+    def document(self, **change):
+        return dict(phase="active", protection="protected", activeProfileID=self.SECOND.upper(), exclusions=self.APPLIED) | change
+
+    def switch(self, *documents):
+        """What switch_to returns, and the number of times it read the status."""
+        now = [0.0]
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+        rows = self.rows(*documents)
+        with unittest.mock.patch.object(M, "time", clock):
+            switched = rows.switch_to(self.SECOND)
+        self.assertEqual(rows.session.commands[0], f"wgex up {self.SECOND} --json")
+        return switched, len(rows.session.commands) - 1
+
+    def stage(self, document):
+        rows = self.rows(document)
+        rows.observe_stage("switch", M.SECOND_TUNNEL, 1, ["192.0.2.0/24"], True, M.SECOND_ADDRESS)
+        return failed(rows.checks), rows.evidence["switch"]
+
+    def test_the_requested_profile_ends_the_polling(self):
+        self.assertEqual(self.switch(self.document()), (True, 1))
+        self.assertEqual(self.switch(self.document(activeProfileID=self.FIRST), b"", self.document()), (True, 3))
+
+    def test_another_missing_or_unreadable_profile_is_no_switch(self):
+        unnamed = self.document()
+        del unnamed["activeProfileID"]
+        for answer in (self.document(activeProfileID=self.FIRST), self.document(activeProfileID=None), unnamed, b"", b"not json"):
+            with self.subTest(answer=answer):
+                switched, reads = self.switch(answer)
+                self.assertFalse(switched)
+                self.assertGreater(reads, 1, "it keeps asking until the time is up")
+
+    def test_the_exclusions_reach_the_stage_checks_and_the_evidence(self):
+        result, evidence = self.stage(self.document())
+        self.assertEqual(result, set())
+        self.assertEqual((evidence["protection"], evidence["statusExclusions"]), ("protected", self.APPLIED))
+        result, _ = self.stage(self.document(exclusions=dict(self.APPLIED, notApplied=["192.0.2.0/24"])))
+        self.assertEqual(result, {"statusLists"})
+
+    def test_a_stage_without_readable_exclusions_fails(self):
+        missing = self.document()
+        del missing["exclusions"]
+        for answer in (missing, self.document(exclusions=None), b"", b"not json"):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.stage(answer)[0], {"statusReadable"})
+
+
 class LifecycleTests(unittest.TestCase):
     """EXCL-REPLACE-SWITCH: what each step of the exclusion life cycle must show, and what no step may still show."""
 
@@ -551,97 +642,6 @@ class LifecycleTests(unittest.TestCase):
                 else:
                     with self.assertRaises(Refused):
                         M.environment(Parser())
-
-
-class LifecycleStatusTests(unittest.TestCase):
-    """EXCL-REPLACE-SWITCH reads the active profile and the exclusions from the whole `wgex status --json` document: the shared
-    Session.status returns only the phase and the protection. The guest and the clock are faked."""
-    FIRST, SECOND = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-00000000000a"
-    APPLIED = dict(notApplied=[], heldToIPv4=[], unresolved=[], resolved=[])
-
-    def rows(self, *documents):
-        """Rows whose guest answers each status read with the next document (the last one stays), or with raw bytes."""
-        answers = list(documents)
-
-        class Session:
-            nonce = "n"
-
-            def __init__(self):
-                self.commands = []
-
-            def status(self, budget=None):
-                return dict(phase="active", protection="protected")
-
-            def ssh(self, command, check=True, deadline=None):
-                self.commands.append(command)
-                if command != "wgex status --json":
-                    return b""
-                answer = answers.pop(0) if len(answers) > 1 else answers[0]
-                return answer if isinstance(answer, bytes) else json.dumps(answer).encode()
-
-        class Rows(M.Rows):
-            def anchor(self, label):
-                return ANCHOR
-
-            def read(self, identifier):
-                return "1 exclusion"
-
-            def route(self, destination):
-                return observed()["routes"][destination]
-
-            def nothing(self, *args, **kwargs):
-                pass
-
-            open_app = select_named = traffic = nothing
-
-        rows = Rows(Session(), types.SimpleNamespace(CLI="wgex"), 1)
-        rows.guest, rows.ever = GUEST, set()
-        return rows
-
-    def document(self, **change):
-        return dict(phase="active", protection="protected", activeProfileID=self.SECOND.upper(), exclusions=self.APPLIED) | change
-
-    def switch(self, *documents):
-        """What switch_to returns, and the number of times it read the status."""
-        now = [0.0]
-        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
-        rows = self.rows(*documents)
-        with unittest.mock.patch.object(M, "time", clock):
-            switched = rows.switch_to(self.SECOND)
-        self.assertEqual(rows.session.commands[0], f"wgex up {self.SECOND} --json")
-        return switched, len(rows.session.commands) - 1
-
-    def stage(self, document):
-        rows = self.rows(document)
-        rows.observe_stage("switch", M.SECOND_TUNNEL, 1, ["192.0.2.0/24"], True, M.SECOND_ADDRESS)
-        return failed(rows.checks), rows.evidence["switch"]
-
-    def test_the_requested_profile_ends_the_polling(self):
-        self.assertEqual(self.switch(self.document()), (True, 1))
-        self.assertEqual(self.switch(self.document(activeProfileID=self.FIRST), b"", self.document()), (True, 3))
-
-    def test_another_missing_or_unreadable_profile_is_no_switch(self):
-        unnamed = self.document()
-        del unnamed["activeProfileID"]
-        for answer in (self.document(activeProfileID=self.FIRST), self.document(activeProfileID=None), unnamed, b"", b"not json"):
-            with self.subTest(answer=answer):
-                switched, reads = self.switch(answer)
-                self.assertFalse(switched)
-                self.assertGreater(reads, 1, "it keeps asking until the time is up")
-
-    def test_the_exclusions_reach_the_stage_checks_and_the_evidence(self):
-        result, evidence = self.stage(self.document())
-        self.assertEqual(result, set())
-        self.assertEqual((evidence["protection"], evidence["statusExclusions"]), ("protected", self.APPLIED))
-        result, _ = self.stage(self.document(exclusions=dict(self.APPLIED, notApplied=["192.0.2.0/24"])))
-        self.assertEqual(result, {"statusLists"})
-
-    def test_a_stage_without_readable_exclusions_fails(self):
-        missing = self.document()
-        del missing["exclusions"]
-        for answer in (missing, self.document(exclusions=None), b"", b"not json"):
-            with self.subTest(answer=answer):
-                self.assertEqual(self.stage(answer)[0], {"statusReadable"})
 
 
 class SittingBlockedIPv6Tests(unittest.TestCase):
