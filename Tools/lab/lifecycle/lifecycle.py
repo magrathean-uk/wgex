@@ -362,9 +362,11 @@ def listed_check(view, listed):
 
 
 def interruption_landed(fields):
-    """The kill came after the service step and before the app-data step: killed, and the container was still there."""
+    """The kill came after the service step and before the app-data step: the watcher confirmed the kill (killed=1, see
+    interrupt_watch in guest-lifecycle.sh), and the container was still there once the app was gone."""
     return check("interruptedBetweenSteps", fields.get("killed") == "1" and fields.get("containerPresent") == "true",
-                 f"killed={fields.get('killed')} containerPresent={fields.get('containerPresent')}; the watcher missed the window, rerun")
+                 f"killed={fields.get('killed')} containerPresent={fields.get('containerPresent')} reason={fields.get('reason')}; "
+                 "the interruption did not land between the steps, rerun")
 
 
 def newer_check(installed, staged):

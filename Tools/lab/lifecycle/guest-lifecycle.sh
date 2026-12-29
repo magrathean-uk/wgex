@@ -117,19 +117,25 @@ store() {
   printf 'journalKeyMatches=%s\n' "$matches"
 }
 
+# launchd's answer about the daemon's job: 113 is its own "no such service"; any other failure (sudo, launchd) is unknown.
+job_state() {
+  local rc=0
+  sudo -n launchctl print "system/$1" >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0) echo present ;; 113) echo absent ;; *) echo unknown ;; esac
+}
+
 # launchd, the daemon, the pf reference count (the same reduction the update row uses: gap-status.pl) and the background
 # item lines, trimmed to what the host's parser needs. A failed read prints no value.
 services() {
-  local name rc pid pid_rc refs dump
+  local name job pid pid_rc refs dump
   name="$(label)"
   printf 'label=%s\n' "$name"
+  job="$(job_state "$name")"
   set +e
-  sudo -n launchctl print "system/$name" >/dev/null 2>&1
-  rc=$?
   pid="$(pgrep -o -x WGEXDaemon)"
   pid_rc=$?
   set -e
-  case "$rc" in 0) echo 'launchdJob=present' ;; 113) echo 'launchdJob=absent' ;; esac
+  [[ "$job" == unknown ]] || printf 'launchdJob=%s\n' "$job"
   case "$pid_rc" in 0) printf 'daemonPid=%s\n' "$pid" ;; 1) echo 'daemonPid=none' ;; esac
   if refs="$(sudo -n pfctl -s References 2>/dev/null)"; then
     printf '{}' | perl "$stage/gap-status.pl" "$(now)" 0 "$refs" '' | perl -MJSON::PP -e 'local $/; printf "pfReferences=%d\n", decode_json(<STDIN>)->{referenceCount}'
@@ -140,6 +146,41 @@ services() {
   else
     echo 'btmRead=failed'
   fi
+}
+
+# The one answer of the interrupt watcher, published whole. killed=1 only when launchd said the job is absent, the SIGKILL was
+# sent and no WGEX process was left; killed=0 names the reason: job-present or job-unreadable (the last read when the time ran
+# out), kill-failed, app-running or app-unreadable (the last read after the signal). A later interrupt-arm takes over: this
+# watcher then ends with status 1, kills nothing and publishes nothing.
+interrupt_watch() {
+  local name="$1" deadline=$((SECONDS + $2)) run="$3" job=unknown rc attempt
+  while ((SECONDS < deadline)); do
+    job="$(job_state "$name")"
+    [[ "$(cat "$work/interrupt.run")" == "$run" ]] || return 1
+    [[ "$job" != absent ]] || break
+    sleep 0.05
+  done
+  case "$job" in
+    present) printf 'killed=0\nreason=job-present\n' ;;
+    unknown) printf 'killed=0\nreason=job-unreadable\n' ;;
+    absent)
+      if ! pkill -KILL -x WGEX; then
+        printf 'killed=0\nreason=kill-failed\n'
+        return 0
+      fi
+      for ((attempt = 0; attempt < 50; attempt++)); do
+        rc=0
+        pgrep -x WGEX >/dev/null || rc=$?
+        if ((rc == 1)); then
+          # Read after the exit: from here on the app can no longer remove its container.
+          printf 'killed=1\ncontainerPresent=%s\n' "$([[ -d "$container" ]] && echo true || echo false)"
+          return 0
+        fi
+        sleep 0.1
+      done
+      if ((rc == 0)); then printf 'killed=0\nreason=app-running\n'; else printf 'killed=0\nreason=app-unreadable\n'; fi
+      ;;
+  esac
 }
 
 case "${1:?action required}" in
@@ -223,19 +264,23 @@ case "${1:?action required}" in
     echo 'blocked=0'
     ;;
   interrupt-arm)
-    # A watcher in the guest that SIGKILLs the app the moment `launchd-absent` (the service step is done) or `never` is
-    # reached; the host presses the button after arming it. interrupt-arm launchd-absent SECONDS
+    # A watcher in the guest that SIGKILLs the app the moment launchd has no job (the service step is done); the host presses
+    # the button after arming it. It outlives this SSH session. interrupt-arm launchd-absent SECONDS
     kind="${2:?kind}"
     limit="${3:?seconds}"
     [[ "$kind" == launchd-absent && "$limit" =~ ^[0-9]{1,4}$ ]] || exit 2
     name="$(label)"
+    run="$$-$RANDOM"
+    printf '%s\n' "$run" >"$work/interrupt.run"
     rm -f "$work/interrupt.out"
-    nohup bash -c 'deadline=$((SECONDS + $3)); while ((SECONDS < deadline)); do
-        if ! sudo -n launchctl print "system/$1" >/dev/null 2>&1; then
-          pkill -KILL -x WGEX; printf "killed=1\ncontainerPresent=%s\n" "$([[ -d "$2" ]] && echo true || echo false)" >"$4/interrupt.next"; mv "$4/interrupt.next" "$4/interrupt.out"; exit 0
-        fi
-        sleep 0.05
-      done; printf "killed=0\n" >"$4/interrupt.next"; mv "$4/interrupt.next" "$4/interrupt.out"' _ "$name" "$container" "$limit" "$work" >/dev/null 2>&1 </dev/null &
+    (
+      trap '' HUP
+      if interrupt_watch "$name" "$limit" "$run" >"$work/interrupt.$run"; then
+        mv "$work/interrupt.$run" "$work/interrupt.out"
+      else
+        rm -f "$work/interrupt.$run"
+      fi
+    ) >/dev/null 2>&1 </dev/null &
     echo 'armed=1'
     ;;
   interrupt-result)

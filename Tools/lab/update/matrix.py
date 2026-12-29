@@ -371,8 +371,9 @@ def killed_handoff(m):
     m.lab.guest("interrupt-arm", "launchd-absent", "180")
     m.session.click_id("wgex.service.finishUpdate")
     landed = m.rows.wait("watcher", 200, lambda: m.lab.fields("interrupt-result").get("killed") not in (None, "pending"))
-    m.report.add(L.check("killedBetweenUnregisterAndRegister", bool(landed) and m.lab.fields("interrupt-result").get("killed") == "1",
-                         "the watcher never saw launchd without the job"))
+    result = m.lab.fields("interrupt-result")
+    m.report.add(L.check("killedBetweenUnregisterAndRegister", bool(landed) and result.get("killed") == "1",
+                         f"the watcher did not confirm the kill: killed={result.get('killed')} reason={result.get('reason')}"))
     view = m.lab.services()
     m.report.add(L.check("jobAbsentAtKill", view["job"] == "absent" or view["pid"] == "none", f"job {view['job']} pid {view['pid']}"),
                  L.check("noDuplicateItem", view["btm"]["daemon"] <= 1, f"{view['btm']['daemon']} daemon registrations"))

@@ -238,9 +238,10 @@ def run(phase, variant, args, lab, report):
             confirm(lab, "ax" if variant == "ax" else "click")
             finish_removal(lab, report, "purge" if purge else "keep")
         else:
-            lab.guest("interrupt-arm", "launchd-absent", "300")
+            lab.guest("interrupt-arm", "launchd-absent", str(ADMIN_SECONDS))
             confirm(lab, "click")
-            landed = rows.wait("watcher", ADMIN_SECONDS, lambda: lab.fields("interrupt-result").get("killed") not in (None, "pending"))
+            # Longer than the watcher, which still confirms the app's exit after its own limit.
+            landed = rows.wait("watcher", ADMIN_SECONDS + 20, lambda: lab.fields("interrupt-result").get("killed") not in (None, "pending"))
             report.add(L.interruption_landed(lab.fields("interrupt-result")) if landed else
                        L.check("interruptedBetweenSteps", False, "the watcher never fired within the bound"))
             rows.open_app()
