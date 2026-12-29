@@ -23,6 +23,8 @@ public final class StateDirectory: Sendable {
     private let observe: @Sendable (StateDirectoryWrite) throws -> Void
     /// Test-only fault seam: runs right after a rename published a file and before the directory sync.
     private let afterPublish: @Sendable (String) throws -> Void
+    /// Runs before a file is shortened, so a test can fail the clearing of the journal log.
+    private let beforeTruncate: @Sendable (String) throws -> Void
     /// Runs each read of a directory entry; tests replace it to fail part of the way through a scan.
     package typealias EntryReader = @Sendable (_ read: () -> UnsafeMutablePointer<dirent>?) -> UnsafeMutablePointer<dirent>?
     private let nextEntry: EntryReader
@@ -34,6 +36,7 @@ public final class StateDirectory: Sendable {
     package init(
         root: URL, ownerUID: uid_t = geteuid(), observingWrites: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
         afterPublish: @escaping @Sendable (String) throws -> Void = { _ in },
+        beforeTruncate: @escaping @Sendable (String) throws -> Void = { _ in },
         nextEntry: @escaping EntryReader = { $0() },
     ) throws {
         let path = root.path
@@ -60,6 +63,7 @@ public final class StateDirectory: Sendable {
             close(parent); throw error
         }
         descriptor = parent; self.root = root; self.ownerUID = ownerUID; observe = observingWrites; self.afterPublish = afterPublish
+        self.beforeTruncate = beforeTruncate
         self.nextEntry = nextEntry
     }
 
@@ -84,9 +88,11 @@ public final class StateDirectory: Sendable {
         descriptor: Int32,
         observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
         afterPublish: @escaping @Sendable (String) throws -> Void,
+        beforeTruncate: @escaping @Sendable (String) throws -> Void,
         nextEntry: @escaping EntryReader,
     ) {
         self.root = root; self.ownerUID = ownerUID; self.descriptor = descriptor; self.observe = observe; self.afterPublish = afterPublish
+        self.beforeTruncate = beforeTruncate
         self.nextEntry = nextEntry
     }
 
@@ -107,6 +113,7 @@ public final class StateDirectory: Sendable {
             descriptor: child,
             observe: observe,
             afterPublish: afterPublish,
+            beforeTruncate: beforeTruncate,
             nextEntry: nextEntry,
         )
     }
@@ -221,6 +228,7 @@ public final class StateDirectory: Sendable {
 
     /// Repairs only an incomplete final transaction or clears a log after its checkpoint is durable.
     package func truncate(_ name: String, to size: Int, durable: Bool) throws {
+        try beforeTruncate(name)
         try Self.validate(name)
         guard size >= 0 else { throw DaemonFailure.stateInvalidDocument }
         let file = openat(descriptor, name, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)

@@ -331,7 +331,7 @@
             var buffer = (json + "trailing").utf8CString
             buffer.withUnsafeMutableBufferPointer { bytes in
                 unsafe CallbackBox.eventTrampoline(context, 0, bytes.baseAddress, json.utf8.count)
-                for index in unsafe bytes.indices {
+                for index in bytes.indices {
                     unsafe bytes[index] = 0
                 }
             }

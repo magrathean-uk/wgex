@@ -233,7 +233,7 @@ private struct EndpointResolutionTests {
         try await start.value
         release.signal()
         guard case .active = await controller.status.phase else { Issue.record("Not active"); return }
-        #expect(await system.settings.count == 1)
+        #expect(await system.settings.compactMap(\.self).count == 1)
         await controller.stopTunnel(reason: 1)
     }
 

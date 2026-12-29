@@ -150,7 +150,7 @@
         }
 
         @Test func `a pending removal waits while the saved tunnel cannot be read`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             rig.installs.failingRemovals = 1

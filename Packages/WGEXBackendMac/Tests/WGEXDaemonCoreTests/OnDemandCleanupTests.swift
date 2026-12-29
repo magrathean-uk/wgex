@@ -15,10 +15,10 @@ private struct OnDemandCleanupTests {
         #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) != .ok)
         #expect(await rig.controller.onDemandArmedProfileID == nil)
         #expect(try rig.record()?.releases == [OnDemandRelease(profileID: rig.profile.id, stopsIntent: true)])
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) == .ok)
         #expect(try rig.record()?.releases == [])
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
@@ -29,10 +29,10 @@ private struct OnDemandCleanupTests {
         guard case .started = try await rig.connect(other.id) else { Issue.record("the manual connect failed"); return }
         await rig.idle()
         #expect(try rig.record()?.releases == [OnDemandRelease(profileID: rig.profile.id, stopsIntent: false)])
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         await rig.controller.scheduleReleaseReplay(); await rig.idle()
         #expect(try rig.record()?.releases == [])
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
