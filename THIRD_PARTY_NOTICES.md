@@ -1306,7 +1306,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Go modules (not distributed)
 
-Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only; it is **not distributed** and none of its dependencies ship in any product.
+Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only, and its executable is **not distributed**. The shipped engine also links `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys` and `golang.zx2c4.com/wireguard`, so they are listed under "Go modules (distributed)" as well. The other modules in this table ship in no product.
 
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|
