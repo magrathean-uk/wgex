@@ -30,12 +30,13 @@ package enum PFPolicyModel {
         // Without a DNS server (dnsfree review Medium 5: a `DNS =` line with search domains only counts as none), with System
         // DNS and for the names outside a Split DNS list, the system resolver answers (TunnelController.networkDNS).
         let systemResolvers = try (modifiers.underlay.resolvers + modifiers.underlay.supplementalResolvers).map(PFResolver.init)
-        // System DNS installs no server of the profile, so none of them needs a way out.
+        // System DNS installs no server of the profile, so none of them needs a way out. The LAN ones still count as such when
+        // the destinations are sorted: an unused one is in no list.
         let outsideDNS = try (profile?.dnsServersOutsideTunnel ?? []).map { try PFAddress($0.stringRepresentation) }
             .filter { !lanDNS.contains($0) }
         let nextContext = try PFContext(
             underlay: PFInterface(name), resolvers: systemResolvers.map(\.address),
-            tunnelDNS: dns.filter { !lanDNS.contains($0) && !outsideDNS.contains($0) }, lanTunnelDNS: lanDNS,
+            tunnelDNS: dns.filter { !lanDNS.contains($0) && !outsideDNS.contains($0) },             lanTunnelDNS: profile?.installsTunnelDNS == true ? lanDNS : [],
             lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile?.asksSystemResolvers == true,
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
             outsideDNS: profile?.installsTunnelDNS == true ? outsideDNS : [], listenPort: profile?.interface.listenPort,
