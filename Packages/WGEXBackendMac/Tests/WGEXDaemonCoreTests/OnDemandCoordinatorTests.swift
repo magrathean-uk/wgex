@@ -257,6 +257,34 @@ private struct OnDemandCoordinatorTests {
     }
 
     @Test
+    func `a disarm whose secret deletion fails reports it and keeps the release owed`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        try await rig.arm(); await rig.idle()
+        rig.harness.trace.fail(at: "secrets.delete")
+        #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) != .ok)
+        #expect(await rig.controller.onDemandArmedProfileID == nil)
+        #expect(try rig.record()?.releases == [OnDemandRelease(profileID: rig.profile.id, stopsIntent: true)])
+        #expect(await rig.secretsStored())
+        #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) == .ok)
+        #expect(try rig.record()?.releases == [])
+        #expect(await !rig.secretsStored())
+    }
+
+    @Test
+    func `a manual connect of another profile leaves the armed one's cleanup owed until its hold ends`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        let other = try await rig.installOther()
+        try await rig.arm(); await rig.idle()
+        guard case .started = try await rig.connect(other.id) else { Issue.record("the manual connect failed"); return }
+        await rig.idle()
+        #expect(try rig.record()?.releases == [OnDemandRelease(profileID: rig.profile.id, stopsIntent: false)])
+        #expect(await rig.secretsStored())
+        await rig.controller.scheduleReleaseReplay(); await rig.idle()
+        #expect(try rig.record()?.releases == [])
+        #expect(await !rig.secretsStored())
+    }
+
+    @Test
     func `rule 3 a manual disconnect disarms first, then stops explicitly`() async throws {
         let rig = try await OnDemandRig(.interfaces(.ethernetOnly))
         try await rig.arm(); await rig.idle()
