@@ -1025,17 +1025,18 @@ class TunnelLayouts(Base):
 
     def test_only_the_first_default_resolver_counts(self):
         # The scoped section numbers its resolvers from 1 again; what it says never fills a gap in the default one.
-        def block(server, interface):
-            return "\nresolver #1\n" + ("  nameserver[0] : %s\n" % server if server else "") + (
+        def block(server, interface, number=1):
+            return "\nresolver #%d\n" % number + ("  nameserver[0] : %s\n" % server if server else "") + (
                 "  if_index : 31 (%s)\n" % interface if interface else "") + "  flags    : Request A records\n"
 
         default, scoped = "DNS configuration\n", "\nDNS configuration (for scoped queries)\n"
         for name, listing, server, on_tunnel in (
                 ("no interface", lambda utun: default + block(DNSIP, None) + scoped + block(DNSIP, utun), DNSIP, False),
                 ("no name server", lambda utun: default + block(None, utun) + scoped + block(DNSIP, utun), None, True),
+                ("second resolver", lambda utun: default + block(DNSIP, None) + block(DNSIP, utun, 2), DNSIP, False),
                 ("scoped only", lambda utun: scoped.lstrip() + block(DNSIP, utun), None, False),
                 ("empty default", lambda utun: default + scoped + block(DNSIP, utun), None, False),
-                ("complete", lambda utun: default + block(DNSIP, utun) + scoped + block("192.168.1.1", "en0"), DNSIP, True)):
+                ("complete", lambda utun: default + block(DNSIP, utun) + scoped + block("192.0.2.53", "en0"), DNSIP, True)):
             with self.subTest(name):
                 self.assertEqual(C.first_resolver(listing("utun8")), server)
                 self.assertEqual(C.resolver_interface(listing("utun8")), "utun8" if on_tunnel else None)
