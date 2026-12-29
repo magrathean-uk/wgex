@@ -435,6 +435,19 @@ class Catalogue(unittest.TestCase):
             self.assertIn(row, found)
         self.assertFalse(set(found) & set(S.ROWS), "a runnable on-demand row must not be listed as pending")
 
+    def test_the_sign_in_extension_row_blames_the_lab_and_stays_pending(self):
+        item = self.rows["OD-SIGNIN-EXTEND"]
+        self.assertEqual(item["command"], P.command("OD-SIGNIN-EXTEND"))
+        self.assertIn("lab driver", P.NEEDS["OD-SIGNIN-EXTEND"][0])
+        for control in ("More Time", "`wgex signin extend`"):
+            self.assertIn(control, item["gap"])
+        for row in ("OD-SIGNIN-EXTEND", "OD-SIGNIN-LINKLOSS"):
+            text = json.dumps(self.rows[row])
+            for stale in ("product surface", "no captive verb", "cannot be requested from the app or the CLI"):
+                self.assertNotIn(stale, text, row)
+        # The whole reason, not one cut at the list's length limit: its end says what only a unit test covers.
+        self.assertEqual([found[1:] for found in P.pending() if found[0] == "OD-SIGNIN-EXTEND"], [("gap", item["gap"])])
+
     def test_the_table_marks_gap_rows_and_the_macos_27_row_as_not_runnable(self):
         table = {line.split(" | ")[0]: line.split(" | ")[1] for line in P.table()[1:]}
         for row in ("M5.1-02", "M5.4-06", "AUTH-REAL", "OD-SIGNIN-EXTEND"):
