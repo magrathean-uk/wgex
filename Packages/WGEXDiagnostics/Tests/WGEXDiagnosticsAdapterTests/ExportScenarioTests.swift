@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 import WGEXDaemonCore
@@ -263,17 +264,32 @@ private struct ExportScenarioTests {
 
     // MARK: Cancellation
 
-    @Test
+    @Test(.timeLimit(.minutes(1)))
     func `a cancelled export throws, leaves the adapter usable and later exports are complete`() async throws {
-        let adapter = DaemonDiagnosticsAdapter(sections: { try await Task.sleep(for: .seconds(60)); return [] })
+        let calls = Mutex(0)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        // The first collection waits to be cancelled; later ones answer.
+        let adapter = DaemonDiagnosticsAdapter(sections: {
+            let call = calls.withLock { $0 += 1; return $0 }
+            if call == 1 {
+                signal.yield()
+                try await Task.sleep(for: .seconds(60))
+            }
+            return [DiagnosticsSection(kind: .routes, text: "synthetic route table")]
+        })
         adapter.recordEngine("before cancel", date: Self.base, profileID: nil)
         let task = Task { try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: []), visibleProfileIDs: []) }
+        var reached = entered.makeAsyncIterator()
+        _ = await reached.next()
         task.cancel()
-        await #expect(throws: (any Error).self) { _ = try await task.value }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
 
-        let healthy = DaemonDiagnosticsAdapter()
-        healthy.recordEngine("after cancel", date: Self.base, profileID: nil)
-        #expect(try await Self.export(healthy).lines.map(\.message) == ["after cancel"])
+        adapter.recordEngine("after cancel", date: Self.base + 1, profileID: nil)
+        let result = try await Self.export(adapter)
+        #expect(result.lines.map(\.message) == ["before cancel", "after cancel"])
+        let routes = try ZIPInspection.entries(result.archive).filter { $0.key.contains("-routes-") }
+        #expect(routes.values.map { String(decoding: $0, as: UTF8.self) }.first?.contains("synthetic route table") == true)
+        #expect(!result.manifest.partial)
     }
 
     @Test
