@@ -72,6 +72,42 @@
         }
 
         @Test(.timeLimit(.minutes(1)))
+        func `termination flush joins a write whose edit was undone, then puts the value back`() async {
+            var written: [Bool] = []
+            var flushed = false
+            let (started, didStart) = AsyncStream<Void>.makeStream()
+            let (releases, release) = AsyncStream<Void>.makeStream()
+            let model = MacShellModel(dependencies: .init(
+                backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true,
+                operations: .init(savePreferences: {
+                    if written.isEmpty {
+                        didStart.yield(())
+                        var gate = releases.makeAsyncIterator()
+                        await gate.next()
+                    }
+                    written.append($0.showDockIcon)
+                }),
+            ))
+            let work = MacUIWork(shell: model, clock: .init(sleep: { _ in }), announce: { _ in })
+            work.observePreferences()
+            model.preferences.showDockIcon = true
+            var iterator = started.makeAsyncIterator()
+            await iterator.next()
+            model.preferences.showDockIcon = false
+            let termination = Task { await work.flushPreferences(); flushed = true }
+            for _ in 0 ..< 20 {
+                await Task.yield()
+            }
+            #expect(!flushed)
+            release.yield(())
+            await termination.value
+            #expect(written == [true, false])
+            work.stop()
+            didStart.finish()
+            release.finish()
+        }
+
+        @Test(.timeLimit(.minutes(1)))
         func `onboarding completion saves without waiting for the debounce clock`() async {
             var writes: [MacPreferences] = []
             let (saved, continuation) = AsyncStream<Void>.makeStream()
