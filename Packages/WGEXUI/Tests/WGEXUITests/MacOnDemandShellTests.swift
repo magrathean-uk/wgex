@@ -183,19 +183,6 @@
             #expect(calls.disarmed == [profile.id])
         }
 
-        @Test
-        func `a refused installation sends no arm`() async {
-            let profile = profile()
-            let calls = OnDemandCalls()
-            let backend = FakeTunnelBackend()
-            backend.faults.arm("install", error: TunnelError.profileNotFound(profile.id))
-            let model = shell(profiles: [profile], calls: calls, backend: backend)
-            await model.setOnDemand(true, for: profile)
-            #expect(backend.faults.triggerCount(at: "install") == 1)
-            #expect(calls.armed.isEmpty)
-            #expect(model.pendingAction == nil)
-        }
-
         /// M04-T34 review: turning On-Demand off in the sheet (its toggle sets it here) for the trial's running tunnel stopped
         /// the tunnel, and so ended the armed cutover trial, without the trial prompt.
         @Test(arguments: [nil, false, true] as [Bool?])
@@ -319,6 +306,19 @@
     }
 
     private extension MacOnDemandShellTests {
+        @Test
+        func `a refused installation sends no arm`() async {
+            let profile = profile()
+            let calls = OnDemandCalls()
+            let backend = FakeTunnelBackend()
+            backend.faults.arm("install", error: TunnelError.profileNotFound(profile.id))
+            let model = shell(profiles: [profile], calls: calls, backend: backend)
+            await model.setOnDemand(true, for: profile)
+            #expect(backend.faults.triggerCount(at: "install") == 1)
+            #expect(calls.armed.isEmpty)
+            #expect(model.pendingAction == nil)
+        }
+
         // MARK: Activation provenance and unavailable network names
 
         @Test

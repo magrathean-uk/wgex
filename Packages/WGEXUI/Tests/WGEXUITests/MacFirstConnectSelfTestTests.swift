@@ -38,7 +38,8 @@
             let notRolledBack = Self.result(traffic: .failed(.timedOut), disconnected: false)
             #expect(MacFirstConnectSelfTest.outcome(.failed(notRolledBack)) == .interrupted(reason: "the test ran out of time"))
             // No verdict at all.
-            #expect(MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(.service))) == .interrupted(reason: MacErrorCopy(.service).title))
+            let noVerdict = MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(.service)))
+            #expect(noVerdict == .interrupted(reason: MacErrorCopy(.service).title))
         }
 
         @Test func `a start the service refused for another VPN is its own outcome, not an interruption`() {
@@ -58,8 +59,8 @@
             private var gate: CheckedContinuation<Void, Never>?
             func hold() async { holding = true; await withCheckedContinuation { gate = $0 } }
             func trial() async { trials += 1; await hold() }
-        /// A trial where none belongs: counted and not held, so that the test can end and report it.
-        func unexpectedTrial() { trials += 1 }
+            /// A trial where none belongs: counted and not held, so that the test can end and report it.
+            func unexpectedTrial() { trials += 1 }
             func end() { ends += 1; dropped += Task.isCancelled ? 1 : 0 }
             func finish() { finishes += 1; dropped += Task.isCancelled ? 1 : 0 }
             func release() { gate?.resume(); gate = nil }

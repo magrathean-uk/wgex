@@ -85,7 +85,7 @@ package final class Parked: Sendable {
     private let state = Mutex(State())
     package init() {}
     package func park() async {
-        await withCheckedContinuation { continuation in
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let open = state.withLock { state in
                 if !state.released {
                     state.waiters.append(continuation)

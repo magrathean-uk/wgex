@@ -175,7 +175,7 @@ public nonisolated enum IOSOnDemandStrings {
     public static let detailRow = "On-demand"
 
     /// A list problem said away from the form, where the list is not in view.
-    static func listProblem(_ message: String) -> String {
+    package static func listProblem(_ message: String) -> String {
         "Return to the form, under \(section): \(message)"
     }
 }

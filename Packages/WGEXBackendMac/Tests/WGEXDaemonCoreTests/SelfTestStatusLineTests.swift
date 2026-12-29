@@ -17,7 +17,7 @@ private struct SelfTestStatusLineTests {
     @Test func `a status line passes whole, byte by byte and cut at every point`() async {
         #expect(await Self.reads([Self.line]))
         #expect(await Self.reads(Self.line.map { [$0] }))
-        for cut in 1..<Self.line.count {
+        for cut in 1 ..< Self.line.count {
             #expect(await Self.reads([Array(Self.line[..<cut]), Array(Self.line[cut...])]), "cut after \(cut) bytes")
         }
     }
@@ -36,7 +36,7 @@ private struct SelfTestStatusLineTests {
 
     @Test func `a line past the size limit fails`() async {
         let long = Array("HTTP/1.1 200 \(String(repeating: "a", count: 600))\r\n".utf8)
-        #expect(await !Self.reads(stride(from: 0, to: long.count, by: 100).map { Array(long[$0..<min($0 + 100, long.count)]) }))
+        #expect(await !Self.reads(stride(from: 0, to: long.count, by: 100).map { Array(long[$0 ..< min($0 + 100, long.count)]) }))
     }
 
     @Test func `cancellation between pieces ends the read without asking for more`() async {
