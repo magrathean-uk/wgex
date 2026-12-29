@@ -44,13 +44,13 @@ expect_fail() { # <label> <docs-dir> <expected text>
 N=0
 NAME=a.md   # file the fixture body goes into
 EXTRA=      # optional extra file next to it
-fixture() { # <label> <markdown body> <expected text>; body starts on line 3
+fixture() { # <label> <markdown body> <expected text>; body starts on line 3; checked at the end
   N=$((N + 1))
   mkdir -p "$WORK/neg$N/docs"
   printf '# Fixture\n\n%s\n' "$2" >"$WORK/neg$N/docs/$NAME"
   printf '# Present\n' >"$WORK/neg$N/docs/b.md"
   if [[ -n $EXTRA ]]; then printf 'x\n' >"$WORK/neg$N/docs/$EXTRA"; fi
-  expect_fail "$1" "$WORK/neg$N/docs" "$3"
+  printf '%s\0%s\0%s\0' "$1" "$WORK/neg$N/docs" "$3" >>"$WORK/cases"
 }
 quote() { printf '> %s\n' "${1//$'\n'/$'\n'> }"; }  # blockquote
 item() { sed '1s/^/- /; 2,$s/^/  /' <<<"$1"; }      # list item, continuation indented
@@ -306,5 +306,31 @@ negative "class 12 quoted path with a space" 'Run `cat "Tools/docs absent.md"`.'
   "punctuation inside the backticks"
 NAME=a.MD negative "class 13 upper-case extension" '[x](missing.md)' \
   "relative link does not resolve: missing.md"
+
+# Keep the CLI smoke cases above. Run the independent negative directories in one interpreter.
+python3 -I - "$ROOT/Tools/docs/check.py" "$WORK/cases" "$N" <<'PYTEST'
+import contextlib
+import io
+from pathlib import Path
+import runpy
+import sys
+
+_, checker, cases, count = sys.argv
+main = runpy.run_path(checker)["main"]
+fields = Path(cases).read_bytes().decode().split("\0")
+if not int(count) or fields.pop() != "" or len(fields) != int(count) * 3:
+    sys.exit("FAIL: incomplete docs fixtures")
+for label, folder, expected in zip(*[iter(fields)] * 3, strict=True):
+    sys.argv = [checker, "--docs", folder]
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        try:
+            rc = main()
+        except SystemExit as stop:  # must not end the remaining fixtures
+            rc = stop.code
+    if rc != 1 or "skipped" in out.getvalue().lower() or expected not in out.getvalue():
+        sys.exit(f"FAIL: {label}: expected failure with {expected!r}, got {rc}: {out.getvalue()}")
+    print(f"ok: {label} (exit {rc})")
+PYTEST
 
 echo "docs tests: ok"
