@@ -124,7 +124,10 @@ a blank figure.
      the run waits for recovery, and the report prints the baseline, the
      first-flip time after the block, the recovery time after the lift, failed
      samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
-     phases (20, 60 and 60 s by default).
+     phases (20, 60 and 60 s by default). "State never changed" needs samples
+     from before the block until after the lift, at most 2.5 s apart, and the
+     first one after the lift must still show the baseline. Otherwise the
+     first-flip line is a `FAIL` and the run fails.
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
   The product's own anchor passes the endpoint with `keep state`, and an
   established state bypasses a block rule added later, so right after the rules

@@ -118,6 +118,42 @@ class AnalyzeTests(unittest.TestCase):
         self.assertFalse(failed)
         self.assertTrue(any(line.startswith("first-flip: none in 60 s") for line in lines), lines)
 
+    def assert_no_change_is_not_credited(self, states, reason, gaps):
+        lines, failed = M.analyze(run(states))
+        text = "\n".join(lines)
+        self.assertTrue(failed, text)
+        self.assertIn(f"FAIL first-flip: unknown, {reason}", text)
+        self.assertNotIn("never changed", text)
+        self.assertNotIn("no flip", text)
+        self.assertIn(f" {gaps} gaps over 2.5 s", text)
+
+    def test_a_baseline_with_no_later_sample_does_not_show_an_unchanged_state(self):
+        self.assert_no_change_is_not_credited([(99, GOOD)], "no sample during the block", 1)
+
+    def test_a_block_without_a_sample_does_not_show_an_unchanged_state(self):
+        states = [(t, GOOD) for t in range(80, 240) if not 100 < t <= 160]
+        self.assert_no_change_is_not_credited(states, "no sample during the block", 1)
+
+    def test_a_sampler_that_stopped_during_the_block_does_not_show_an_unchanged_state(self):
+        for last, gaps in ((130, 1), (159, 0)):
+            with self.subTest(last=last):
+                self.assert_no_change_is_not_credited([(t, GOOD) for t in range(80, last + 1)], "no sample after the block was lifted", gaps)
+
+    def test_a_hole_at_either_edge_or_inside_the_block_does_not_show_an_unchanged_state(self):
+        for first, last, length in ((98, 105, "7.0"), (120, 140, "20.0"), (155, 162, "7.0")):
+            with self.subTest(first=first):
+                states = [(t, GOOD) for t in range(80, 240) if not first < t < last]
+                self.assert_no_change_is_not_credited(states, f"{length} s around or during the block without a sample", 1)
+
+    def test_a_state_that_differs_right_after_the_lift_does_not_show_an_unchanged_state(self):
+        states = [(t, GOOD if t <= 160 else BAD) for t in range(80, 240)]
+        self.assert_no_change_is_not_credited(states, f"the first sample after the block was lifted is {BAD}", 0)
+
+    def test_a_gap_away_from_the_block_is_counted_but_does_not_fail_an_unchanged_state(self):
+        lines, failed = M.analyze(run([(t, GOOD) for t in range(80, 240) if not 200 < t < 205]))
+        self.assertFalse(failed, lines)
+        self.assertIn(" 1 gaps over 2.5 s", "\n".join(lines))
+
 
 class RestartTests(unittest.TestCase):
     def test_delay_rc_and_message_of_a_trial_are_kept(self):
