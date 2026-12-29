@@ -157,7 +157,9 @@ func TestCancellationAndFactoryFailure(t *testing.T) {
 
 func TestDeviceFailureEventAndConcurrentObservation(t *testing.T) {
 	device := newTUN()
+	builds := 0
 	a := New(func(context.Context, ports.Fence, ports.TunnelConfig) (engine.Params, uint64, error) {
+		builds++
 		return engine.Params{TUN: device}, 42, nil
 	})
 	fence, cfg := fixture()
@@ -184,6 +186,13 @@ func TestDeviceFailureEventAndConcurrentObservation(t *testing.T) {
 			if ev.Name == "deviceClosed" {
 				if ev.Resource != info.Resource || ev.Reason != engine.DeviceClosedTUN {
 					t.Fatalf("wrong event: %+v", ev)
+				}
+				_, err = a.Observe(context.Background(), info.Resource)
+				failure(t, err, contract.Disconnected)
+				_, err = a.Start(context.Background(), fence, cfg)
+				failure(t, err, contract.Disconnected)
+				if builds != 1 {
+					t.Fatal("built a second device", builds)
 				}
 				if err := a.Stop(context.Background(), info.Resource); err != nil {
 					t.Fatal(err)
