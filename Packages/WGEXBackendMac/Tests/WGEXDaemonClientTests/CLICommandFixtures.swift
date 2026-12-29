@@ -94,6 +94,30 @@ internal func cli(
     )
 }
 
+/// Runs `send` beside a responder that polls `respond` until it has something. However `send` ends, the responder is
+/// cancelled and joined before this returns, so it neither waits forever nor touches a directory after its removal.
+internal func responding<Seen: Sendable, Value>(
+    with respond: @escaping @Sendable () throws -> Seen?, while send: () async throws -> Value,
+) async throws -> (value: Value, seen: Seen?) {
+    let responder = Task<Seen?, any Error> {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !Task.isCancelled, ContinuousClock.now < deadline {
+            if let seen = try respond() { return seen }
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
+        }
+        return nil
+    }
+    do {
+        let value = try await send()
+        responder.cancel()
+        return try await (value, responder.value)
+    } catch {
+        responder.cancel()
+        _ = await responder.result
+        throw error
+    }
+}
+
 internal func scratch() throws -> URL {
     let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wgex-cli-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
