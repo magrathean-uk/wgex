@@ -31,6 +31,7 @@
         let profileID: UUID
         let offersRetry: Bool
         @State private var editing = false
+        @State private var switching: IOSTunnelSwitching?
         @Environment(\.dismiss) private var dismiss
 
         private var profile: TunnelProfile? { model.profiles.first { $0.id == profileID } }
@@ -62,6 +63,7 @@
                 }
             }
             .iosEditorSheet(model: model, isPresented: $editing)
+            .iosSwitchDecision(model: model, switching: $switching) { dismiss() }
         }
 
         private func facts(_ profile: TunnelProfile) -> some View {
@@ -92,8 +94,12 @@
             }
         }
 
-        /// A tunnel that is still on is restarted; one that was disconnected is turned on.
+        /// A tunnel that is still on is restarted; one that was disconnected is turned on, after asking when another one is on.
         private func tryAgain() {
+            if !model.isTunnelOn(profileID), let request = model.switchQuestion(for: profileID) {
+                switching = IOSTunnelSwitching(id: profileID, request: request)
+                return
+            }
             dismiss()
             Task {
                 if model.isTunnelOn(profileID) {

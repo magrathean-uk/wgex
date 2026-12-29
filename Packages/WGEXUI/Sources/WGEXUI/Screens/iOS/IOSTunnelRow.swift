@@ -65,10 +65,11 @@
         internal let request: IOSSwitchRequest
     }
 
-    /// Asks before one tunnel replaces another, on the list and on a tunnel's page, as Add and Activate does.
+    /// Asks before one tunnel replaces another, wherever the person turns one on, as Add and Activate does.
     private struct IOSSwitchDecision<Model: IOSAppState>: ViewModifier {
         let model: Model
         @Binding var switching: IOSTunnelSwitching?
+        let confirmed: () -> Void
 
         func body(content: Content) -> some View {
             content.alert(
@@ -76,7 +77,10 @@
                 isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } }),
                 presenting: switching,
             ) { switching in
-                Button(switching.request.confirmTitle) { Task { await model.setTunnel(switching.id, on: true) } }
+                Button(switching.request.confirmTitle) {
+                    confirmed()
+                    Task { await model.setTunnel(switching.id, on: true) }
+                }
                 Button(MacStrings.cancel, role: .cancel) {}
             } message: { switching in
                 Text(switching.request.message)
@@ -85,8 +89,11 @@
     }
 
     internal extension View {
-        func iosSwitchDecision(model: some IOSAppState, switching: Binding<IOSTunnelSwitching?>) -> some View {
-            modifier(IOSSwitchDecision(model: model, switching: switching))
+        /// `confirmed` runs when the person approves the switch, such as to close the sheet that asked.
+        func iosSwitchDecision(
+            model: some IOSAppState, switching: Binding<IOSTunnelSwitching?>, confirmed: @escaping () -> Void = {},
+        ) -> some View {
+            modifier(IOSSwitchDecision(model: model, switching: switching, confirmed: confirmed))
         }
     }
 

@@ -75,6 +75,7 @@
     internal struct IOSConnectNowRows<Model: IOSAppState>: View {
         internal let model: Model
         internal let tunnels: [TunnelProfile]
+        @State private var switching: IOSTunnelSwitching?
 
         internal var body: some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.groupGap) {
@@ -82,7 +83,7 @@
                     ForEach(tunnels) { tunnel in
                         Toggle(isOn: Binding(
                             get: { model.isTunnelOn(tunnel.id) },
-                            set: { on in Task { await model.setTunnel(tunnel.id, on: on) } },
+                            set: { model.turn(tunnel.id, on: $0, asking: $switching) },
                         )) {
                             Text(tunnel.name).lineLimit(1).truncationMode(.middle)
                             if let note = note(tunnel) {
@@ -104,6 +105,7 @@
             .toggleStyle(IOSRowToggleStyle())
             .labeledContentStyle(IOSRowLabeledContentStyle())
             .buttonStyle(.borderless)
+            .iosSwitchDecision(model: model, switching: $switching)
         }
 
         /// The state word, as on the list, or why the tunnel cannot be turned on.
