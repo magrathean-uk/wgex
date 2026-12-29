@@ -105,7 +105,8 @@ class AuthdLines(unittest.TestCase):
         self.assertEqual(result.stdout.decode().splitlines(), ["authd-lines: kept=0 engines="])
 
     def test_refuses_another_right(self):
-        for right in ("system.preferences", RIGHT + "x", "com.magrathean.WGEXApp.manage-protection.devx"):
+        # Another name, and each accepted form with one character more.
+        for right in ("system.preferences", RIGHT + "x", RIGHT.removesuffix(".dev") + "x"):
             with self.subTest(right=right):
                 self.assertNotEqual(self.filter(AUTHD.format(right=RIGHT), right).returncode, 0)
 
