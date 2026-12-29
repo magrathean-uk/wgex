@@ -13,57 +13,9 @@
     @MainActor
     @Suite("M07-T04 registration rollback", .timeLimit(.minutes(1)))
     private struct MacEmptyTunnelRollbackTests {
-        private struct Rig {
-            let root: URL
-            let app: MacAppModel
-            let backend: FakeTunnelBackend
-            let installs: InstallLog
-        }
-
-        @MainActor
-        private final class InstallLog {
-            var ids: [UUID] = []
-            var removals: [UUID] = []
-            /// Removals that throw before one succeeds.
-            var failingRemovals = 0
-            /// Installations that throw (the daemon registers nothing) before one succeeds.
-            var failingInstalls = 0
-        }
-
-        private func rig() -> Rig {
-            let root = MacWorkflowTests.scratch()
-            let persistence = MacPersistence(container: root, simulated: true)
-            let secrets = InMemorySecretStore()
-            let backend = FakeTunnelBackend()
-            let service = FakeServiceController(initial: .enabled)
-            let shell = MacShellModel(
-                dependencies: MacShellDependencies(backend: backend, service: service, simulated: true),
-                status: .idle,
-            )
-            let installs = InstallLog()
-            let repository = MacProfileRepository(container: root, store: persistence.store, secrets: secrets, installProfile: {
-                if installs.failingInstalls > 0 {
-                    installs.failingInstalls -= 1
-                    throw TunnelError.backendUnavailable
-                }
-                installs.ids.append($0.id)
-            }, removeProfile: { id, purge in
-                #expect(purge)
-                installs.removals.append(id)
-                if installs.failingRemovals > 0 {
-                    installs.failingRemovals -= 1
-                    throw TunnelError.backendUnavailable
-                }
-            })
-            let app = MacAppModel(composition: MacAppComposition(
-                persistence: persistence, secretStore: secrets, daemon: nil, shell: shell, repository: repository, fakeService: service,
-            ), preferencesLoader: nil, applyDockPolicy: { _ in })
-            return Rig(root: root, app: app, backend: backend, installs: installs)
-        }
-
         // MARK: Review item 4: completing an empty tunnel and then failing undoes the new daemon registration
 
-        private func savedEmpty(_ rig: Rig) async throws -> TunnelProfile {
+        private func savedEmpty(_ rig: MacEmptyTunnelRig) async throws -> TunnelProfile {
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
             editor.draft.name = "Empty"
@@ -80,7 +32,7 @@
             return complete
         }
 
-        private func journal(_ rig: Rig) throws -> [String] {
+        private func journal(_ rig: MacEmptyTunnelRig) throws -> [String] {
             let url = rig.root.appendingPathComponent("mac-profile-transactions.json")
             guard FileManager.default.fileExists(atPath: url.path) else { return [] }
             let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -88,7 +40,7 @@
         }
 
         @Test func `a failed first complete save restores the document and keys and removes the new registration`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             let before = try await rig.app.storedSecrets(saved)
@@ -109,7 +61,7 @@
         }
 
         @Test func `a removal the daemon refuses is journalled, retried and dropped once the tunnel is saved complete`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             let complete = try completed(saved)
@@ -139,7 +91,7 @@
         // MARK: Double failures (REV-M07-T04 prior-2): a journalled removal survives every failed retry
 
         /// A complete save of the empty tunnel whose start-up step fails, so the save is rolled back.
-        private func failComplete(_ rig: Rig, _ saved: TunnelProfile, with error: TunnelError) async throws {
+        private func failComplete(_ rig: MacEmptyTunnelRig, _ saved: TunnelProfile, with error: TunnelError) async throws {
             await #expect(throws: error) {
                 _ = try await rig.app.repository.save(
                     completed(saved), secrets: rig.app.storedSecrets(saved), previous: saved,
@@ -148,7 +100,7 @@
         }
 
         @Test func `failed removal, then failed installation, then reconcile removes the earlier registration`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             rig.installs.failingRemovals = 1
@@ -167,7 +119,7 @@
         }
 
         @Test func `failed installation, then failed removal, then reconcile removes the registration`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             rig.installs.failingInstalls = 1
@@ -185,7 +137,7 @@
         }
 
         @Test func `a removal that fails during reconcile stays journalled for the next one`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             rig.installs.failingRemovals = 2
@@ -198,7 +150,7 @@
         }
 
         @Test func `a revision conflict on a retry keeps the earlier pending removal`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             rig.installs.failingRemovals = 1
@@ -213,7 +165,7 @@
         }
 
         @Test func `a revision conflict leaves the daemon registration alone`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let saved = try await savedEmpty(rig)
             await #expect(throws: TunnelError.revisionConflict) {

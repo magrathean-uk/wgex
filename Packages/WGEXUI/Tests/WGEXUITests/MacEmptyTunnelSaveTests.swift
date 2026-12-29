@@ -13,56 +13,8 @@
     @MainActor
     @Suite("M07-T04 empty tunnel save", .timeLimit(.minutes(1)))
     private struct MacEmptyTunnelSaveTests {
-        private struct Rig {
-            let root: URL
-            let app: MacAppModel
-            let backend: FakeTunnelBackend
-            let installs: InstallLog
-        }
-
-        @MainActor
-        private final class InstallLog {
-            var ids: [UUID] = []
-            var removals: [UUID] = []
-            /// Removals that throw before one succeeds.
-            var failingRemovals = 0
-            /// Installations that throw (the daemon registers nothing) before one succeeds.
-            var failingInstalls = 0
-        }
-
-        private func rig() -> Rig {
-            let root = MacWorkflowTests.scratch()
-            let persistence = MacPersistence(container: root, simulated: true)
-            let secrets = InMemorySecretStore()
-            let backend = FakeTunnelBackend()
-            let service = FakeServiceController(initial: .enabled)
-            let shell = MacShellModel(
-                dependencies: MacShellDependencies(backend: backend, service: service, simulated: true),
-                status: .idle,
-            )
-            let installs = InstallLog()
-            let repository = MacProfileRepository(container: root, store: persistence.store, secrets: secrets, installProfile: {
-                if installs.failingInstalls > 0 {
-                    installs.failingInstalls -= 1
-                    throw TunnelError.backendUnavailable
-                }
-                installs.ids.append($0.id)
-            }, removeProfile: { id, purge in
-                #expect(purge)
-                installs.removals.append(id)
-                if installs.failingRemovals > 0 {
-                    installs.failingRemovals -= 1
-                    throw TunnelError.backendUnavailable
-                }
-            })
-            let app = MacAppModel(composition: MacAppComposition(
-                persistence: persistence, secretStore: secrets, daemon: nil, shell: shell, repository: repository, fakeService: service,
-            ), preferencesLoader: nil, applyDockPolicy: { _ in })
-            return Rig(root: root, app: app, backend: backend, installs: installs)
-        }
-
         @Test func `a named empty tunnel saves, reloads and is never installed`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
@@ -92,7 +44,7 @@
         }
 
         @Test func `the editor knows the keys of the other saved tunnels and not its own`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let first = try #require(rig.app.editor)
@@ -116,7 +68,7 @@
 
         /// M07-T14: the lab row's own steps (Generate Key Pair, a name, an address, no server) must store the tunnel.
         @Test func `an empty tunnel with a regenerated key and an address is stored`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
@@ -141,7 +93,7 @@
         }
 
         @Test func `the page, the menu and the login start refuse to activate it`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
@@ -168,7 +120,7 @@
         }
 
         @Test func `an incomplete tunnel refuses start-up and on-demand choices`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
@@ -184,7 +136,7 @@
         }
 
         @Test func `completing it installs it, and a complete tunnel cannot be saved back to incomplete`() async throws {
-            let rig = rig()
+            let rig = MacEmptyTunnelRig.make()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
             let editor = try #require(rig.app.editor)
