@@ -52,9 +52,10 @@ package struct EditorTextSession {
         keysHidden = false
     }
 
-    /// Masks the key values in the buffer again.
-    package mutating func hideKeys() {
-        guard isActive, !keysHidden else { return }
+    /// Masks the key values in the buffer again. Changed text is applied first, while a key typed into it is still there;
+    /// text that does not parse stays shown as it is, with the problem listed.
+    package mutating func hideKeys(_ model: ProfileEditorModel) {
+        guard isActive, !keysHidden, !isEdited || apply(to: model) else { return }
         text = EditorKeyMask.hidden(text)
         entry = EditorKeyMask.hidden(entry)
         keysHidden = true

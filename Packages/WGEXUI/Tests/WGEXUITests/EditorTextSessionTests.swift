@@ -45,8 +45,41 @@ private struct EditorTextSessionTests {
         #expect(!session.keysHidden && !session.isEdited)
         #expect(try session.text == (model.configurationTextForEditing()))
         #expect(try EditorFixtures.containsSecret(session.text))
-        session.hideKeys()
+        session.hideKeys(model)
         #expect(session.text == hidden && session.keysHidden && !session.isEdited)
+    }
+
+    @Test(arguments: ["PrivateKey", "PresharedKey"], ["", "# my note\n"])
+    func `a key replaced in shown text survives Hide Keys`(name: String, note: String) throws {
+        let model = try editor()
+        let other = ProfileEditorModel()
+        other.generateKeypair()
+        let replacement = try #require(other.privateKeyForField())
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.showKeys(model)
+        let line = try #require(keyLines(session.text).first { $0.hasPrefix(name) })
+        session.text = session.text.replacingOccurrences(of: String(line), with: "\(name) = \(replacement)") + note
+        session.hideKeys(model)
+        #expect(session.keysHidden && !session.isEdited && !session.text.contains(replacement))
+        #expect(model.isDirty)
+        session.showKeys(model)
+        #expect(session.text.contains("\(name) = \(replacement)") && session.text.hasSuffix(note))
+        let returned = session.returnToForm(model)
+        #expect(returned)
+        #expect(try model.configurationTextForEditing().contains("\(name) = \(replacement)"))
+    }
+
+    @Test func `Hide Keys leaves text that does not parse shown, with its problem`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.showKeys(model)
+        let typed = session.text + "NotASetting\n"
+        session.text = typed
+        session.hideKeys(model)
+        #expect(!session.keysHidden && session.text == typed && session.isEdited)
+        #expect(session.problems.first == MacStrings.textIsNotAConfiguration)
     }
 
     @Test func `applying hidden text keeps the keys, the servers and every field`() throws {
@@ -271,7 +304,7 @@ private extension EditorTextSessionTests {
         let text = try source("Editor/ProfileEditorForm+Text.swift")
         for marker in [
             "textSession.open(model, hidingKeys: true)", "\"configurationText\"", "\"editAsText\"", "\"editAsForm\"", "\"showKeys\"",
-            "textSession.returnToForm(model)", "textSession.showKeys(model)", "textSession.hideKeys()", ".privacySensitive()",
+            "textSession.returnToForm(model)", "textSession.showKeys(model)", "textSession.hideKeys(model)", ".privacySensitive()",
             "model.canEditAsText", "textSession.notice",
         ] {
             #expect(text.contains(marker), "\(marker)")

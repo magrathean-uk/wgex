@@ -61,7 +61,7 @@
             if textSession.keysHidden {
                 textSession.showKeys(model)
             } else {
-                textSession.hideKeys()
+                textSession.hideKeys(model)
             }
         }
 
