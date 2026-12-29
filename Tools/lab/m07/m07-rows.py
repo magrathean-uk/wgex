@@ -664,7 +664,8 @@ class Rows:
         time.sleep(SETTLE_SECONDS)
 
     def type_into(self, identifier, text, replace=True):
-        """Focus a text control by a click at its frame centre (inside the window), then type plain text (no key shapes)."""
+        """Focus a text control by a click at its frame centre (inside the window), then type plain text (no key shapes). Without
+        confirmed focus nothing is typed: the keys would go to another field and the failed save would read as the app's."""
         if not TEXT.fullmatch(text):
             raise ValueError("typed text must be plain")
         item = self.find(identifier)
@@ -672,7 +673,8 @@ class Rows:
             raise ValueError("missing accessible control")
         x, y = centre(item["frame"])
         self.session.lab("gui", "click", str(x), str(y))
-        self.ensure_focus(identifier, "after click")
+        if not self.ensure_focus(identifier, "after click"):
+            raise ValueError(f"{identifier} did not take the keyboard focus; nothing was typed")
         if replace:
             self.session.keystroke("a", command=True)
         self.session.keystroke(text)

@@ -292,6 +292,89 @@ class EditorProbeTests(unittest.TestCase):
                 self.assertIn("[Interface] False, MTU = 1380 False", self.note(answer))
 
 
+class FakeSession:
+    """A session with one text field on screen: the scripted focus readings in order (the last one repeats), every key recorded."""
+
+    def __init__(self, *readings):
+        self.stage, self.output = "/stage", "/nonexistent"
+        self.readings, self.keys, self.retries = list(readings), [], 0
+
+    def lab(self, *args, **kw):
+        if M.FOCUS_SCRIPT in args:
+            reading = self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
+            return reading.encode()
+        if args[-1] == "focus":
+            self.retries += 1
+        return b""
+
+    def keystroke(self, text, command=False):
+        self.keys.append(("command " if command else "") + text)
+
+
+class FakeRows(M.Rows):
+    """The real typing and focus code over FakeSession; the screens around it always show."""
+
+    def __init__(self, session):
+        super().__init__(session, None, None, 1)
+
+    def ensure_service(self):
+        pass
+
+    open_app = prime_capture = ensure_service
+
+    def press(self, identifier):
+        self.session.keys.append("press " + identifier)
+
+    def find(self, identifier, contains=None, window="1"):
+        return dict(frame=(10, 10, 100, 20), value="", name="", desc="")
+
+    def dump(self, identifier=None, window="1"):
+        return DUMP
+
+
+class TypingTests(unittest.TestCase):
+    """Issue 863: nothing is typed until the focus is confirmed on the field."""
+    NAME = "wgex.editor.field.name"
+    ON = f"focus=found\trole=AXTextField\tid0={NAME}"
+    OTHER = "focus=found\trole=AXTextField\tid0=wgex.editor.field.addresses"
+
+    def setUp(self):
+        patcher = mock.patch.object(M.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_failed_focus_sends_no_keys(self):
+        for reading in (self.OTHER, "focus=none", ""):
+            with self.subTest(reading=reading):
+                session = FakeSession(reading)
+                with self.assertRaisesRegex(ValueError, "did not take the keyboard focus"):
+                    FakeRows(session).type_into(self.NAME, "wgex-lab-m07")
+                self.assertEqual((session.retries, session.keys), (1, []))
+
+    def test_successful_retry_types_once(self):
+        session = FakeSession(self.OTHER, self.ON)
+        FakeRows(session).type_into(self.NAME, "wgex-lab-m07")
+        self.assertEqual((session.retries, session.keys), (1, ["command a", "wgex-lab-m07"]))
+
+    def test_focus_from_the_click_needs_no_retry(self):
+        session = FakeSession(self.ON)
+        FakeRows(session).type_into(self.NAME, "wgex-lab-m07", replace=False)
+        self.assertEqual((session.retries, session.keys), (0, ["wgex-lab-m07"]))
+
+    def test_the_create_row_reports_failed_focus_as_a_driver_fault(self):
+        session = FakeSession(self.OTHER)
+        rows = FakeRows(session)
+        # The key pair check is not under test: two digests, so that the row reaches the Name field with no unmet check.
+        with mock.patch.object(M, "public_key_digest", side_effect=["first", "second"]), self.assertRaises(ValueError) as caught:
+            M.RUNS["M07-CREATE-EMPTY"](rows)
+        self.assertEqual([key for key in session.keys if not key.startswith("press ")], [])
+        self.assertNotIn("press wgex.editor.save", session.keys)
+        self.assertTrue(all(item["met"] for item in rows.checks))
+        record = M.verdict("M07-CREATE-EMPTY", 1, rows.checks, caught.exception, {}, {}, {})
+        self.assertEqual((record["result"], record["rowCompleted"]), ("driverFault", False))
+        self.assertIn(self.NAME, record["firstCause"])
+
+
 class ExportRestoreTests(unittest.TestCase):
     """Issue 13: the readings of M07-EXPORT-RESTORE that decide the row, on recorded guest and peer text."""
 
