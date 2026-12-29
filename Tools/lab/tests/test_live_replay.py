@@ -550,6 +550,8 @@ class LiveReplayTests(unittest.TestCase):
         self.assertLess(stop, connect)
 
     def test_post_boot_probe_precedes_first_status_without_opening_the_app(self):
+        # The never-open driver of the other boot rows, REBOOT-LOCKDOWN and BOOT-SECRETS (live since M1-10h), is replayed in
+        # test_run8_rows.py with the GUI, journal and boot-observation seams this recorded runner lacks.
         runner, result = self.run_recorded("REBOOT-INTENT", accepted=False) # M1-10u fix pass 1: REBOOT-INTENT needs launchd runs == 1; this runner has no boot-observe, so the row is not accepted
         commands = [" ".join(argv) for argv in runner.commands]
         boot = next(i for i,c in enumerate(commands) if "verdict-actions.sh reboot" in c)
@@ -584,12 +586,6 @@ class LiveReplayTests(unittest.TestCase):
         commands = [" ".join(argv) for argv in runner.commands]
         self.assertTrue(any("verdict-actions.sh foreign-up" in c for c in commands))
         self.assertTrue(any("verdict-actions.sh foreign-down" in c for c in commands))
-
-    def test_boot_variants_use_the_never_open_driver(self):
-        # REBOOT-LOCKDOWN and BOOT-SECRETS are live since M1-10h; test_run8_rows.py replays them with the GUI,
-        # journal and boot-observation seams this recorded runner lacks.
-        _, result = self.run_recorded("REBOOT-INTENT", accepted=False) # M1-10u fix pass 1: REBOOT-INTENT needs launchd runs == 1; this runner has no boot-observe, so the row is not accepted
-        self.assertTrue(any(check["name"] == "zeroReceiptsBeforeFirstStatus" for check in result["checks"]))
 
     def test_app_quit_is_a_menu_command(self):
         runner, _ = self.run_recorded("M5.3-01")
