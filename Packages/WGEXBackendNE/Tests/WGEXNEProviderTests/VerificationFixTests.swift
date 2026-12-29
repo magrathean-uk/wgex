@@ -143,9 +143,22 @@ private struct VerificationFixTests {
         await controller.sleep(); try await controller.wake()
         try await controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 7))
         #expect(await engine.calls.count == 4)
+        #expect(await engine.attemptsAfterShutdown == 0)
         await engine.resumeShutdown()
         await stop.value
+        #expect(await engine.attemptsAfterShutdown == 0)
         #expect(await controller.status == .idle)
+    }
+
+    @Test
+    func `the fake engine counts a call it refuses after shutdown`() async throws {
+        let engine = try FakeEngine(configuration: EngineConfiguration(
+            tun: .networkExtension(descriptor: 42), mobileQuirks: true, processLimits: .constrained,
+        ))
+        await engine.shutdown()
+        await #expect(throws: EngineError.invalidHandle) { _ = try await engine.statistics() }
+        await engine.shutdown()
+        #expect(await engine.attemptsAfterShutdown == 2)
     }
 
     @Test

@@ -72,7 +72,9 @@ private struct DeviceBehaviourTests {
         try await h.startAndSettle()
         let other = ProviderPath(satisfied: true, interfaceIndex: 4, gateways: ["198.51.100.1"])
         await h.system.yieldPath(other)
-        await eventually { await h.system.reasserting }
+        // Reasserting is reported before the sockets move; the handshake is asked for once they have.
+        await eventually { await h.engine.calls.contains(.forceHandshake) }
+        #expect(await h.system.reasserting)
         #expect(await h.resolver.queries == [nil, 4])
         #expect(await h.engine.calls.filter { $0 == .bumpSockets(v4: 4, v6: 4) }.count == 2)
         // An IPv6-only network on the same interface and gateway is a change too.

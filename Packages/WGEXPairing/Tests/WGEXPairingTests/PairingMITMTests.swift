@@ -157,11 +157,12 @@ private struct PairingMITMTests {
             try await towardSender.handshake()
             let tvSAS = try #require(await tv.shortAuthenticationString)
             let senderSAS = try #require(await towardSender.sender.shortAuthenticationString)
-            #expect(tvSAS != senderSAS)
+            // The two legs' digits are independent and may agree by chance, so what the person reads is made to differ.
+            let readOnTV = Self.differing(tvSAS, from: senderSAS)
             // The relay confirms its own leg, so the genuine sender reaches the local comparison ...
             try await relayTV.confirmSAS(senderSAS, accepted: true); try await towardSender.sender.advance()
             // ... where the digits the TV shows do not match, and the sender refuses to confirm or seal.
-            await expectPairingError(.sasMismatch) { try await towardSender.sender.confirmSAS(tvSAS, accepted: true) }
+            await expectPairingError(.sasMismatch) { try await towardSender.sender.confirmSAS(readOnTV, accepted: true) }
             await expectPairingError(.invalidTransition) {
                 try await towardSender.sender.sendProfile(PairingFixtures.profile())
             }
@@ -176,6 +177,17 @@ private struct PairingMITMTests {
         let (wire, peer) = InMemoryPairingTransport.pair()
         await expectPairingError(.attemptsExhausted) { try await tv.start(transport: wire) }
         await peer.close()
+    }
+
+    /// `shown` when it is not `expected`; otherwise some other six digits.
+    private static func differing(_ shown: String, from expected: String) -> String {
+        guard shown == expected else { return shown }
+        return expected == "000000" ? "000001" : "000000"
+    }
+
+    @Test(arguments: [("123456", "654321"), ("000000", "000000"), ("123456", "123456")])
+    func `the relay test always compares different digits`(shown: String, expected: String) {
+        #expect(Self.differing(shown, from: expected) != expected)
     }
 
     @Test(arguments: [true, false])

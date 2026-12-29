@@ -26,9 +26,9 @@ M1-14: `interop-repeated-{address,dns,allowedips}.conf` accumulate values in fil
 `interop-ignored-{fwmark,saveconfig}.conf` are accepted with `warning/unsupportedSetting` diagnostics that explain what to do
 instead. `interop-ignored-table.conf` (`Table = auto`) is the default and produces no diagnostic.
 `interop-ignored-{preup,postup,predown,postdown}.conf` and `with-hooks-rejected.conf` are accepted with `warning/ignoredHook`
-diagnostics. Hook lines are never executed or applied; their text is kept verbatim in `TunnelProfile.hooks` (with a stable
-consent hash) so a later explicit "run anyway" feature can use it. The legacy `with-hooks-rejected.conf` filename is retained
-for corpus compatibility.
+diagnostics. Importing executes and applies nothing; their text is kept verbatim in `TunnelProfile.hooks` with a stable consent
+hash. A hook runs only on the Mac, after the person and an administrator agree to that exact text. The legacy
+`with-hooks-rejected.conf` filename is retained for corpus compatibility.
 
 P1 parser fixtures:
 
@@ -49,10 +49,10 @@ Odd but valid files, and files that stay refused (`ImportOddFilesTests`):
 | `empty-address-value.conf` | `Address =` with an empty value (valid for wg-quick) | the same as `no-address.conf` |
 | `no-peer.conf` | no `[Peer]` section | as above, with "Needs a server before it can connect" |
 | `empty-allowedips.conf` | `AllowedIPs =` with an empty value, the only server | parsed; unfinished like `no-address.conf`: no peer has a range, so it cannot run (a tunnel to finish on the Mac, refused where it must be complete) |
-| `peer-routes-nothing.conf` | two servers, the second with `AllowedIPs =` | complete (the first routes); the review warns "This peer routes nothing." and nothing else |
+| `peer-routes-nothing.conf` | two servers, the second with `AllowedIPs =` | complete (the first routes) and without an error; the review warns "This peer routes nothing." for the second, and also `missingDNS` because the file has no `DNS` line |
 | `stock-client-accepts.conf` | `ListenPort = 0`, an empty `DNS =`, trailing commas, underscores in a search domain and a host name, `[Peer]` before `[Interface]` | accepted without an error, as the stock client does; port 0 is no fixed port |
 | `no-private-key.conf` | `[Interface]` without `PrivateKey` | refused (`invalidKey`) |
 | `not-a-config.conf` | plain text | refused (`unknownKey`) |
-| `mtu-below-1280.conf` | `MTU = 1000` | refused (`invalidMTU`): wg-quick passes any number to the system, but WGEX's tunnels need 1280 to 1500 |
+| `mtu-below-1280.conf` | `MTU = 1000` | imported as written with `warning/unusualMTU`: the file is IPv4 only, where WGEX takes 576 and up |
 
 UTF-16 files are built inside the tests from the fixtures above, so no binary fixture is kept.

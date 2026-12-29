@@ -31,6 +31,8 @@ public actor ProviderController {
     private var activeRevision: UInt64?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// How many callers wait for the lifecycle lock; tests order their events by it.
+    package var lifecycleWaiterCount: Int { waiters.count }
     private var sleepInstant: TimeInterval?
     internal var sleeping = false
     private var lastHandshake: Date?

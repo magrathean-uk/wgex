@@ -14,13 +14,20 @@ private struct RoundTripStoreTests {
         return url
     }
 
-    private static func profile(_ fixture: String = "hooks-classified") throws -> (TunnelProfile, String) {
+    private static func parsed(_ fixture: String) throws -> ParsedConfiguration {
         let text = try String(contentsOf: RoundTripSerialisationTests.fixtureURL("conf/\(fixture).conf"), encoding: .utf8)
-        let parsed = try RoundTripSerialisationTests.parse(text, name: "Old tunnel")
+        return try RoundTripSerialisationTests.parse(text, name: "Old tunnel")
+    }
+
+    private static func document(of parsed: borrowing ParsedConfiguration) -> TunnelProfile {
         var profile = parsed.profile
         profile.original = nil
         profile.protection.ipv6Policy = .blockOutside
-        return try (profile, RoundTripSerialisationTests.export(parsed))
+        return profile
+    }
+
+    private static func profile(_ fixture: String = "hooks-classified") throws -> TunnelProfile {
+        try document(of: parsed(fixture))
     }
 
     private static func write(_ profile: TunnelProfile, version: Int, removing keys: [String], in root: URL) throws -> URL {
@@ -41,11 +48,17 @@ private struct RoundTripStoreTests {
     ) async throws {
         let root = try Self.container()
         defer { try? FileManager.default.removeItem(at: root) }
-        let (profile, _) = try Self.profile("interop-ignored-fwmark")
+        let parsed = try Self.parsed("interop-ignored-fwmark")
+        let profile = Self.document(of: parsed)
+        let exported = try RoundTripSerialisationTests.export(parsed)
         let url = try Self.write(profile, version: older.0, removing: older.1, in: root)
         let loaded = try #require(try await ProfileStore(container: root, admitsIncomplete: true).list().first)
         #expect(loaded.interface == profile.interface && loaded.peers == profile.peers && loaded.name == profile.name)
         #expect(loaded.hooks.isEmpty && loaded.exclusions == .empty)
+        let reexported = try RoundTripSerialisationTests.export(loaded, secrets: parsed.secrets)
+        #expect(reexported == exported)
+        let reread = try RoundTripSerialisationTests.parse(reexported)
+        #expect(reread.profile.interface == loaded.interface && reread.profile.peers == loaded.peers)
         let rewritten = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: url))
         #expect(rewritten.schemaVersion == ProfileDocument.currentSchemaVersion)
         #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) == [url.lastPathComponent])
@@ -55,7 +68,7 @@ private struct RoundTripStoreTests {
     func `hooks and exclusions of a current document are not lost by the older-version path`() async throws {
         let root = try Self.container()
         defer { try? FileManager.default.removeItem(at: root) }
-        var (profile, _) = try Self.profile()
+        var profile = try Self.profile()
         profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24", "example.test", "6881/udp"])
         _ = try Self.write(profile, version: 2, removing: [], in: root)
         let loaded = try #require(try await ProfileStore(container: root, admitsIncomplete: true).list().first)
@@ -70,7 +83,7 @@ private struct RoundTripStoreTests {
             chmod(root.appendingPathComponent("profiles").path, 0o700)
             try? FileManager.default.removeItem(at: root)
         }
-        var (profile, _) = try Self.profile()
+        var profile = try Self.profile()
         let store = ProfileStore(container: root, admitsIncomplete: true)
         try await store.save(profile)
         let folder = root.appendingPathComponent("profiles")
@@ -91,7 +104,7 @@ private struct RoundTripStoreTests {
     func `temporary files left by an interrupted write are reclaimed, and only old ones`() async throws {
         let root = try Self.container()
         defer { try? FileManager.default.removeItem(at: root) }
-        let (profile, _) = try Self.profile()
+        let profile = try Self.profile()
         let store = ProfileStore(container: root, admitsIncomplete: true)
         try await store.save(profile)
         let folder = root.appendingPathComponent("profiles")

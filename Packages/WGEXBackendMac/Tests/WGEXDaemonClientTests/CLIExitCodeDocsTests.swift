@@ -20,7 +20,7 @@ private struct CLIExitCodeDocsTests {
         let doc = try String(contentsOf: root.appendingPathComponent("docs/command-line.md"), encoding: .utf8)
         let table = doc.components(separatedBy: "## Exit codes").last ?? ""
         let (_, _, _, client) = clientFixture()
-        let usage = await WGEXCLICore(client: client, service: UsageService()).run([]).output
+        let usage = await WGEXCLICore(client: client, service: UsageService(), catalog: .empty).run([]).output
         await client.disconnect()
 
         let rows = DaemonFailure.catalog.values

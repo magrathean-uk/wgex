@@ -23,13 +23,28 @@ public final class SharedLogFile: Sendable {
     public let capBytes: Int
     private let lockURL: URL
     private let redactor: Redactor
+    /// The system call that takes the bytes; a test replaces it to fail a write as a full disk does.
+    private let write: Write
 
-    public init(
+    internal typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+
+    public convenience init(
         directory: URL,
         name: String = "wgex-shared.log",
         capBytes: Int = SharedLogFile.defaultCapBytes,
         redactor: Redactor = Redactor(),
     ) {
+        self.init(directory: directory, name: name, capBytes: capBytes, redactor: redactor) { Darwin.write($0, $1, $2) }
+    }
+
+    internal init(
+        directory: URL,
+        name: String = "wgex-shared.log",
+        capBytes: Int = SharedLogFile.defaultCapBytes,
+        redactor: Redactor = Redactor(),
+        write: @escaping Write,
+    ) {
+        self.write = write
         url = directory.appending(path: name, directoryHint: .notDirectory)
         lockURL = directory.appending(path: name + ".lock", directoryHint: .notDirectory)
         self.capBytes = max(capBytes, Self.maxLineBytes + 64)
@@ -55,7 +70,7 @@ public final class SharedLogFile: Sendable {
                 }
                 close(probe)
             }
-            guard Self.writeAll(fd, prefix + line) else { return false }
+            guard writeAll(fd, prefix + line) else { return false }
             var info = stat()
             if fstat(fd, &info) == 0, Int(info.st_size) > capBytes {
                 evict()
@@ -192,14 +207,14 @@ public final class SharedLogFile: Sendable {
         // Created 0600 explicitly: the umask must not decide the log's mode after the rename.
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         guard fd >= 0 else { return }
-        let written = Self.writeAll(fd, kept)
+        let written = writeAll(fd, kept)
         close(fd)
         if !written || rename(temp.path, url.path) != 0 {
             unlink(temp.path)
         }
     }
 
-    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else {
                 return true

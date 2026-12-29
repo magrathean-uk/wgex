@@ -54,11 +54,19 @@ private struct ProviderControllerTests {
         try await h.start()
         guard case .active = await h.controller.status.phase else { Issue.record("Not active"); return }
         #expect(await h.system.descriptors == 1)
-        #expect(await h.engine.calls.count == 2)
-        #expect(await h.engine.calls.last == .up)
-        await h.controller.stopTunnel(reason: 17)
+        let opening = await h.engine.calls
+        #expect(opening.count == 2 && opening.last == .up)
+        if case .setConfiguration = opening.first {} else { Issue.record("The engine was not configured first") }
+        // Preparing the start cleared settings too: only what follows belongs to the stop.
+        let applied = await h.system.settings.count
+        await h.engine.suspendShutdown()
+        let stop = Task { await h.controller.stopTunnel(reason: 17) }
+        await eventually { await h.engine.isShutDown }
         #expect(await h.engine.calls.suffix(2) == [.down, .shutdown])
-        #expect(await h.system.settings.last == .some(nil))
+        #expect(await h.system.settings.count == applied)
+        await h.engine.resumeShutdown()
+        await stop.value
+        #expect(await Array(h.system.settings.dropFirst(applied)) == [nil])
         #expect(await h.controller.lastStopReason == 17)
         #expect(await h.controller.status == .idle)
     }

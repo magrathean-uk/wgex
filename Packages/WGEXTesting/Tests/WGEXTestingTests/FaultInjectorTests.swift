@@ -9,12 +9,14 @@ private struct FaultInjectorTests {
     func `armed faults are consumed in order and counted`() {
         let faults = FaultInjector()
         faults.arm("start", error: TunnelError.timedOut, times: 2)
+        faults.arm("start", error: TunnelError.permissionDenied)
         #expect(faults.fault(at: "stop", as: TunnelError.self) == nil)
         #expect(faults.fault(at: "start", as: ServiceError.self) == nil)
         #expect(faults.fault(at: "start", as: TunnelError.self) == .timedOut)
         #expect(faults.fault(at: "start", as: TunnelError.self) == .timedOut)
+        #expect(faults.fault(at: "start", as: TunnelError.self) == .permissionDenied)
         #expect(faults.fault(at: "start", as: TunnelError.self) == nil)
-        #expect(faults.triggerCount(at: "start") == 2)
+        #expect(faults.triggerCount(at: "start") == 3)
     }
 
     @Test

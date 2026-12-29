@@ -175,12 +175,15 @@ private struct SystemTruthTests {
         let client = NEManagerClient(system: system, platform: .iOS)
         var updates = Updates(client)
         #expect(await updates.until { $0.phase == .idle } != nil)
+        // Idle is replayed before the client has loaded anything. A first read subscribes it and leaves priming nothing
+        // to read, so the read held below is the one asked for here.
+        #expect(await client.savedTunnels()?.first?.isIdle == true)
         await system.holdNextLoad()
         let read = Task { await client.savedTunnels() }
         await system.waitUntilLoadHeld()
         await system.emit(profile.id, .connected)
         await system.releaseLoad()
-        _ = await read.value
+        #expect(await read.value?.first?.isIdle == true)
         #expect(await updates.until { isActive($0, profile) } != nil)
         #expect(await client.savedTunnels()?.first?.isIdle == false)
         await client.shutdown()

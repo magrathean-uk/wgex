@@ -193,6 +193,21 @@
             #expect(try Self.contents(target) == ["keep"])
         }
 
+        @Test func `an earlier export that cannot be replaced is left as it was`() throws {
+            let folder = try Self.folder()
+            let target = folder.appending(path: "out.zip")
+            defer {
+                _ = chflags(target.path, 0)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            try Data("earlier export".utf8).write(to: target)
+            // An immutable file: the new bytes are written beside it, and the rename over it is refused.
+            #expect(chflags(target.path, UInt32(UF_IMMUTABLE)) == 0)
+            #expect(throws: MacDiagnosticsFile.WriteFailure.self) { try MacDiagnosticsFile.write(Self.archive, to: target) }
+            #expect(try Data(contentsOf: target) == Data("earlier export".utf8))
+            #expect(try Self.contents(folder) == ["out.zip"])
+        }
+
         @Test func `a second export while one runs is ignored and the sheet can be reset`() async {
             let gate = Gate()
             let record = Recorder()

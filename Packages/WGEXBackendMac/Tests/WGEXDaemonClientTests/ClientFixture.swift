@@ -232,7 +232,7 @@ package actor RecordingClientTransport: XPCTransport {
             return try WireCodec.encode(replyOverride)
         }
         let reply = try await base.send(envelope, secrets: secrets)
-        if case .installProfileCAS = try Envelope.decode(envelope).body, let failure = lostCASReply {
+        if case .installProfileCAS = request, let failure = lostCASReply {
             lostCASReply = nil
             throw failure
         }

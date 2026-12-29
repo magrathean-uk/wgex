@@ -69,7 +69,7 @@ private struct CLITunnelCommandTests {
         let text = await core.run(["list"])
         #expect(text.exitCode == 0)
         let lines = text.output.split(separator: "\n").map(String.init)
-        #expect(lines.count == 3)
+        try #require(lines.count == 3)
         #expect(lines[0].hasPrefix("NAME") && lines[0].contains("KILL SWITCH") && lines[0].hasSuffix("ON-DEMAND"))
         // Sorted by name; Home is connected with the kill switch on, Work is idle with on-demand armed.
         #expect(lines[1].hasPrefix("Home") && lines[1].contains(home.id.uuidString) && lines[1].contains("connected"))
@@ -80,7 +80,7 @@ private struct CLITunnelCommandTests {
         let json = await core.run(["list", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
         let rows = try #require(fields["tunnels"] as? [[String: Any]])
-        #expect(rows.map { $0["name"] as? String } == ["Home", "Work"])
+        try #require(rows.map { $0["name"] as? String } == ["Home", "Work"])
         #expect(rows[0]["state"] as? String == "connected" && rows[0]["killSwitch"] as? Bool == true)
         #expect(rows[1]["state"] as? String == "idle" && rows[1]["onDemand"] as? Bool == true)
         #expect(fields["daemonReachable"] as? Bool == true)

@@ -8,11 +8,17 @@ import WGEXCore
 /// In-memory links have no timeout of their own; the limit turns a stalled exchange into a failure.
 @Suite(.timeLimit(.minutes(1)))
 private struct PairingV2ReceiverTests {
-    /// single-peer-full-tunnel.conf is left out: the shared parser gate refuses an IPv4-only full tunnel without an
-    /// IPv6 policy (ipv6PolicyRequired), in v1 and v2 alike.
-    @Test(arguments: [("multi-peer-split.conf", 2, 1), ("server-two-peers.conf", 2, 1), ("ipv6-dual-stack.conf", 1, 0)])
+    @Test(arguments: [
+        ("single-peer-full-tunnel.conf", 1, 1), ("multi-peer-split.conf", 2, 1), ("server-two-peers.conf", 2, 1),
+        ("ipv6-dual-stack.conf", 1, 0),
+    ])
     func `an accepted profile keeps every PSK and every omission`(name: String, peers: Int, keyed: Int) async throws {
         let original = try PairingFixtures.profile(name)
+        // Only the IPv4-only full tunnel has its IPv6 blocked by the parser, with one warning and no error.
+        let blocked = name == "single-peer-full-tunnel.conf"
+        #expect(original.diagnostics.filter { $0.code == .ipv6BlockedIPv4Only }.count == (blocked ? 1 : 0))
+        #expect((original.profile.protection.ipv6Policy == .blockOutside) == blocked)
+        #expect(!original.diagnostics.contains { $0.severity == .error })
         let fingerprints = try pairingPSKFingerprints(original)
         let flags = Dictionary(uniqueKeysWithValues: original.profile.peers.map { ($0.publicKey, $0.hasPresharedKey) })
         #expect(flags.count == peers); #expect(fingerprints.count == keyed)
@@ -137,9 +143,30 @@ private struct PairingV2ReceiverTests {
 
     @Test(arguments: [true, false])
     func `the store commit is not interrupted by cancellation or expiry`(cancel: Bool) async throws {
+        let left = try await Self.commitWhileInterrupted(cancel: cancel)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while left.tv != nil || left.sink != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(left.tv == nil, "the receiver outlives its session")
+        #expect(left.sink == nil, "the sink outlives the receiver")
+    }
+
+    /// Weak references only, to see what the exchange leaves alive.
+    private struct Probes {
+        weak var tv: PairingSession?
+        weak var sink: RecordingPairingSink?
+    }
+
+    private static func commitWhileInterrupted(cancel: Bool) async throws -> Probes {
         let rig = try await PairingRig.make()
         let during = Mutex<PairingSession.State?>(nil)
-        await rig.sink.setStoreHook { [tv = rig.tv, clock = rig.clock] in
+        // The sink keeps this hook and the receiver keeps the sink: a strong capture here would never be released.
+        await rig.sink.setStoreHook { [weak tv = rig.tv, clock = rig.clock] in
+            guard let tv else {
+                Issue.record("The receiver was released while it stored")
+                return
+            }
             if cancel {
                 await tv.cancel()
             } else {
@@ -160,5 +187,6 @@ private struct PairingV2ReceiverTests {
             await expectPairingError(.expired) { try await rig.sender.advance() }
             #expect(await rig.sender.state == .outcomeUnknown)
         }
+        return Probes(tv: rig.tv, sink: rig.sink)
     }
 }

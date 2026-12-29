@@ -112,14 +112,14 @@ private struct StatusTruthTests {
         let transport = ScriptedStatusTransport()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         _ = try await client.connect()
+        // Connecting already subscribes and reads the status: only what is sent after the loss counts.
+        let setup = await transport.requests.count
         await transport.emit(.subscriptionLost)
-        for _ in 0 ..< 1000 {
-            if await transport.requests.count >= 5 {
-                break
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await transport.requests.count < setup + 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
             }
-            await Task.yield()
-        }
-        #expect(await transport.requests.suffix(2) == [.subscribeEvents(includeLogs: false), .status])
+        #expect(await Array(transport.requests.dropFirst(setup)) == [.subscribeEvents(includeLogs: false), .status])
         await client.disconnect()
     }
 
@@ -216,7 +216,6 @@ package actor ScriptedStatusTransport: XPCTransport {
     }
 
     package var dropStatus = false
-    package var statusDelay: Duration = .zero
 
     package init(daemonBuild: Int = 10, measuredAtContinuous: TimeInterval = XPCClock.continuousSeconds) {
         self.daemonBuild = daemonBuild
@@ -270,9 +269,6 @@ package actor ScriptedStatusTransport: XPCTransport {
                 return try await RequestDeadline(clock: .init(now: { 0 }, sleep: { _ in })).wait(
                     for: .status, begin: { _ in }, interrupted: { [callbacks] in await callbacks?.invalidated() },
                 )
-            }
-            if statusDelay != .zero {
-                try await ContinuousClock().sleep(for: statusDelay)
             }
             var status = TunnelStatus.idle
             status.sequence = 1

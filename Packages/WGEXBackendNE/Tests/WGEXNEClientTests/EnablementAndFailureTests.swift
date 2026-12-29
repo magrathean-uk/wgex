@@ -51,6 +51,22 @@ private struct EnablementAndFailureTests {
         try await client.followOnDemandRules(profile.id)
         #expect(await system.stored.first?.isEnabled == true)
         #expect(await system.stored.first?.isOnDemandEnabled == true)
+        var off = profile
+        off.onDemand = .off
+        try await client.install(off)
+        try await client.followOnDemandRules(off.id)
+        #expect(await system.stored.first?.isOnDemandEnabled == false)
+        #expect(await system.stored.first?.configuration.onDemandRules.isEmpty == true)
+        #expect(await system.stored.first?.isEnabled == true)
+        // Somebody else disables the manager before the empty rules are followed: it stays disabled.
+        try await client.install(profile)
+        try await client.followOnDemandRules(profile.id)
+        try await client.install(off)
+        let manager = try #require(await system.stored.first?.id)
+        await system.changeBehind(manager) { $0.isEnabled = false }
+        try await client.followOnDemandRules(off.id)
+        #expect(await system.stored.first?.isOnDemandEnabled == false)
+        #expect(await system.stored.first?.isEnabled == false)
         await client.shutdown()
     }
 

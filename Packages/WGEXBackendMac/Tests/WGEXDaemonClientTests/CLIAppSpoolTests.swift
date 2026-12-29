@@ -23,19 +23,14 @@ private struct CLIAppSpoolTests {
         let (spool, root) = try spool()
         defer { try? FileManager.default.removeItem(at: root) }
         let request = CLIAppRequest(action: .setKillSwitch, profileID: UUID(), enabled: true)
-        let app = Task {
-            while true {
-                if let pending = spool.pendingRequests().first?.request {
-                    #expect(spool.claim(pending))
-                    #expect(!spool.claim(pending), "a claimed request cannot be acted on twice")
-                    spool.respond(CLIAppResponse(id: pending.id, status: .done))
-                    return pending
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-        }
-        let answer = try await spool.submit(request, wait: 10, poll: .milliseconds(10))
-        let seen = try await app.value
+        let (answer, answered) = try await responding(with: {
+            guard let pending = spool.pendingRequests().first?.request else { return nil as CLIAppRequest? }
+            #expect(spool.claim(pending))
+            #expect(!spool.claim(pending), "a claimed request cannot be acted on twice")
+            spool.respond(CLIAppResponse(id: pending.id, status: .done))
+            return pending
+        }, while: { try await spool.submit(request, wait: 10, poll: .milliseconds(10)) })
+        let seen = try #require(answered)
         #expect(answer.status == .done)
         #expect(seen.id == request.id && seen.action == request.action && seen.profileID == request.profileID && seen.enabled == true)
         // Both files are gone afterwards, and the directory is the user's alone.
@@ -65,17 +60,18 @@ private struct CLIAppSpoolTests {
 
         // A garbled answer ends the command, and the request does not stay behind to be shown to the person later.
         let request = CLIAppRequest(action: .setKillSwitch, profileID: UUID(), enabled: false)
-        let garbage = Task {
-            let url = spool.directory.appendingPathComponent("\(request.id.uuidString).response")
-            while !FileManager.default.fileExists(atPath: spool.directory.appendingPathComponent("\(request.id.uuidString).request").path) {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+        let asked = spool.directory.appendingPathComponent("\(request.id.uuidString).request")
+        let url = spool.directory.appendingPathComponent("\(request.id.uuidString).response")
+        let (_, answeredWithGarbage) = try await responding(with: {
+            guard FileManager.default.fileExists(atPath: asked.path) else { return nil as Bool? }
             try Data("not json".utf8).write(to: url)
-        }
-        await #expect(throws: CLIAppSpoolError.unreadableAnswer) {
-            try await spool.submit(request, wait: 5, poll: .milliseconds(10))
-        }
-        try await garbage.value
+            return true
+        }, while: { () async -> Void in
+            await #expect(throws: CLIAppSpoolError.unreadableAnswer) {
+                try await spool.submit(request, wait: 5, poll: .milliseconds(10))
+            }
+        })
+        #expect(answeredWithGarbage == true)
         #expect(try FileManager.default.contentsOfDirectory(atPath: spool.directory.path).isEmpty)
     }
 
@@ -166,6 +162,14 @@ private struct CLIAppSpoolTests {
         // Requests within the scan bound got a truthful "busy"; the rest were deleted unread.
         let busy = left.filter { $0.hasSuffix(".response") && $0 != old.lastPathComponent }
         #expect(busy.count == 28)
+        let answered = try busy.map { name in
+            let data = try Data(contentsOf: spool.directory.appendingPathComponent(name))
+            let reply = try JSONDecoder().decode(CLIAppResponse.self, from: data)
+            #expect(reply == CLIAppResponse(id: reply.id, status: .busy))
+            #expect(name == "\(reply.id.uuidString).response")
+            return reply.id
+        }
+        #expect(Set(answered) == Set(flood[4 ..< 32].map(\.id)))
         #expect(FileManager.default.fileExists(atPath: old.path) && FileManager.default.fileExists(atPath: temporary.path))
 
         _ = spool.pendingRequests(now: Date().addingTimeInterval(CLIAppSpool.defaultWait + 5))
