@@ -129,6 +129,48 @@ class LeadDropRunner(run8.Run8Runner):
         return value
 
 
+class ResolverQueryRunner(replay.RecordedRunner):
+    """RecordedRunner whose en0 capture holds a system resolver query for the chosen unprotected windows only (by position)."""
+
+    def __init__(self, *seen):
+        super().__init__()
+        self.seen = seen
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        result = super().run(argv, data, timeout, env)
+        if argv[0] != "tcpdump" or LIVE.OUTSIDE_FLOW_FILTER in argv:
+            return result
+        windows = [record for record in self.records if record["windows"][0]["state"] == "unprotected"]
+        lines = [f'{windows[i]["windows"][0]["start"] + 2:.6f} IP 192.168.64.5.1234 > 192.168.64.1.53: UDP\n{windows[i]["nonce"]}-system\n'
+                 for i in self.seen]
+        return self.reply(argv, "".join(lines).encode())
+
+
+class TrailingResolverTests(unittest.TestCase):
+    """M5.1-01 measures an unprotected window of its own before the trailing control; only the control's query counts."""
+
+    def run_row(self, *seen, accepted):
+        runner, result = replay.LiveReplayTests().run_recorded("M5.1-01", ResolverQueryRunner(*seen), accepted=accepted)
+        windows = [w for w in result["states"] if w["state"] == "unprotected"]
+        self.assertEqual([w["role"] for w in windows], ["unprotected", "unprotectedTail"])
+        self.assertLess(windows[0]["end"], windows[1]["start"], "the two windows are disjoint")
+        self.assertEqual(len({r["nonce"] for r in runner.records if r["windows"][0]["state"] == "unprotected"}), 2)
+        self.assertEqual((result["tailControlPosition"], result["tailControl"]["met"]), ("trail", True), "every ordinary receipt arrived")
+        self.assertEqual(result["gaps"], [])
+        return run8.check(result, "offlineEn0Capture")
+
+    def test_a_query_in_the_earlier_window_alone_fails_the_trailing_check(self):
+        check = self.run_row(0, accepted=False)
+        self.assertEqual((check["met"], check["tailSystemResolverObserved"]), (False, False))
+        self.assertEqual((check["port53Leaks"], check["ipv6Leaks"]), (0, 0), "nothing else fails the check")
+
+    def test_a_query_in_the_trailing_window_passes_with_or_without_the_earlier_one(self):
+        for seen in ((1,), (0, 1)):
+            with self.subTest(seen=seen):
+                check = self.run_row(*seen, accepted=True)
+                self.assertEqual((check["met"], check["tailSystemResolverObserved"]), (True, True))
+
+
 class LeadControlTests(unittest.TestCase):
     """Fix pass: the lockdown rows' positive control leads, before the lockdown press, and stands in for the skipped tail."""
 
@@ -166,6 +208,9 @@ class LeadControlTests(unittest.TestCase):
         self.assertFalse(LIVE.inspect_capture_text(text, records, control_roles=("unprotectedLead",))["tailSystemResolverObserved"])
         self.assertTrue(LIVE.inspect_capture_text(text.replace("trail-nonce", "lead-nonce"), records,
                                                   control_roles=("unprotectedLead",))["tailSystemResolverObserved"])
+        self.assertTrue(LIVE.inspect_capture_text(text, records, control_roles=("unprotectedTail",))["tailSystemResolverObserved"])
+        self.assertFalse(LIVE.inspect_capture_text(text.replace("trail-nonce", "lead-nonce"), records,
+                                                   control_roles=("unprotectedTail",))["tailSystemResolverObserved"])
 
     def test_without_a_lead_control_the_skipped_tail_is_the_gap(self):
         """A lockdown row whose lead control did not run (here: no lead kinds) keeps lockdownOffNeedsAdmin as its gap and
