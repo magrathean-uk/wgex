@@ -42,9 +42,11 @@
         }
     }
 
-    /// The two surfaces that carry the primary control (ADR-030 section 6 rule 1).
+    /// The two resolutions of the primary control (ADR-030 section 6 rule 1): the window's selection, run by
+    /// `toggleConnection()`, and the Tunnel menu's target, run by `toggleActiveConnection()`. Neither is the tunnel page's
+    /// button, which has its own effect and is compared with the menu command below.
     private enum Surface: String, CaseIterable, Sendable {
-        case window, menu
+        case selection, menu
     }
 
     private enum Situation: String, Sendable {
@@ -69,8 +71,10 @@
             let profile: TunnelProfile
         }
 
-        private func makeHarness(_ situation: Situation, policy: OnDemandPolicy = rule) async -> Harness {
-            var profile = TunnelProfile(name: "Home VPN")
+        private func makeHarness(
+            _ situation: Situation, policy: OnDemandPolicy = rule, base: TunnelProfile = TunnelProfile(name: "Home VPN"),
+        ) async -> Harness {
+            var profile = base
             profile.onDemand = policy
             let transport = RecordingTransport()
             let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
@@ -116,11 +120,11 @@
         }
 
         private func label(_ surface: Surface, _ model: MacShellModel) -> String {
-            surface == .window ? model.windowPrimaryControl.title : model.menuPrimaryControl.title
+            surface == .selection ? model.windowPrimaryControl.title : model.menuPrimaryControl.title
         }
 
         private func press(_ surface: Surface, _ model: MacShellModel) async {
-            if surface == .window {
+            if surface == .selection {
                 await model.toggleConnection()
             } else {
                 await model.toggleActiveConnection()
@@ -172,6 +176,49 @@
             await press(surface, harness.model)
             let requests = await harness.transport.controlRequests
             #expect(requests == [.stopCurrent(reason: .userRequested)])
+            await harness.client.disconnect()
+        }
+
+        // MARK: The tunnel page's button and the Tunnel menu's command
+
+        @Test
+        func `for a disarmed rule the page's Activate starts the tunnel and the menu command arms it`() async throws {
+            let complete = try EditorFixtures.profile()
+            let page = await makeHarness(.disarmed, base: complete)
+            let status = MacTunnelPagePresentation(model: page.model, profile: page.profile).status
+            #expect(status.buttonTitle == MacStrings.activate)
+            #expect(status.buttonEnabled)
+            await page.model.toggleMenuTunnel(page.profile.id)
+            let started = await page.transport.controlRequests
+            #expect(started == [.startIntent(profileID: page.profile.id, transport: nil, hasSecrets: false)])
+            await page.client.disconnect()
+
+            let menu = await makeHarness(.disarmed, base: complete)
+            #expect(menu.model.tunnelMenuCommand.title.hasPrefix("Enable on-demand for "))
+            #expect(menu.model.tunnelMenuCommand.enabled)
+            await menu.model.toggleActiveConnection()
+            let armed = await menu.transport.controlRequests
+            #expect(armed == [.armOnDemand(profileID: menu.profile.id, hasSecrets: false)])
+            await menu.client.disconnect()
+        }
+
+        @Test
+        func `for an armed idle rule the page still offers Activate and the menu command disarms`() async throws {
+            let harness = try await makeHarness(.armedIdle, base: EditorFixtures.profile())
+            #expect(MacTunnelPagePresentation(model: harness.model, profile: harness.profile).status.buttonTitle == MacStrings.activate)
+            #expect(harness.model.tunnelMenuCommand.title.hasPrefix("Disable on-demand for "))
+            await harness.model.toggleActiveConnection()
+            let requests = await harness.transport.controlRequests
+            #expect(requests == [.disarmOnDemand(profileID: harness.profile.id)])
+            await harness.client.disconnect()
+        }
+
+        @Test
+        func `a pending command disables both the page's button and the menu command`() async throws {
+            let harness = try await makeHarness(.disarmed, base: EditorFixtures.profile())
+            harness.model.pendingAction = .disconnecting
+            #expect(!MacTunnelPagePresentation(model: harness.model, profile: harness.profile).status.buttonEnabled)
+            #expect(!harness.model.tunnelMenuCommand.enabled)
             await harness.client.disconnect()
         }
 
