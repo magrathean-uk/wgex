@@ -2666,12 +2666,14 @@ private let package = Package(
         (fixtures / "conf/input.conf").write_text("# fixture\n")
         (fixtures / "fuzz/reproducers").mkdir(parents=True)
         (fixtures / "fuzz/stats-golden.json").write_text("{}\n")
+        (fixtures / "fuzz/reproducers/original.bin").write_bytes(b"checked in")
         (fixtures / "pairing").mkdir()
         shutil.copytree(ROOT / "Tests/Fixtures/keys", fixtures / "keys")
         tools = work / "bin"
         tools.mkdir()
         swift = tools / "swift"
-        swift.write_text('#!/bin/bash\nif [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
+        swift.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >>"$WGEX_FUZZ_TEST_MARKER.swift"\n'
+                         'if [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
         swift.chmod(0o755)
         marker = work / "campaign-root"
         binary = tools / "swift-fuzz"
@@ -2680,6 +2682,7 @@ printf '%s' "$1" >"$WGEX_FUZZ_TEST_MARKER"
 [[ -f "$1/Tests/Fixtures/keys/server.pub" ]] || exit 91
 printf '%s' "$2" >"$WGEX_FUZZ_TEST_MARKER.seconds"
 if [[ "${WGEX_FUZZ_TEST_CRASH:-0}" == 1 ]]; then
+  printf 'earlier finding' >"$1/Tests/Fixtures/fuzz/reproducers/earlier.bin"
   printf 'fixture crash' >"$4/pending.bin"
   printf 'fixture-crash' >"$4/pending.name"
   exit 139
@@ -2697,6 +2700,17 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         self.assertNotEqual(Path(marker.read_text()), root)
         self.assertFalse((fixtures / "fuzz/reproducers/fixture.bin").exists())
         self.assertEqual(marker.with_suffix(".seconds").read_text(), "1")
+        library = root / "Config/Scripts/lib.sh"
+        shared = library.read_text()
+        calls = marker.with_suffix(".swift")
+        for flags in ([], ["--disable-sandbox"]):
+            library.write_text(f"{shared}\nWGEX_SWIFTPM_SANDBOX_FLAGS=({' '.join(flags)})\n")
+            calls.unlink()
+            subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"], env=env, capture_output=True, check=True)
+            build, lookup = calls.read_text().splitlines()
+            self.assertEqual(lookup, build + " --show-bin-path")
+            self.assertEqual("--disable-sandbox" in build.split(), bool(flags), build)
+        library.write_text(shared)
         crash = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1", "123"],
                                env=env | {"WGEX_FUZZ_TEST_CRASH": "1"}, capture_output=True, text=True)
         self.assertEqual(crash.returncode, 2, crash.stderr)
@@ -2706,6 +2720,10 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         retained = Path(match.group(1))
         self.assertTrue(retained.is_relative_to(work / "builds" / checkout_folder(root) / "fuzz-findings"))
         self.assertEqual(retained.read_bytes(), b"fixture crash")
+        earlier = retained.parent / "earlier.bin"
+        self.assertIn(f"fuzz: finding={earlier} seed=123\n", crash.stdout)
+        self.assertEqual(earlier.read_bytes(), b"earlier finding")
+        self.assertEqual({path.name for path in retained.parent.iterdir()}, {retained.name, "earlier.bin"})
 
     def test_build_roots_and_cache_fallback(self):
         for library in ("Config/Scripts/lib.sh", "Engine/scripts/lib.sh"):

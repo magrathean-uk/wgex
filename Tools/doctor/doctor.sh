@@ -347,8 +347,11 @@ fi
 # Host IOPlatformUUID into Config/host-uuid.local (git-ignored; value not printed)
 uuid="$(ioreg -rd1 -c IOPlatformExpertDevice | sed -nE 's/.*"IOPlatformUUID" = "([^"]+)".*/\1/p')"
 if [[ -n "$uuid" ]]; then
-  printf '%s\n' "$uuid" >"$ROOT/Config/host-uuid.local"
-  row OK "host uuid" "written to Config/host-uuid.local"
+  if printf '%s\n' "$uuid" >"$ROOT/Config/host-uuid.local"; then
+    row OK "host uuid" "written to Config/host-uuid.local"
+  else
+    row FAIL "host uuid" "could not write Config/host-uuid.local"
+  fi
 else
   row FAIL "host uuid" "IOPlatformUUID not found"
 fi

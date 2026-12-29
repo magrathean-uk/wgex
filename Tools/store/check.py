@@ -271,13 +271,15 @@ def run_check(root=ROOT, products=None, built=True):
     errors += check_sources(root)
     if built and products is None:
         products = products_directory(root)
+        if products is None:
+            errors.append("build: Config/Scripts/build_root.py gave no build directory; built bundles were not checked")
     apps = built_apps(products) if built and products else []
     if apps:
         errors += check_built(apps)
         print(f"store: checked {len(apps)} built iOS app(s) for privacy manifests")
     elif not built:
         print("store: source tree only; `just store check` also reads a build that is present")
-    else:
+    elif products:
         print("store: no iOS build present (run `just build ios`); built-bundle manifest check skipped")
     if "[[PLACEHOLDER" in fields.get("App Review notes", ""):
         print("store: note: the review notes still hold the demo-configuration placeholder (owner action before submission)")

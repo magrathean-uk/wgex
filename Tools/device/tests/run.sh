@@ -94,6 +94,12 @@ expect "clean tree: build prints the build number" 0 "build number 1" -- "${DEVI
 expect "clean tree: build prints the build command without running it" 0 "+ bash Config/Scripts/build.sh ios-device debug" -- \
   "${DEVICE[@]}" build --dry-run
 expect "clean tree: build writes the build file" 0 "--revision $(git -C "$WORK/repo" rev-parse HEAD) --tree clean" -- "${DEVICE[@]}" build --dry-run
+local_config="$WORK/repo/Config/Local.xcconfig"
+echo 'CURRENT_PROJECT_VERSION[config=Release] = 8' >"$local_config"
+expect "a Release-only setting leaves the Debug preview at the base value" 0 "build number 1 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+echo 'CURRENT_PROJECT_VERSION[config=Debug] = 7' >>"$local_config"
+expect "the preview reads a local Debug setting" 0 "build number 7 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+rm "$local_config"
 touch "$WORK/repo/uncommitted"
 expect "dirty tree: build refuses" 1 "uncommitted changes" -- "${DEVICE[@]}" build --dry-run
 expect "dirty tree: --allow-dirty says so" 0 "(dirty tree)" -- "${DEVICE[@]}" build --allow-dirty --dry-run
@@ -143,14 +149,24 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["steps"]; assert 
   "$WORK/r1/record-iphone.json" || fail "resume did not continue at A4"
 echo "ok: resume continues after the last answer"
 expect "resume refuses another revision" 1 "belongs to revision" -- rec "$WORK/r1" "" --sha ffffffff
+cp "$WORK/r1/record-iphone.json" "$WORK/r1.json"
+cp "$WORK/r1/record-iphone.md" "$WORK/r1.md"
+for revision in 0 0123ab "0123abcd$(printf '0%.0s' {1..33})" 0123ABCD 0123abz ""; do
+  expect "resume refuses the malformed revision '$revision'" 1 "not a revision" -- rec "$WORK/r1" "" --sha "$revision"
+done
+{ cmp -s "$WORK/r1.json" "$WORK/r1/record-iphone.json" && cmp -s "$WORK/r1.md" "$WORK/r1/record-iphone.md"; } ||
+  fail "a refused revision rewrote the record"
+expect "a shorter valid revision resumes" 3 "Resuming" -- rec "$WORK/r1" q --sha 0123abc
 mkdir -p "$WORK/bad"
 printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
 
 # Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
-built() { # built <out>: one short sitting on the build at $app
-  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$1" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21
+built() { # built <out> [extra arguments]: one short sitting on the build at $app
+  local out="$1"
+  shift
+  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$out" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21 "$@"
 }
 expect "a record refuses an app that its build file does not describe" 1 "is not the one that 'just device build' made" -- built "$WORK/b1"
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree dirty >/dev/null
@@ -158,6 +174,12 @@ expect "a record reads the build file" 3 "Saved." -- built "$WORK/b1"
 grep -qF "| Candidate revision | \`$first\` (working tree had uncommitted changes) |" "$WORK/b1/record-iphone.md" || fail "the build's revision or tree state is not in the record"
 grep -qF '| Version and build | 2026.12.0 (7) |' "$WORK/b1/record-iphone.md" || fail "the build's version is not in the record"
 expect "the same build resumes" 3 "Resuming" -- built "$WORK/b1"
+for field in version build; do
+  expect "a $field that is not the built app's is refused" 1 "is not the $field of the built app" -- \
+    built "$WORK/b3" "--$field" 8
+  [[ ! -e "$WORK/b3/record-iphone.json" ]] || fail "a refused $field was saved"
+done
+expect "the built app's own version and build are accepted" 3 "Saved." -- built "$WORK/b4" --version 2026.12.0 --build 7
 make_app three
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree clean >/dev/null
 expect "another build of the same revision does not resume" 1 "belongs to another build" -- built "$WORK/b1"
@@ -168,6 +190,7 @@ expect "a record without a build file or --sha is refused" 1 "state it with --sh
 grep -qF '(working tree not checked)' "$WORK/r1/record-iphone.md" || fail "a revision given by hand must read as not checked"
 echo "ok: a revision given by hand reads as not checked"
 
+v6=0
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"
 expect "private-looking notes are refused" 3 "looks like a key, an address or an endpoint" -- \
@@ -176,6 +199,15 @@ if grep -rqE "$key|192\.0\.2\.7|example\.net|Endpoint" "$WORK/r2"; then fail "pr
 echo "ok: nothing private was stored"
 expect "a model that is not plain text is refused" 1 "not acceptable" -- \
   "${RECORD[@]}" --device ipad --out "$WORK/r3" --sha 0123abcd --version 1 --build 1 --no-devicectl --model 'x;rm' --os 'iOS 27'
+
+# Compressed, bracketed and labelled IPv6 addresses are refused too; only the replacement note is kept. A time of day stays.
+for address in '2001:db8::1' '[2001:db8::1]:51820' 'peer:2001:db8::1.' 'fe80::1%en0'; do
+  out="$WORK/v6-$((++v6))"
+  expect "a note naming $address is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\nno reply from %s today\nfailed at 12:30\nq\n' "$address")"
+  grep -q '| FAIL | failed at 12:30 |' "$out/record-iphone.md" || fail "the replacement note is not in the record"
+  if grep -rqE 'db8|fe80' "$out"; then fail "an IPv6 address reached the record"; fi
+done
 
 # devicectl: only the marketing name and OS are used; the device name and UDID never reach the record.
 cat >"$WORK/devices.json" <<'JSON'

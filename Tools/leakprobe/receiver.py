@@ -87,6 +87,26 @@ def payload(proto, nonce):
 
 
 POLL_GAP_SECONDS = 1.5
+STREAM_SECONDS = 0.2
+
+
+def read_stream(client):
+    """One TCP marker: an HTTP request through its headers, or a raw marker through the sender's end of stream, under one
+    deadline and 4096 bytes. b"" when neither was read, so that a part of a nonce is never recorded."""
+    data, deadline = b"", time.monotonic() + STREAM_SECONDS
+    try:
+        while len(data) < 4096 and not (data.startswith(b"GET ") and b"\r\n\r\n" in data):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            client.settimeout(remaining)
+            chunk = client.recv(4096 - len(data))
+            if not chunk:
+                return data
+            data += chunk
+    except OSError:
+        pass
+    return data if data.startswith(b"GET ") and b"\r\n" in data else b""
 
 
 class Receiver:
@@ -148,10 +168,8 @@ class Receiver:
             if binding_proto == "http":
                 client, _ = key.fileobj.accept()
                 with client:
-                    client.settimeout(0.2)
-                    try:
-                        data = client.recv(4096)
-                    except OSError:
+                    data = read_stream(client)
+                    if not data:
                         continue
                     try:
                         client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
@@ -188,6 +206,7 @@ class Receiver:
                     if sock.type == socket.SOCK_STREAM:
                         probe.connect((address, port))
                         probe.sendall(payload(actual, nonce))
+                        probe.shutdown(socket.SHUT_WR)  # a raw marker ends with its stream
                         self.poll(0.01)
                     else:
                         probe.sendto(payload(actual, nonce), (address, port))
@@ -207,11 +226,10 @@ class Receiver:
         return self.healthy
 
     def finish(self):
-        """The end control exchange; same short-circuit as before: a receiver already unhealthy skips it."""
-        was_healthy = self.healthy
-        self.healthy = was_healthy and self.control("end")
-        if was_healthy and not self.healthy:
-            self.health_cause = "endControl"
+        """The end control exchange; a receiver already unhealthy skips it. Success does not restore health: a poll gap
+        seen while the exchange runs stands."""
+        if self.healthy and not self.control("end"):
+            self.healthy, self.health_cause = False, "endControl"
 
     def health(self):
         """Cause fields for the record: absent while healthy. A failed control exchange names itself; otherwise the cause is the

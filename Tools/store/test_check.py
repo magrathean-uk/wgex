@@ -233,6 +233,20 @@ class StoreCheckTests(unittest.TestCase):
             self.assertEqual(check.run_check(tree, products=products, built=False), 0)
         self.assertIn("source tree only", out.getvalue())
 
+    def test_a_failed_build_directory_lookup_is_not_a_missing_build(self):
+        tree = make_tree()
+        resolver = tree / "Config/Scripts/build_root.py"
+        resolver.parent.mkdir(parents=True)
+        for script, want in (("raise SystemExit('refused')", 1), ("pass", 1), (f"print({str(tree / 'none')!r}, end='')", 0)):
+            with self.subTest(script=script):
+                resolver.write_text(script + "\n")
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(check.run_check(tree), want, err.getvalue())
+                    self.assertEqual(check.run_check(tree, built=False), 0)
+                self.assertEqual("gave no build directory" in err.getvalue(), bool(want))
+                self.assertEqual("no iOS build present" in out.getvalue(), not want)
+
     def archive(self, app):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):

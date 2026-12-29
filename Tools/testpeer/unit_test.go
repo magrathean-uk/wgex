@@ -37,6 +37,29 @@ func TestReadKeyFileFormats(t *testing.T) {
 	}
 }
 
+func TestKeyFieldAfterOtherSettingsInAnySpacing(t *testing.T) {
+	want, err := readKeyFile("testdata/server.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "x.conf")
+	for _, other := range []string{"Address=192.0.2.2/32", "Address\t=\t192.0.2.2/32", "Address = 192.0.2.2/32", "MTU= 1280"} {
+		for field, read := range map[string]func(string) (Key, error){"PrivateKey": readKeyFile, "PublicKey": readPublicKeyFile} {
+			body := "[Interface]\n" + other + "\n" + field + "=" + want.String() + "\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := read(path); err != nil || got != want {
+				t.Fatalf("%s after %q: %v", field, other, err)
+			}
+		}
+	}
+	_ = os.WriteFile(path, []byte("Address=192.0.2.2/32\nnot-a-key\n"), 0o600)
+	if _, err := readKeyFile(path); err == nil || strings.Contains(err.Error(), "not-a-key") || strings.Contains(err.Error(), "192.0.2.2") {
+		t.Fatalf("bad key error must not echo content: %v", err)
+	}
+}
+
 func TestMarkerParsing(t *testing.T) {
 	for in, want := range map[string]string{"WGEXLEAK abc-1": "abc-1", "x WGEXLEAK n_2 seq=3": "n_2", "WGEXLEAK a\nb": "a"} {
 		if n, ok := udpMarkerNonce([]byte(in)); !ok || n != want {

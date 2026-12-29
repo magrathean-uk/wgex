@@ -78,6 +78,11 @@ expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: 
   "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
+# The same key with its opening tag over two lines.
+mkdir -p "$OUT/splitkey"
+printf '<plist version="1.0"><dict><key\n>EnvironmentVariables</key><dict/></dict></plist>\n' >"$OUT/splitkey/split.plist"
+expect_caught launchd-plist-split-tag "$OUT/splitkey/split.plist" 'EnvironmentVariables key' \
+  "$L/check-launchd-plists.sh" "$OUT/splitkey/split.plist"
 # Each planted package fault by its own line: the summary alone also appears when no manifest evaluates.
 if bash "$T/package-deps/run.sh" "$LINT_ROOT" "$OUT" >"$OUT/package-deps.log" 2>&1; then
   printf 'ok    %-22s every planted fault reported, a failing swift noticed\n' package-deps
@@ -121,6 +126,10 @@ expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
 expect_clean release-imports-guarded-commented "$T/release-imports/GuardedCommented.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/GuardedCommented.swift"
+# The SMAppService scan reads code only: comments and literal text pass, interpolations do not. No manifest is evaluated.
+expect_caught service-reference "$T/service-api/references" 'References.swift: line 3 references SMAppService' \
+  "$L/check-package-deps.sh" "$T/service-api/references"
+expect_clean service-mentions "$T/service-api/mentions" "$L/check-package-deps.sh" "$T/service-api/mentions"
 
 # Licence gate (P0-06): every planted violation is rejected, the clean tree is accepted.
 LG="$L/check-licences.sh"
@@ -136,6 +145,12 @@ expect_caught licence-mpl-former-spdx "$T/licences/mpl-former-path" 'SPDX identi
 expect_caught licence-unknown-spdx "$T/licences/unknown-spdx" 'LicenseRef-Proprietary. is not on the allowlist' "$LG" "$T/licences/unknown-spdx"
 expect_caught licence-file "$T/licences/bad-licence-file" 'LICENSE: licence file is not a recognised' "$LG" "$T/licences/bad-licence-file"
 expect_clean licence-pass "$T/licences/pass" "$LG" "$T/licences/pass"
+# Empty and blank licence files carry no licence; made here, so that the tree holds no empty files.
+mkdir -p "$OUT/nolicence"
+: >"$OUT/nolicence/LICENSE"
+printf '\n\n' >"$OUT/nolicence/COPYING.txt"
+expect_caught licence-file-empty "$OUT/nolicence/LICENSE" 'LICENSE: licence file is not a recognised' "$LG" "$OUT/nolicence/LICENSE"
+expect_caught licence-file-blank "$OUT/nolicence/COPYING.txt" 'COPYING.txt: licence file is not a recognised' "$LG" "$OUT/nolicence/COPYING.txt"
 
 # Secret scanner exclusions (P0-19): the same key-shaped string is allowed under
 # Tests/Fixtures, Tools/testpeer/testdata, Vendor, Engine/go/vendor and
@@ -216,7 +231,8 @@ PY
 fixture_keys
 
 if bash "$T/govulncheck/run.sh" >"$OUT/govulncheck.log" 2>&1; then
-  printf 'ok    %-22s seven offline fallback and failure-propagation cases\n' govulncheck
+  printf 'ok    %-22s %d offline fallback and failure-propagation cases\n' govulncheck \
+    "$(grep -c '^govulncheck regression: .* passed$' "$OUT/govulncheck.log")"
   pass=$((pass + 1))
 else
   printf 'FAIL  %-22s fallback regression\n' govulncheck
