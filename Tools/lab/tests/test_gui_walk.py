@@ -37,6 +37,12 @@ def code(source):
     return "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("--"))
 
 
+def open_tries(source):
+    """How many AppleScript `try` blocks are still open at the end of comment-stripped source."""
+    lines = [line.strip() for line in source.splitlines()]
+    return lines.count("try") - lines.count("end try")
+
+
 def press_only(window):
     return ["press", "WGEX", window, LOCKDOWN, "press-only", "AXCheckBox"]
 
@@ -284,7 +290,7 @@ class WalkHelperShapeTests(unittest.TestCase):
                 self.assertIn("if walkCount is greater than or equal to WALK_ELEMENT_BUDGET then", source)
                 self.assertIn("if walkDepth is less than WALK_DEPTH_LIMIT then", source)
                 window = source.index("set childCount to count of UI elements of window winIdx")
-                self.assertNotIn("try", source[source.rindex("\n", 0, window - 1):window], "a missing window still fails the helper")
+                self.assertEqual(open_tries(source[:window]), 0, "a missing window still fails the helper")
 
     def test_the_dump_walk_keeps_the_line_format_and_ends_with_its_summary(self):
         source = code(helper("ax-dump.applescript"))
