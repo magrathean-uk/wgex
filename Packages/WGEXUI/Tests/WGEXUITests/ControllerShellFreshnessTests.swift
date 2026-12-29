@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #if os(macOS)
+    import Foundation
     import Testing
     import WGEXCore
     import WGEXDaemonCore
@@ -59,18 +60,62 @@
         func `a thirty second real connect remains connecting with cancel while its heartbeat responds`() async throws {
             let gate = ControllerShellStartGate()
             let fixture = try ControllerShellFixture(steps: gate)
-            let connecting = Task { try await fixture.start() }
-            await gate.wait()
-            fixture.clock.advance(30)
-            try await fixture.refresh()
-            #expect(fixture.shell.status.operationInFlight)
-            #expect(fixture.shell.presentation.verdict == .connecting)
-            #expect(fixture.shell.presentation.action == .cancel)
-            await gate.release()
-            try await connecting.value
+            try await whileStartIsParked(fixture, gate, start: { try await fixture.start() }, body: {
+                fixture.clock.advance(30)
+                try await fixture.refresh()
+                #expect(fixture.shell.status.operationInFlight)
+                #expect(fixture.shell.presentation.verdict == .connecting)
+                #expect(fixture.shell.presentation.action == .cancel)
+            })
             _ = try await fixture.controller.stop(profileID: fixture.profile.id, connectionUID: 501)
             await fixture.close()
         }
+
+        @Test(arguments: [true, false])
+        func `an error before or after the checkpoint is reported and leaves nothing parked`(_ beforeCheckpoint: Bool) async throws {
+            let gate = ControllerShellStartGate()
+            let fixture = try ControllerShellFixture(steps: gate)
+            await #expect(throws: Injected.self) {
+                try await whileStartIsParked(fixture, gate, start: {
+                    if beforeCheckpoint { throw Injected() }
+                    try await fixture.start()
+                }, body: { throw Injected() })
+            }
+            #expect(!FileManager.default.fileExists(atPath: fixture.root.path))
+        }
+
+        /// Runs `body` while the start waits at engine creation. The gate is released and the start joined on every path;
+        /// the fixture is closed here only when this throws.
+        private func whileStartIsParked(
+            _ fixture: ControllerShellFixture,
+            _ gate: ControllerShellStartGate,
+            start: @escaping @MainActor () async throws -> Void,
+            body: @MainActor () async throws -> Void,
+        ) async throws {
+            let connecting = Task {
+                do {
+                    try await start()
+                } catch {
+                    await gate.startEnded()
+                    throw error
+                }
+                await gate.startEnded()
+            }
+            let arrived = await gate.wait()
+            var failure: (any Error)?
+            if arrived {
+                do { try await body() } catch { failure = error }
+            }
+            await gate.release()
+            do { try await connecting.value } catch { failure = failure ?? error }
+            if let failure {
+                await fixture.close()
+                throw failure
+            }
+            #expect(arrived, "the start finished without reaching the checkpoint")
+        }
+
+        private nonisolated struct Injected: Error {}
 
         @Test(arguments: [
             (TunnelPhase.idle, ProtectionAction.connect),
