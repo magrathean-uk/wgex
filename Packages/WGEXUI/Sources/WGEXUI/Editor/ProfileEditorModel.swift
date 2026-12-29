@@ -186,26 +186,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         saveStage = .saved
     }
 
-    /// Reads the connected network for the on-demand list as it is shown now. Nil when the answer comes too late to be added:
-    /// the Wi-Fi rule changed, a save started, the editor closed or a newer request was made. A network added to the other
-    /// kind of list would mean the opposite of what was asked.
-    package func readConnectedNetwork(_ read: () async -> ConnectedNetworkReading) async -> ConnectedNetworkReading? {
-        dropConnectedNetworkRequest()
-        let request = networkRequest, rule = wifiRules
-        let reading = await read()
-        guard request == networkRequest, !isSaving, rule == wifiRules else { return nil }
-        return reading
-    }
-
-    package func dropConnectedNetworkRequest() {
-        networkRequest += 1
-    }
-
-    /// The Wi-Fi switch and match of both platforms' forms.
-    private var wifiRules: [String] {
-        ["\(iosOnDemand.wifi) \(iosOnDemand.match)", "\(draft.onDemandForm.wifi) \(draft.onDemandForm.match)"]
-    }
-
     public func generateKeypair() {
         do {
             let key = try PrivateKey.generate()
@@ -345,6 +325,30 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         return samePrivate && presharedKeys.keys == initialPresharedKeys.keys && presharedKeys.allSatisfy { id, key in
             initialPresharedKeys[id].map { key.equals($0) } ?? false
         }
+    }
+}
+
+// MARK: - Connected network
+
+package extension ProfileEditorModel {
+    /// Reads the connected network for the on-demand list as it is shown now. Nil when the answer comes too late to be added:
+    /// the Wi-Fi rule changed, a save started, the editor closed or a newer request was made. A network added to the other
+    /// kind of list would mean the opposite of what was asked.
+    func readConnectedNetwork(_ read: () async -> ConnectedNetworkReading) async -> ConnectedNetworkReading? {
+        dropConnectedNetworkRequest()
+        let request = networkRequest, rule = wifiRules
+        let reading = await read()
+        guard request == networkRequest, !isSaving, rule == wifiRules else { return nil }
+        return reading
+    }
+
+    func dropConnectedNetworkRequest() {
+        networkRequest += 1
+    }
+
+    /// The Wi-Fi switch and match of both platforms' forms.
+    private var wifiRules: [String] {
+        ["\(iosOnDemand.wifi) \(iosOnDemand.match)", "\(draft.onDemandForm.wifi) \(draft.onDemandForm.match)"]
     }
 }
 

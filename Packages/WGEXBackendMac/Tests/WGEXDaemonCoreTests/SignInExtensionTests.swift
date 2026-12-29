@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import Testing
 import WGEXCore
@@ -80,6 +81,18 @@ private struct SignInExtensionTests {
             let decoded = try WireCodec.decode(Reply.self, from: WireCodec.encode(Reply.status(status)))
             guard case let .status(received) = decoded else { Issue.record("not a status reply"); return }
             #expect(received.captiveWindowExtended == flag)
+        }
+    }
+}
+
+internal extension PacketFilterPolicy {
+    /// The step at which the host fake lets a test hold the application of this policy.
+    var suspendableStep: DaemonStep? {
+        switch self {
+        case .error: .reconcileBlocking
+        case .connected: .connected
+        case .captiveWindow: .openCaptive
+        default: nil
         }
     }
 }

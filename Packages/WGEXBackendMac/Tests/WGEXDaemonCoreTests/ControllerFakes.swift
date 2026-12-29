@@ -338,15 +338,8 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     private func suspendPolicy(_ policy: PacketFilterPolicy) async throws(DaemonFailure) {
-        if case .error = policy {
-            do { try await suspension?.adapterCall(.reconcileBlocking, generation: .initial) } catch { throw .portSystem(code: 5) }
-        }
-        if case .connected = policy {
-            do { try await suspension?.adapterCall(.connected, generation: .initial) } catch { throw .portSystem(code: 5) }
-        }
-        if case .captiveWindow = policy {
-            do { try await suspension?.adapterCall(.openCaptive, generation: .initial) } catch { throw .portSystem(code: 5) }
-        }
+        guard let step = policy.suspendableStep else { return }
+        do { try await suspension?.adapterCall(step, generation: .initial) } catch { throw .portSystem(code: 5) }
     }
 
     package func current() async -> PacketFilterPolicy {

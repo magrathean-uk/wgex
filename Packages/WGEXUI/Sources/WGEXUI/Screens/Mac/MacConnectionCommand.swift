@@ -72,11 +72,11 @@
         var connectionCommandTarget: TunnelProfile? {
             switch pendingAction {
             case let .arming(id), let .disarming(id):
-                return profiles.first { $0.id == id }
+                profiles.first { $0.id == id }
             case let .connecting(id):
-                return profiles.first { $0.id == id } ?? activeProfile
+                profiles.first { $0.id == id } ?? activeProfile
             case .disconnecting, nil:
-                return activeProfile
+                activeProfile
             }
         }
 
