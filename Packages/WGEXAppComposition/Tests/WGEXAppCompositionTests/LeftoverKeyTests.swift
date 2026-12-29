@@ -86,6 +86,27 @@ private struct LeftoverKeyTests {
     }
 
     @Test
+    func `a container that cannot be looked up restores as unavailable, not as empty, and nothing is cleaned up`() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await save(via: repository())
+        let items = keychain.count
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        let denied = await repository().restore(manager: manager, protectedDataAvailable: true)
+        guard case .unavailable(.profilesUnreadable) = denied else {
+            Issue.record("expected unavailable, got \(denied)"); return
+        }
+        let (result, wipes) = await clean(repository())
+        #expect(result == .undecided && wipes == 0 && keychain.count == items)
+        // Looked up again: the tunnel and its items are as they were.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        guard case let .ready(profiles, unreadable, _, _) = await repository().restore(manager: manager) else {
+            Issue.record("expected ready"); return
+        }
+        #expect(profiles == [saved] && unreadable.isEmpty && keychain.count == items)
+    }
+
+    @Test
     func `a document that cannot be read keeps every item`() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let saved = try await save(via: repository())
