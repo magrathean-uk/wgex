@@ -41,6 +41,7 @@ package actor ParitySystem: VPNManagerSystem {
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
     private var saveFailures = 0
+    private var changeDuringFailedSave: (@Sendable (inout [VPNManagerRecord]) -> Void)?
     private var loadsBeforeFailure = 0
     private var loadFailures = 0
     private var holdsLoad = false
@@ -118,6 +119,11 @@ package actor ParitySystem: VPNManagerSystem {
 
     package func failSaves(_ count: Int, with error: TunnelError = .backendUnavailable) {
         saveFailures = count; saveError = error
+    }
+
+    /// The next save fails, and the preferences change behind the client while it is in flight.
+    package func failNextSave(changing change: @escaping @Sendable (inout [VPNManagerRecord]) -> Void) {
+        failSaves(1); changeDuringFailedSave = change
     }
 
     /// What the system says ended the last connection; nil is a connection that ended without an error.
@@ -221,6 +227,7 @@ package actor ParitySystem: VPNManagerSystem {
         calls.append("save")
         if saveFailures > 0 {
             saveFailures -= 1
+            changeDuringFailedSave?(&stored); changeDuringFailedSave = nil
             throw saveError
         }
         stored.removeAll { $0.configuration.profileID == record.configuration.profileID }; stored.append(record)

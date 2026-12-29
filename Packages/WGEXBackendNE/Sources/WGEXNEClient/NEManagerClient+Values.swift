@@ -104,8 +104,9 @@ extension NEManagerClient {
 public enum OnDemandOutcome: Sendable, Equatable {
     /// The manager follows its saved rules now: armed when it has any, disarmed otherwise.
     case followed
-    /// The rules are saved, but another WGEX tunnel is up or armed. iOS enables one VPN configuration at a time, so enabling
-    /// this one would switch the other off: it is enabled when this tunnel is next started.
+    /// The rules are saved, but another WGEX tunnel is up or armed, or another VPN was selected while they were being saved. iOS
+    /// enables one VPN configuration at a time, so enabling this one would switch the other off: it is enabled when this tunnel
+    /// is next started.
     case waitsForStart
 }
 

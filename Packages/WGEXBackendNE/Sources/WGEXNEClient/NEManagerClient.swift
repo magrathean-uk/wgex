@@ -96,8 +96,9 @@ public actor NEManagerClient: TunnelBackend {
     /// is cancelled or a start, stop or remove arrives while the restart waits (that newer operation goes ahead at once, and a connection
     /// seen later never completes this install; a newer install waits for this one, so it decides on the tunnel this one left); `.timedOut`
     /// when the stop is not confirmed in time (the old profile may still run; a retry applies the edit again) or no connection is seen
-    /// within the restart's bound (`restartConfirmationTimeout`; no timer ever ends it in success); and the save's or the provider's own
-    /// error otherwise.
+    /// within the restart's bound (`restartConfirmationTimeout`; no timer ever ends it in success); `.profileNotFound` or
+    /// `.revisionConflict` when the configuration was deleted or changed by someone else while it was being saved, and only then: what
+    /// they left stands and nothing of this edit was saved; and the save's or the provider's own error otherwise.
     public func install(_ profile: TunnelProfile) async throws(TunnelError) {
         _ = try await installProfile(profile)
     }
@@ -121,11 +122,13 @@ public actor NEManagerClient: TunnelBackend {
             // Installing never changes which configuration is enabled: iOS enables one VPN configuration at a time, across apps,
             // and enabling another deselects the one that runs. An existing manager keeps its flag and a new one starts
             // disabled; starting a tunnel or turning on on-demand is what enables one.
-            var desired = old ?? VPNManagerRecord(id: profile.id, configuration: configuration, name: profile.name, isEnabled: false)
-            desired.configuration = configuration; desired.name = profile.name
-            desired.isOnDemandEnabled = old?.isOnDemandEnabled ?? false
-            desired.profileRevision = Self.profileRevision(profile)
-            try await write(desired)
+            var new = VPNManagerRecord(id: profile.id, configuration: configuration, name: profile.name, isEnabled: false)
+            new.profileRevision = Self.profileRevision(profile)
+            let desired = try await write(profile.id) { current in
+                // Only a tunnel that had no configuration gets a new one: one deleted since is not brought back.
+                guard current != nil || old == nil else { throw TunnelError.profileNotFound(profile.id) }
+                return try new.replacing(old, in: current)
+            }
             guard let old, Self.isUp(old.status) else { return false }
             // The saved record says what the tunnel should run, not what it runs: a change saved by an install whose
             // apply failed is compared against what the tunnel took last, so the retry applies it again.
@@ -161,15 +164,18 @@ public actor NEManagerClient: TunnelBackend {
             }
             try await loadIfNeeded(reloading: true)
             guard let old = find(profile.id) else { throw TunnelError.profileNotFound(profile.id) }
-            var desired = old
-            desired.configuration = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: identifiers)
-            desired.name = profile.name
-            desired.profileRevision = Self.profileRevision(profile)
+            var new = old
+            new.configuration = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: identifiers)
+            new.name = profile.name
+            new.profileRevision = Self.profileRevision(profile)
             let live = Self.isUp(old.status)
             if live {
                 unapplied[old.id] = unapplied[old.id] ?? old
             }
-            try await write(desired)
+            try await write(profile.id) { current in
+                guard let current else { throw TunnelError.profileNotFound(profile.id) }
+                return try new.replacing(old, in: current)
+            }
             return live
         } catch { throw Self.map(error) }
     }
@@ -197,15 +203,19 @@ public actor NEManagerClient: TunnelBackend {
         await acquire(); defer { release() }
         do {
             try await loadIfNeeded(reloading: true)
-            guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
-            record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
-            // On-demand only fires for the enabled configuration, so arming it enables this one, unless that takes another
-            // tunnel (and its kill switch) down or stops its rules.
-            let waits = record.isOnDemandEnabled && !record.isEnabled && records?.contains {
-                $0.id != record.id && (Self.isUp($0.status) || ($0.isEnabled && $0.isOnDemandEnabled))
-            } == true
-            record.isEnabled = record.isEnabled || (record.isOnDemandEnabled && !waits)
-            try await write(record)
+            var waits = false
+            let wasEnabled = find(id)?.isEnabled == true
+            try await write(id) { current in
+                guard var record = current else { throw TunnelError.profileNotFound(id) }
+                record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
+                // On-demand only fires for the enabled configuration, so arming it enables this one, unless that takes another
+                // tunnel (and its kill switch) down or stops its rules, or the person selected another VPN during a failed save.
+                waits = record.isOnDemandEnabled && !record.isEnabled && (wasEnabled || records?.contains {
+                    $0.id != record.id && (Self.isUp($0.status) || ($0.isEnabled && $0.isOnDemandEnabled))
+                } == true)
+                record.isEnabled = record.isEnabled || (record.isOnDemandEnabled && !waits)
+                return record
+            }
             return waits ? .waitsForStart : .followed
         } catch { throw Self.map(error) }
     }
@@ -239,9 +249,11 @@ public actor NEManagerClient: TunnelBackend {
         do {
             guard revision == intent else { throw TunnelError.cancelled }
             try await loadIfNeeded(reloading: true)
-            guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
-            record.isEnabled = true; record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
-            try await write(record)
+            let record = try await write(id) { current in
+                guard var record = current else { throw TunnelError.profileNotFound(id) }
+                record.isEnabled = true; record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
+                return record
+            }
             guard revision == intent else { throw TunnelError.cancelled }
             generation = generation.next(); focus = record.id
             publish(.connecting, for: record.id)
@@ -287,9 +299,12 @@ public actor NEManagerClient: TunnelBackend {
                 known = record
             }
             guard revision == intent else { throw TunnelError.cancelled }
-            if var record = known {
-                record.isOnDemandEnabled = false
-                try await write(record)
+            if known != nil {
+                try await write(id) { current in
+                    guard var record = current else { throw TunnelError.profileNotFound(id) }
+                    record.isOnDemandEnabled = false
+                    return record
+                }
                 guard revision == intent else { throw TunnelError.cancelled }
             }
             // Stopping a profile that is not up never takes the report from the tunnel that is.
@@ -342,7 +357,10 @@ private extension NEManagerClient {
         }
         switch reply {
         case .ok: providerReloaded(record.id)
-        case let .error(failure): throw failure
+        case let .error(failure):
+            // Of an install these two mean that nothing was saved (`write`), and here the new configuration is.
+            if case .profileNotFound = failure { throw TunnelError.backendUnavailable }
+            throw failure == .revisionConflict ? TunnelError.backendUnavailable : failure
         default: try await restart(record, operation: operation)
         }
     }
@@ -516,26 +534,34 @@ private extension NEManagerClient {
         records?.first { $0.configuration.profileID == id }
     }
 
-    func write(_ desired: VPNManagerRecord) async throws {
+    /// Saves what `change` makes of the tunnel's record (nil when it has none) and returns what was saved. A failed save is tried
+    /// once more, on the record the system holds by then: `change` runs again on it, so a selection, an edit or a deletion made
+    /// meanwhile is never undone with fields of the older record.
+    @discardableResult
+    func write(_ id: UUID, _ change: (VPNManagerRecord?) throws -> VPNManagerRecord) async throws -> VPNManagerRecord {
+        var desired = try change(find(id))
         if !failedWrite, records?.contains(desired) == true {
-            return
+            return desired
         }
-        for attempt in 0 ... 1 {
+        var retried = false
+        while true {
             do {
                 try await system.save(desired)
             } catch {
                 failedWrite = true; records = nil
                 // A refused permission prompt is final: a second save would only ask again.
-                guard attempt == 0, (error as? TunnelError) != .permissionDenied else { throw error }
+                guard !retried, (error as? TunnelError) != .permissionDenied else { throw error }
+                retried = true
                 // Never reuse a manager mutated by the failed save. The adapter replaces its objects on load.
                 try await reload()
+                desired = try change(find(id))
                 continue
             }
             // The system accepted the save: it stands whatever the follow-up read does. A failed read only drops the cache,
             // so the next gated operation reads again.
             failedWrite = false
             do { try await reload() } catch { records = nil }
-            return
+            return desired
         }
     }
 
