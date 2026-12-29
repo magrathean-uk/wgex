@@ -135,6 +135,18 @@ class RestartTests(unittest.TestCase):
             self.assertTrue(failed, text)
             self.assertIn("FAIL", line)
 
+    def test_an_app_trial_needs_a_delivered_press_before_the_tunnel_left_idle(self):
+        delivered = "attempt 2.000 rc=0 pressedAt=1.900 path=element\n"
+        for attempts, later in (("", ""), ("attempt 2.000 rc=1 status not answering yet\n", ""), ("attempt 2.000 rc=0 path=miss\n", ""),
+                                ("attempt 2.000 rc=0 path=error number=-25200\n", ""), ("attempt 2.000 rc=1 path=element\n", ""), ("", delivered)):
+            with self.subTest(attempts=attempts, later=later):
+                line, failed = M.restart("app", 1, f"restart 1.000\n{attempts}up 3.000\n{later}active 4.000\n")
+                self.assertTrue(failed, line)
+                self.assertIn("FAIL the tunnel left idle before a delivered Connect press", line)
+        line, failed = M.restart("app", 1, f"restart 1.000\nattempt 1.500 rc=0 path=miss\n{delivered}up 3.000\nactive 4.000\n")
+        self.assertFalse(failed, line)
+        self.assertIn("up 2.0 s, active 3.0 s after the restart; 2 attempts", line)
+
 
 class PlanTests(unittest.TestCase):
     def test_every_combination_appears_once(self):

@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+from test_measure import M
+
 GUEST = Path(__file__).resolve().parents[1] / "tart/guest"
 PROFILE_ID = "0A1B2C3D-0000-4000-8000-000000000108"
 OTHER_ID = "0A1B2C3D-0000-4000-8000-000000000207"
@@ -154,6 +156,7 @@ class RestartUpGuestTests(GuestHarness):
         (self.state / "rows").write_text(rows)
 
     def trial(self, surface, **kw):
+        (self.state / "pid").write_text("100\n")  # each trial starts with the old daemon
         return self.run_script("restart-up.sh", "trial", surface, "wgex-lab-default", "5", **kw)
 
     def test_a_trial_waits_until_the_daemon_is_older_than_the_restart_throttle_before_restarting_it(self):
@@ -177,6 +180,43 @@ class RestartUpGuestTests(GuestHarness):
         self.assertTrue(presses[0].endswith("WGEX 1 wgex.main.action press-only AXButton"), presses[0])
         self.assertNotIn("connectionCommand", "\n".join(self.calls()))
         self.assertRegex(result.stdout, r"(?m)^active \d+\.\d+$")
+
+    def press_reports(self, report, status=0):
+        """The button helper prints `report`, and the tunnel leaves idle at the same time."""
+        asu = self.home / "lab/gui/asu.sh"
+        asu.write_text(FAKES["asu.sh"].replace("echo path=element; echo preparing >\"$STATE/phase\"",
+                                               f"printf '{report}\\n'; echo preparing >\"$STATE/phase\"; exit {status}"))
+        self.assertIn(report, asu.read_text())
+
+    def test_a_replacement_daemon_that_is_already_active_is_no_app_trial(self):
+        (self.bin / "sudo").write_text(FAKES["sudo"].replace('echo 200 >"$STATE/pid"', 'echo 200 >"$STATE/pid"; echo active >"$STATE/phase"'))
+        result = self.trial("app")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse([line for line in self.calls() if "ax-action" in line])
+        self.assertIn("FAIL the tunnel left idle (active) before a delivered Connect press; last press report: none\n", result.stdout)
+        self.assertNotRegex(result.stdout, r"(?m)^(up|active) ")
+        self.assertTrue(M.restart("app", 1, result.stdout)[1])
+        # The command line surface is timed by its own accepted request, whatever the phase was.
+        cli = self.trial("cli")
+        self.assertRegex(cli.stdout, r"(?m)^restart \d+\.\d+\nattempt \d+\.\d+ rc=0 \nup \d+\.\d+\nactive \d+\.\d+\n$")
+        self.assertFalse(M.restart("cli", 1, cli.stdout)[1])
+
+    def test_a_press_that_was_not_delivered_does_not_explain_the_departure_from_idle(self):
+        for report, status in (("path=miss", 0), ("path=error number=-25200", 0), ("execution error: no window (-1719)", 1), ("path=element", 1)):
+            with self.subTest(report=report, status=status):
+                self.press_reports(report, status)
+                result = self.trial("app")
+                self.assertRegex(result.stdout, rf"(?m)^attempt \d+\.\d+ rc={status} {re.escape(report)}$")
+                self.assertIn(f"before a delivered Connect press; last press report: rc={status} {report}\n", result.stdout)
+                self.assertNotRegex(result.stdout, r"(?m)^(up|active) ")
+
+    def test_a_delivered_press_keeps_its_whole_report_and_is_a_trial(self):
+        self.press_reports("pressedAt=1793447404.498\\npath=element")
+        result = self.trial("app")
+        self.assertRegex(result.stdout, r"(?m)^attempt \d+\.\d+ rc=0 pressedAt=1793447404\.498 path=element\nup \d+\.\d+\nactive \d+\.\d+\n$")
+        line, failed = M.restart("app", 1, result.stdout)
+        self.assertFalse(failed, line)
+        self.assertIn("path=element", line)
 
     def test_the_app_surface_selects_the_tunnel_under_test_by_its_row(self):
         (self.state / "title").write_text("wgex-lab-other – Connected\n")
