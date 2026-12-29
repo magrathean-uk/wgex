@@ -45,6 +45,8 @@ public actor FakeEngine: EngineControlling {
     public private(set) var calls: [Call] = []
     /// The endpoints of each accepted update, kept apart from ``calls``.
     public private(set) var endpointUpdates: [[PublicKey: Endpoint]] = []
+    /// Calls refused or ignored because `shutdown` had begun; they are not in ``calls``.
+    public private(set) var attemptsAfterShutdown = 0
     /// True between `up` and `down`.
     public private(set) var isUp = false
     /// True after `shutdown`.
@@ -145,7 +147,10 @@ public actor FakeEngine: EngineControlling {
 
     /// Finishes the streams; idempotent.
     public func shutdown() async {
-        guard !isShutDown else { return }
+        guard !isShutDown else {
+            attemptsAfterShutdown += 1
+            return
+        }
         calls.append(.shutdown)
         isShutDown = true
         isUp = false
@@ -157,7 +162,10 @@ public actor FakeEngine: EngineControlling {
     }
 
     private func record(_ call: Call, point: FaultInjector.Point) throws(EngineError) {
-        guard !isShutDown else { throw .invalidHandle }
+        guard !isShutDown else {
+            attemptsAfterShutdown += 1
+            throw .invalidHandle
+        }
         calls.append(call)
         if let error = faults.fault(at: point, as: EngineError.self) {
             throw error
