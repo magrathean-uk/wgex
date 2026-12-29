@@ -338,7 +338,8 @@ case "$action" in
     exec_wait
     exec_is_lab
     target="/Users/$LAB_USER/lab/wgex-lab-$variant.conf"
-    lab_exec -i bash -c "umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L '$target'; cat > '$target'; chmod 0600 '$target'" >/dev/null
+    # set -e in the guest shell: a link in the way or a failed write must not end in a successful chmod.
+    lab_exec -i bash -c "set -e; umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L '$target'; cat > '$target'; chmod 0600 '$target'" >/dev/null
     printf 'profile copied privately: %s\n' "$variant"
     ;;
   header)
