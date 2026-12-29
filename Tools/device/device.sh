@@ -38,18 +38,6 @@ run() { # run <command...>: print it, and run it unless --dry-run
   printf '+ %s\n' "$*"
   ((dry)) || "$@"
 }
-xcconfig() { # xcconfig <NAME>: a plain setting, Local.xcconfig before Base.xcconfig
-  local file value
-  for file in Config/Local.xcconfig Config/Base.xcconfig; do
-    [[ -f "$file" ]] || continue
-    value="$(sed -nE "s/^$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\\1/p" "$file" | tail -n 1)"
-    [[ -z "$value" ]] || {
-      printf '%s' "$value"
-      return
-    }
-  done
-}
-
 # The device build and, beside it, the build file that says what it was made from (stamp.py).
 built_app() { printf '%s' "$(derived_data)/Build/Products/Debug-iphoneos/WGEX.app"; }
 
@@ -69,7 +57,7 @@ case "$sub" in
       die "the working tree has uncommitted changes; the build must come from the public revision (commit or stash them, or pass --allow-dirty and the record will say so)"
     fi
     echo "device: revision $revision$([[ -n "$dirty" ]] && echo ' (dirty tree)')"
-    echo "device: stamps version $(xcconfig MARKETING_VERSION), build number $(xcconfig CURRENT_PROJECT_VERSION) (Config/Base.xcconfig); Settings > About shows both"
+    echo "device: stamps version $(xcconfig_value MARKETING_VERSION Debug), build number $(xcconfig_value CURRENT_PROJECT_VERSION Debug) (the Debug settings); Settings > About shows both"
     run python3 -I Tools/device/check.py
     # build.sh runs: xcodebuild build -scheme WGEX-iOS -configuration Debug -destination generic/platform=iOS
     #   -allowProvisioningUpdates CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=<WGEX_TEAM> "CODE_SIGN_IDENTITY=Apple Development"

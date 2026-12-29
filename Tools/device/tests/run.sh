@@ -94,6 +94,12 @@ expect "clean tree: build prints the build number" 0 "build number 1" -- "${DEVI
 expect "clean tree: build prints the build command without running it" 0 "+ bash Config/Scripts/build.sh ios-device debug" -- \
   "${DEVICE[@]}" build --dry-run
 expect "clean tree: build writes the build file" 0 "--revision $(git -C "$WORK/repo" rev-parse HEAD) --tree clean" -- "${DEVICE[@]}" build --dry-run
+local_config="$WORK/repo/Config/Local.xcconfig"
+echo 'CURRENT_PROJECT_VERSION[config=Release] = 8' >"$local_config"
+expect "a Release-only setting leaves the Debug preview at the base value" 0 "build number 1 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+echo 'CURRENT_PROJECT_VERSION[config=Debug] = 7' >>"$local_config"
+expect "the preview reads a local Debug setting" 0 "build number 7 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+rm "$local_config"
 touch "$WORK/repo/uncommitted"
 expect "dirty tree: build refuses" 1 "uncommitted changes" -- "${DEVICE[@]}" build --dry-run
 expect "dirty tree: --allow-dirty says so" 0 "(dirty tree)" -- "${DEVICE[@]}" build --allow-dirty --dry-run
