@@ -6,6 +6,7 @@ Run as `python3 -I Tools/lint/notices.py [--check] [--output PATH]`.
 
 Default: write THIRD_PARTY_NOTICES.md at the repository root.
 --check: verify the adapted and reference source, test-support and Swift package notices and the ledger, and write nothing.
+         Every row of the distributed Go module table must have its licence text, and every text its row.
          Offline: upstream source files are not fetched. Every source row links to its origin at the pinned commit and has a
          well-formed SHA-256; every licence text is present and matches its SHA-256; every origin has a NOTICE and a licence
          row; Vendor/ holds nothing else; the Status cells and the "Adapted from" headers in Packages/ agree with the
@@ -403,9 +404,9 @@ def swift_section(resolved: Path = RESOLVED) -> str:
     return "\n".join(out)
 
 
-def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
-    """Full licence text of each distributed Go module, plus the Go standard library."""
-    out = ["### Licence texts\n"]
+def go_text_blocks(rows: list[tuple[str, str, str, str]]) -> list[tuple[str, str]]:
+    """(name, licence section) of each distributed Go module, plus the Go standard library."""
+    blocks = []
     seen: set[str] = set()
     for name, version, lic, url in rows:
         if url in seen:
@@ -414,15 +415,35 @@ def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
         path = ROOT / url
         if not path.is_file():
             raise LedgerError(f"licence file for distributed Go module {name} not found: {url}")
-        out += [f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`\n",
-                "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+        blocks.append((name, "\n".join([
+            f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`\n",
+            "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"])))
     std = ROOT / GO_STDLIB_SOURCE
     if sha256(std) != GO_STDLIB_DIGEST:
         raise LedgerError("Go standard library licence digest changed; review before updating it")
-    out += ["#### Go standard library\n", "- Licence: BSD-3-Clause",
-            "- Linked into the engine by the Go toolchain; its licence file is identical to the one above for `golang.org/x/*`.\n",
-            "```text\n" + std.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
-    return "\n".join(out)
+    blocks.append(("Go standard library", "\n".join([
+        "#### Go standard library\n", "- Licence: BSD-3-Clause",
+        "- Linked into the engine by the Go toolchain; its licence file is identical to the one above for `golang.org/x/*`.\n",
+        "```text\n" + std.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"])))
+    return blocks
+
+
+def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
+    return "\n".join(["### Licence texts\n", *(block for _, block in go_text_blocks(rows))])
+
+
+def check_go_texts(notices: str) -> None:
+    """Hold the distributed Go licence texts to the rows of their table, without go-licenses. Whether the table names
+    every linked module at its vendored version is for check-licences.sh."""
+    section = notices.partition("\n## Go modules (distributed)\n")[2].partition("\n## ")[0]
+    rows = re.findall(r"^\| `([^`]+)` \| `([^`]+)` \| ([^|]*) \| (\S+) \|$", section, re.M)
+    if not rows:
+        raise LedgerError("no distributed Go modules are listed; regenerate THIRD_PARTY_NOTICES.md")
+    for name, block in go_text_blocks(rows):
+        if block.rstrip() not in section:
+            raise LedgerError(f"distributed Go licence section missing or stale: {name}; regenerate THIRD_PARTY_NOTICES.md")
+    if section.partition("\n### Licence texts\n")[2].strip() != go_texts(rows).partition("\n")[2].strip():
+        raise LedgerError("distributed Go licence sections do not match the rows of their table; regenerate THIRD_PARTY_NOTICES.md")
 
 
 def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> str:
@@ -530,6 +551,7 @@ def main() -> int:
             for expected in (source_section(rows).rstrip(), engine_test_section().rstrip(), windows_section().rstrip(), swift_section(Path(args.resolved)).rstrip()):
                 if expected not in notices:
                     raise LedgerError("adapted and reference source, test-support, Windows-only or Swift package notices stale; regenerate THIRD_PARTY_NOTICES.md")
+            check_go_texts(notices)
         except (LedgerError, OSError) as exc:
             print(f"notices: {exc}", file=sys.stderr)
             return 1
