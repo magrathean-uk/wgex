@@ -11,6 +11,7 @@ Inputs: the Mac gate ledgers per guest OS (Tools/lab/gate-ledger.py), the scope 
 each (passed, failed, waived or unavailable) per guest OS, the iPhone and iPad records of Tools/device, and a stated Linux status.
 A row's `passed` counts only with its `evidence`: the path of the row's verdict.json, from the folder of the scope file or
 absolute. That verdict is opened and must be of the row, of this commit, of this guest OS and accepted live (check-verdicts.py).
+Each guest OS takes one ledger and one scope file, and each device family one record; a second one is an input fault.
 A track's verdict is read off its inputs by fixed rules and decides nothing else:
 
     withheld            a ledger step failed, was omitted or changed binaries, or the ledger lists no executed tests; a row
@@ -20,9 +21,9 @@ A track's verdict is read off its inputs by fixed rules and decides nothing else
     pass                everything stated passed
     invalid             an input is faulty (see below), so the track says nothing
 
-The exit status is 1 when an input is faulty: it names a different commit, a second ledger, scope file or device record is given for
-one OS or device, a row or step has no status or an unknown one, a passed row's evidence cannot be read or does not show a pass, a
-device record does not say that its build came from a clean tree, a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
+The exit status is 1 when an input is faulty: it names a different commit, a row or step has no status or an unknown one, a
+passed row's evidence cannot be read or does not show a pass, a device record does not say that its build came from a clean tree,
+a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
 owner sign-off line is printed empty and stays the owner's. Nothing is tagged, signed or published by this tool.
 """
 import argparse
