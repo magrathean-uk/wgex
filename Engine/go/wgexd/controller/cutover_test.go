@@ -266,3 +266,44 @@ func TestCutoverRestartArmed(t *testing.T) {
 	c.timerCancel()
 	c.mu.Unlock()
 }
+
+// slowStore advances the awake clock during its first save.
+type slowStore struct {
+	*cutStore
+	clock *cutClock
+	delay time.Duration
+}
+
+func (s *slowStore) Save(ctx context.Context, r CutoverRecord) error {
+	s.clock.advance(s.delay)
+	s.delay = 0
+	return s.cutStore.Save(ctx, r)
+}
+func TestCutoverTimerUsesTheRecordedDeadline(t *testing.T) {
+	for delay, want := range map[time.Duration]time.Duration{0: 60 * time.Second, 20 * time.Second: 40 * time.Second, 61 * time.Second: 0} {
+		t.Run(delay.String(), func(t *testing.T) {
+			c, s, cl, e := fixture(t)
+			c.store = &slowStore{s, cl, delay}
+			cl.sleep = make(chan time.Duration, 1)
+			err := c.Start(context.Background(), "one", "profile", 42, 60*time.Second)
+			if want == 0 {
+				if !errors.Is(err, ErrCutoverTimeout) || e.starts != 0 || e.stops != 1 || c.Snapshot().State != CutoverRolledBack || len(cl.sleep) != 0 {
+					t.Fatal(err, e.starts, e.stops, c.Snapshot())
+				}
+				arm(t, c, "two")
+				if err := c.Expire(context.Background(), "one"); err != nil || e.stops != 1 || c.Snapshot().ID != "two" {
+					t.Fatal("replacement touched", err)
+				}
+				_ = c.Abort(context.Background(), 42, "")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := <-cl.sleep; got != want {
+				t.Fatal("waits", got)
+			}
+			_ = c.Abort(context.Background(), 42, "")
+		})
+	}
+}
