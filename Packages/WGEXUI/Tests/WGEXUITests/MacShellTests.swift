@@ -2,6 +2,7 @@
 
 #if os(macOS)
     import Foundation
+    import SwiftUI
     import Synchronization
     import Testing
     import WGEXCore
