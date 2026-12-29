@@ -56,11 +56,14 @@
         }
 
         /// A Settings control edits a proposal rather than the daemon-backed preference cache.
-        func globalSetting<Value>(_ key: WritableKeyPath<MacGlobalSettings, Value>) -> Binding<Value> {
+        func globalSetting<Value: Sendable>(_ key: WritableKeyPath<MacGlobalSettings, Value> & Sendable) -> Binding<Value> {
             Binding(get: { self.preferences.global[keyPath: key] }, set: { value in
-                var proposal = self.preferences.global
-                proposal[keyPath: key] = value
-                Task { await self.setGlobalSettings(proposal) }
+                Task {
+                    // Built when the task starts: a report received meanwhile may have changed another field.
+                    var proposal = self.preferences.global
+                    proposal[keyPath: key] = value
+                    await self.setGlobalSettings(proposal)
+                }
             })
         }
 

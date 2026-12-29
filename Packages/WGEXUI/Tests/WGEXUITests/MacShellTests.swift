@@ -245,6 +245,22 @@
         }
 
         @Test
+        func `a settings edit keeps a value the service reported before it was sent`() async {
+            var proposals: [MacGlobalSettings] = []
+            let model = shell(operations: MacShellOperations(setGlobalSettings: { proposals.append($0); return $0 }))
+            model.globalSetting(\.captiveWindowSeconds).wrappedValue = 600
+            var status = TunnelStatus.idle
+            status.measuredAt = Self.date
+            status.lockdownActive = true
+            model.receive(status, at: Self.date)
+            for _ in 0 ..< 100 where proposals.isEmpty {
+                await Task.yield()
+            }
+            #expect(proposals.map(\.captiveWindowSeconds) == [600])
+            #expect(proposals.map(\.lockdown) == [true])
+        }
+
+        @Test
         func `startup persists exclusive options and boot requires secure install`() async throws {
             let root = Self.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
