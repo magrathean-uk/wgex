@@ -14,6 +14,11 @@ private struct TunnelExportFlowTests {
         var gate: CheckedContinuation<Void, Never>?
     }
 
+    /// Reads that the test ends one at a time, in any order.
+    private final class Reads {
+        var pending: [CheckedContinuation<Void, any Error>] = []
+    }
+
     private func flow(_ loads: Loads, fails: Bool = false, waits: Bool = false) -> TunnelExportFlow {
         TunnelExportFlow(load: {
             loads.count += 1
@@ -60,6 +65,35 @@ private struct TunnelExportFlowTests {
         loads.gate?.resume()
         await work?.value
         #expect(flow.phase == .idle)
+        #expect(flow.takeGrant() == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func `a read that ends after its request was replaced changes nothing`(_ oldFails: Bool) async throws {
+        let reads = Reads()
+        let flow = TunnelExportFlow(load: {
+            try await withCheckedThrowingContinuation { reads.pending.append($0) }
+            return try ExportModel(parsed: EditorFixtures.parsed())
+        })
+        flow.request(.file)
+        let old = flow.confirm()
+        while reads.pending.count < 1 { await Task.yield() }
+        flow.close()
+        flow.request(.qr)
+        let replacement = flow.confirm()
+        while reads.pending.count < 2 { await Task.yield() }
+        if oldFails {
+            reads.pending[0].resume(throwing: ExportError.fileWriteFailed)
+        } else {
+            reads.pending[0].resume()
+        }
+        await old?.value
+        #expect(flow.phase == .preparing)
+        #expect(flow.takeGrant() == nil)
+        reads.pending[1].resume()
+        await replacement?.value
+        #expect(flow.phase == .granted(.qr))
+        #expect(flow.takeGrant() != nil)
         #expect(flow.takeGrant() == nil)
     }
 
