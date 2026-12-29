@@ -32,9 +32,9 @@ imports as the Clang module `CWGEXEngine`.
 
 ## C ABI (P1-01)
 
-`wgex.h` declares the full ABI of 02-architecture §6.2 plus `wgex_resolve`
-(§7.5); `bridge/abi_test.go` fails if the header and the `//export` set
-differ, and every packaged slice exports exactly those 18 symbols.
+`wgex.h` is the only declaration of the ABI (02-architecture §6.2);
+`bridge/abi_test.go` fails if the header and the `//export` set
+differ, and every packaged slice exports exactly those 19 symbols.
 
 | Function | Behaviour |
 |---|---|
