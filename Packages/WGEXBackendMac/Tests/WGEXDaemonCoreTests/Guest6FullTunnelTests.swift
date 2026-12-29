@@ -217,6 +217,10 @@ private struct Guest6FullTunnelTests {
         let status = await stack.controller.status
         #expect(status.protection == .blocked && status.recoveryFailureReason == nil && status.protectionNote == nil)
         #expect(await stack.policy.probes.last == 0)
+        #expect(stack.model.failedAdds == 1)
+        let evaluations = await stack.policy.evaluationsAfterRouteFailure
+        #expect(evaluations.filter(\.injected).count == 1 && evaluations.first?.injected == true)
+        #expect(evaluations.dropFirst().contains { $0.succeeded && $0.tunnelRoutes == 0 })
         await stack.controller.cancelBackgroundWork()
     }
 

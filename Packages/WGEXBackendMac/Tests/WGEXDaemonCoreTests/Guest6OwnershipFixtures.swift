@@ -87,6 +87,14 @@ package actor ModelPolicy: DaemonPolicyManaging {
     private var failuresAfterRouteFailure = 0
     /// The bound send's result for every evaluation: 0 or ENETUNREACH.
     package private(set) var probes: [Int32] = []
+    /// How one evaluation after a failed RTM_ADD ended, and how many of the tunnel's /1 routes it ran under.
+    package struct Evaluation: Sendable {
+        package let injected: Bool
+        package let succeeded: Bool
+        package let tunnelRoutes: Int
+    }
+
+    package private(set) var evaluationsAfterRouteFailure: [Evaluation] = []
     package init(base: HostPorts, model: DarwinRouteKernelModel) {
         self.base = base; self.model = model
     }
@@ -127,12 +135,22 @@ package actor ModelPolicy: DaemonPolicyManaging {
     package func verifyEvaluation() async throws {
         let code = try model.boundSend(to: "192.0.2.1", interfaceIndex: 4)
         probes.append(code)
-        if failuresAfterRouteFailure > 0, model.failedAdds > 0 {
+        let afterFailure = model.failedAdds > 0, tunnelRoutes = model.owned.filter { $0.prefix == 1 }.count
+        func record(injected: Bool, succeeded: Bool) {
+            guard afterFailure else { return }
+            evaluationsAfterRouteFailure.append(.init(injected: injected, succeeded: succeeded, tunnelRoutes: tunnelRoutes))
+        }
+        if failuresAfterRouteFailure > 0, afterFailure {
             failuresAfterRouteFailure -= 1
+            record(injected: true, succeeded: false)
             throw DaemonFailure(code: .pfCanaryFailed)
         }
-        guard code == 0 else { throw DaemonFailure(code: .pfCanaryFailed) }
+        guard code == 0 else {
+            record(injected: false, succeeded: false)
+            throw DaemonFailure(code: .pfCanaryFailed)
+        }
         try await base.verifyEvaluation()
+        record(injected: false, succeeded: true)
     }
 
     package func configureProfile(_ profile: TunnelProfile) async throws {
