@@ -439,10 +439,13 @@ def check_go_texts(notices: str) -> None:
     rows = re.findall(r"^\| `([^`]+)` \| `([^`]+)` \| ([^|]*) \| (\S+) \|$", section, re.M)
     if not rows:
         raise LedgerError("no distributed Go modules are listed; regenerate THIRD_PARTY_NOTICES.md")
+    table_part, _, texts = section.partition("\n### Licence texts\n")
+    if not table_part.endswith("\n" + go_table(rows)):  # The pattern skipped a line, so its module would go unchecked.
+        raise LedgerError("the distributed Go module table has a line that is not a module row; regenerate THIRD_PARTY_NOTICES.md")
     for name, block in go_text_blocks(rows):
         if block.rstrip() not in section:
             raise LedgerError(f"distributed Go licence section missing or stale: {name}; regenerate THIRD_PARTY_NOTICES.md")
-    if section.partition("\n### Licence texts\n")[2].strip() != go_texts(rows).partition("\n")[2].strip():
+    if texts.strip() != go_texts(rows).partition("\n")[2].strip():
         raise LedgerError("distributed Go licence sections do not match the rows of their table; regenerate THIRD_PARTY_NOTICES.md")
 
 

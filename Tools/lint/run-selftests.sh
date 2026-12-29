@@ -286,6 +286,10 @@ awk '/^## /{table = ($0 == "## Go modules (distributed)")} !(table && /^\| `gola
   "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-go-row.md"
 expect_caught notices-missing-go-row "$OUT/notices-no-go-row.md" 'sections do not match the rows of their table' \
   python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-go-row.md"
+# A row the check cannot read (here a trailing space) must not hide the missing text of its module.
+sed '/^| .golang.zx2c4.com\/wireguard. /s/$/ /' "$OUT/notices-no-go-text.md" >"$OUT/notices-odd-go-row.md"
+expect_caught notices-odd-go-row "$OUT/notices-odd-go-row.md" 'has a line that is not a module row' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-odd-go-row.md"
 expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
 # The Go modules linked into the engine: an allowed licence, and the vendored version of every one of them.
 go_notices="$LINT_ROOT/THIRD_PARTY_NOTICES.md"
