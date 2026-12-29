@@ -5,8 +5,11 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
-suite="${1:-smoke}"
-(($# == 0)) || shift
+suite=smoke
+if (($# > 0)) && [[ "$1" != --keep ]]; then
+  suite="$1"
+  shift
+fi
 keep=0
 if [[ "${1:-}" == --keep ]]; then
   keep=1
