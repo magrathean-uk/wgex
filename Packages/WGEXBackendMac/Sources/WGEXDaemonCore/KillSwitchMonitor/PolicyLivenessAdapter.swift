@@ -6,9 +6,9 @@ import WGEXDaemonProtocol
 /// Adds token-preserving enable repair without changing the existing enforcer API.
 public struct PolicyLivenessAdapter: DaemonPolicyManaging {
     private let policy: PolicyEnforcer
-    private let runner: PFCtl
-    public init(policy: PolicyEnforcer, runner: PFCtl) {
-        self.policy = policy; self.runner = runner
+    /// `runner` is not used: repair and every other command go through the runner `policy` was built with.
+    public init(policy: PolicyEnforcer, runner _: PFCtl) {
+        self.policy = policy
     }
 
     public func apply(_ value: PacketFilterPolicy) async throws(DaemonFailure) {
