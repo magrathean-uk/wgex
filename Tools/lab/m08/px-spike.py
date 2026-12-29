@@ -19,7 +19,7 @@ daemon's com.apple/wgex: its quick rules match first and the daemon's anchor and
 - c. a socket bound to U's address (not the interface) on 1911 leaves en0;
 - d. an unlisted port, TCP on the UDP-only range, DNS from 1911 and the tunnel network from 1911 go through the tunnel;
 - e. the anchor's -sn and -sr texts; f. an empty load flushes both; g. `pfctl -k A` removes the NAT states;
-- h. route-to without the nat rule sends no A-sourced packet out of en0;
+- h. route-to without the nat rule sends no A-sourced packet out of en0 (each planned probe must record an attempt);
 - k. later packets of one UDP flow from 1911 still leave en0 (if-bound state);
 - i. IPv6: notMeasured (the full4 fixture carries no IPv6), with the guest's IPv6 router facts.
 
@@ -328,8 +328,13 @@ def judge(m):
         tunnel_source = m.get("hTunnelSourced", 0)
         lines = [f"{i}: en0 any {h[i]['en0Any']}, en0 as A {h[i]['en0TunnelSource']}, peer {h[i]['peer']}, utun {h[i]['utun']}, "
                  f"probe {h[i]['result']}" for i in h] + [f"en0 packets sourced {TUNNEL_ADDRESS} in the window: {tunnel_source}"]
-        ok = tunnel_source == 0 and all(r["en0Any"] == 0 and r["peer"] == 0 for r in h.values())
-        out["h"] = judged("PASS" if ok else "FAIL", "filter rules only (no nat section): the redirected packets die at the final block", lines)
+        # Absence proves nothing about a probe that never ran: the guest probe can record a setup error with zero attempts.
+        unsent = [item["id"] for item in h_probes() if h.get(item["id"], {}).get("result", {}).get("attempts", 0) <= 0]
+        problems = [f"probe {ident} was not sent" for ident in unsent]
+        lines += ["problem: " + problem for problem in problems]
+        ok = not problems and tunnel_source == 0 and all(r["en0Any"] == 0 and r["peer"] == 0 for r in h.values())
+        out["h"] = judged("PASS" if ok else "FAIL", "; ".join(
+            ["filter rules only (no nat section): the redirected packets die at the final block"] + problems), lines)
     out["i"] = judged("notMeasured", "the full4 fixture routes no IPv6 into the tunnel (no tunnel IPv6 address); guest IPv6 facts recorded",
                       m.get("ipv6", []))
     return out
