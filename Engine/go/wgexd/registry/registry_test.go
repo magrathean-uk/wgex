@@ -119,10 +119,12 @@ func TestConcurrentCAS(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			_, err := r.Install(p, "id", json.RawMessage(fmt.Sprintf(`{"name":"candidate-%d"}`, i)), &one)
+			var f contract.Failure
 			if err == nil {
 				successes <- i
-			} else {
-				code(t, err, contract.RevisionConflict)
+			} else if !errors.As(err, &f) || f.Code != contract.RevisionConflict {
+				// Not code: Fatalf may only run on the test goroutine.
+				t.Errorf("got %v, want a revision conflict", err)
 			}
 		}(i)
 	}
