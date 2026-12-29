@@ -87,24 +87,6 @@ package final class CompositionFixture: Sendable {
 }
 
 private struct DaemonCompositionTests {
-    @Test(arguments: [false, true])
-    func `a connected fixture goes away with its harness and state directory`(invalidates: Bool) async throws {
-        weak var fixture: CompositionFixture?
-        weak var harness: ControllerHarness?
-        let root: URL
-        do {
-            let held = try CompositionFixture(harness: ControllerHarness())
-            try await held.connect()
-            if invalidates {
-                await held.transport.invalidate()
-            }
-            fixture = held; harness = held.harness; root = held.harness.root
-        }
-        #expect(fixture == nil)
-        #expect(harness == nil)
-        #expect(!FileManager.default.fileExists(atPath: root.path))
-    }
-
     @Test
     func `a service below the build floor names the downgrade in answer to every request`() async throws {
         let transport = InMemoryXPCTransport(
@@ -369,5 +351,25 @@ package extension Reply {
             return status.protection
         }
         return nil
+    }
+}
+
+private extension DaemonCompositionTests {
+    @Test(arguments: [false, true])
+    func `a connected fixture goes away with its harness and state directory`(invalidates: Bool) async throws {
+        weak var fixture: CompositionFixture?
+        weak var harness: ControllerHarness?
+        let root: URL
+        do {
+            let held = try CompositionFixture(harness: ControllerHarness())
+            try await held.connect()
+            if invalidates {
+                await held.transport.invalidate()
+            }
+            fixture = held; harness = held.harness; root = held.harness.root
+        }
+        #expect(fixture == nil)
+        #expect(harness == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }
