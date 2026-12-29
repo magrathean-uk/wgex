@@ -197,6 +197,8 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// Message bytes plus a fixed per-line allowance that one `logs` reply may carry, well inside the XPC payload limit.
     public static let replyByteBudget = 128 * 1024
     private static let replyLineOverhead = 160
+    /// The XPC payload limit less room for the property list around the archive.
+    private static let archiveByteBudget = DaemonDispatcher.maximumPayloadSize - 4096
     /// Base64, base64url and hexadecimal characters.
     private static let keyAlphabet = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_")
 
@@ -278,7 +280,9 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         }
         let source = CollectedDaemonSections(sections: collected)
         try Task.checkCancellation()
-        let archive = try DiagnosticsBundleBuilder(redactor: redactor).build(
+        // The archive travels in one reply, so it is bounded by the XPC payload, not by the builder's own limit.
+        let builder = DiagnosticsBundleBuilder(redactor: redactor, maximumBytes: Self.archiveByteBudget)
+        let archive = try builder.build(
             rings: request.includeLogs ? [filtered] : [],
             sources: [source],
             context: DiagnosticsBundleContext(collectorStartedAt: startedAt, omittedLogLines: omitted),

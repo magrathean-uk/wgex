@@ -6,6 +6,7 @@ import WGEXCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
+import WGEXDiagnostics
 import WGEXEngineInterface
 import WGEXTesting
 
@@ -186,5 +187,27 @@ private struct EngineLogRedactionTests {
         #expect(lines.first?.message == "Interface state was Down, requested Up")
         try keys.assertClean(lines, extra: [])
         #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: []).allSatisfy { $0.category != "engine" })
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct DiagnosticsReplySizeTests {
+    @Test(arguments: [[300], [100, 100, 100], [4]])
+    func `the archive and its full log fit one daemon reply`(sectionKilobytes: [Int]) async throws {
+        let id = UUID()
+        let kinds: [DiagnosticsSection.Kind] = [.pf, .routes, .dns]
+        let adapter = DaemonDiagnosticsAdapter(sections: {
+            sectionKilobytes.enumerated().map { index, size in
+                DiagnosticsSection(kind: kinds[index], text: String(repeating: "a row\n ", count: size * 1024 / 7))
+            }
+        })
+        for index in 0 ..< 512 {
+            adapter.recordEngine(String(repeating: "a row ", count: 80), date: Date(timeIntervalSince1970: Double(index)), profileID: id)
+        }
+        let bundle = try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: [id]), visibleProfileIDs: [id])
+        #expect(try WireCodec.encode(Reply.diagnostics(bundle)).count <= DaemonDispatcher.maximumPayloadSize)
+        let text = String(decoding: bundle.archive, as: UTF8.self)
+        #expect(text.contains(#""partial":true"#))
+        #expect(text.contains("unavailable (too-large)") == (sectionKilobytes != [4]))
     }
 }
