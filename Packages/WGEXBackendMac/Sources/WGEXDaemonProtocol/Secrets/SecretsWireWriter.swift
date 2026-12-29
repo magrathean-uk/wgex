@@ -82,11 +82,9 @@ public struct SecretsWireWriter: ~Copyable {
         let capacity = min(SecretBytes.maximumCount, max(buffer.count * 2, length + extra))
         guard capacity >= length + extra else { throw .tooManyEntries }
         var grown = try Self.allocate(capacity)
-        do {
-            let used = try SecretBytes(copying: buffer, range: 0 ..< length)
-            try used.copyBytes(into: &grown, at: 0)
-        } catch {
-            throw .allocation(error)
+        let used = length
+        buffer.withUnsafeBytes { source in
+            grown.withUnsafeMutableBytes { $0.copyMemory(from: UnsafeRawBufferPointer(rebasing: source[0 ..< used])) }
         }
         buffer = grown
     }
