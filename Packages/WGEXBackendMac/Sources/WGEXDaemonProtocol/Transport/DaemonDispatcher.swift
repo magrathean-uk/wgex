@@ -97,7 +97,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
     public func receive(connectionID: UUID, envelope: Data, secrets: Data?) async -> Data {
         let transient = secrets ?? Data()
         defer { SecretsWireLayout.wipeReceived(transient) }
-        var reply: Reply
+        let reply: Reply
         do {
             reply = try await dispatch(connectionID, envelope: envelope, secrets: transient)
         } catch let error as DaemonFailure {
@@ -107,31 +107,10 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         } catch {
             reply = .error(.malformedMessage)
         }
-        // The current sample always answers; the startup record gives way rather than push the reply past the cap.
-        if case var .statusTelemetry(telemetry) = reply, telemetry.startup != nil {
-            if let encoded = try? WireCodec.encode(reply), encoded.count <= Self.maximumPayloadSize {
-                return encoded
-            }
-            telemetry.startup = nil
-            reply = .statusTelemetry(telemetry)
-        }
-        do {
-            let encoded = try WireCodec.encode(reply)
-            guard encoded.count <= Self.maximumPayloadSize else {
-                return Self.errorBytes(.messageTooLarge(encoded.count))
-            }
-            return encoded
-        } catch {
-            return Self.errorBytes(.malformedMessage)
-        }
+        return Self.replyBytes(reply)
     }
 
     deinit { heartbeatTask?.cancel(); publications.continuation.finish(); publicationTask?.cancel() }
-
-    private static func errorBytes(_ error: DaemonError) -> Data {
-        // A small, fixed enum is always encodable; never include arbitrary error descriptions.
-        (try? WireCodec.encode(Reply.error(error))) ?? Data()
-    }
 
     private func consumeToken(_ id: UUID) throws -> Connection {
         guard var connection = connections[id] else { throw DaemonError.disconnected }
@@ -299,6 +278,32 @@ public actor DaemonDispatcher: XPCDaemonTransport {
 }
 
 private extension DaemonDispatcher {
+    static func replyBytes(_ original: Reply) -> Data {
+        var reply = original
+        // The current sample always answers; the startup record gives way rather than push the reply past the cap.
+        if case var .statusTelemetry(telemetry) = reply, telemetry.startup != nil {
+            if let encoded = try? WireCodec.encode(reply), encoded.count <= maximumPayloadSize {
+                return encoded
+            }
+            telemetry.startup = nil
+            reply = .statusTelemetry(telemetry)
+        }
+        do {
+            let encoded = try WireCodec.encode(reply)
+            guard encoded.count <= maximumPayloadSize else {
+                return errorBytes(.messageTooLarge(encoded.count))
+            }
+            return encoded
+        } catch {
+            return errorBytes(.malformedMessage)
+        }
+    }
+
+    static func errorBytes(_ error: DaemonError) -> Data {
+        // A small, fixed enum is always encodable; never include arbitrary error descriptions.
+        (try? WireCodec.encode(Reply.error(error))) ?? Data()
+    }
+
     /// M04-T37: the envelope's trial conditions (``Envelope/unlessCutoverArmed``, ``Envelope/onlyCutoverTrial``) for the
     /// service.
     static func attachTrialConditions(of envelope: Envelope, to context: inout DaemonRequestContext) {

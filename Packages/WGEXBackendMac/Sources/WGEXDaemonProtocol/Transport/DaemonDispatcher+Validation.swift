@@ -51,10 +51,11 @@ package extension DaemonDispatcher {
     }
 
     /// While recovering (or before the first publication) a start holds, then every request is checked as before. One deadline
-    /// is fixed when the request arrives: the client's budget, at most 30 s of it, minus `startMargin`. The fence wait and the recovery wait (at
-    /// most `recoveryWait`) share it, so the start still has its margin when it runs and the client gets a reply in time. A
-    /// start that wakes to a stop, cancel, abort, disarm or uninstall that arrived after it is refused with `recovering` and never
-    /// reaches the service: it would otherwise run after the user's later intent, because its admission is taken then.
+    /// is fixed when the request arrives: the client's budget, at most 30 s of it, minus `startMargin`. The fence wait and the
+    /// recovery wait (at most `recoveryWait`) share it, so the start still has its margin when it runs and the client gets a
+    /// reply in time. A start that wakes to a stop, cancel, abort, disarm or uninstall that arrived after it is refused with
+    /// `recovering` and never reaches the service: it would otherwise run after the user's later intent, because its admission
+    /// is taken then.
     func gateRecovery(_ request: Request, uid: uid_t, namesTrial: Bool = false) async throws {
         if Self.endsIntent(request, namesTrial: namesTrial) { hold.stopEpochs[uid, default: 0] += 1 }
         if Self.waitsForRecovery(request) {

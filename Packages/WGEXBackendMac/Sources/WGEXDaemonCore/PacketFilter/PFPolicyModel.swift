@@ -36,7 +36,8 @@ package enum PFPolicyModel {
             .filter { !lanDNS.contains($0) }
         let nextContext = try PFContext(
             underlay: PFInterface(name), resolvers: systemResolvers.map(\.address),
-            tunnelDNS: dns.filter { !lanDNS.contains($0) && !outsideDNS.contains($0) },             lanTunnelDNS: profile?.installsTunnelDNS == true ? lanDNS : [],
+            tunnelDNS: dns.filter { !lanDNS.contains($0) && !outsideDNS.contains($0) },
+            lanTunnelDNS: profile?.installsTunnelDNS == true ? lanDNS : [],
             lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile?.asksSystemResolvers == true,
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
             outsideDNS: profile?.installsTunnelDNS == true ? outsideDNS : [], listenPort: profile?.interface.listenPort,

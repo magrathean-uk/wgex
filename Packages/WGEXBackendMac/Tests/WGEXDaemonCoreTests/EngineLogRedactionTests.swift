@@ -244,4 +244,3 @@ private struct RetiredLogRingTests {
         #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: visible).map(\.message) == ["kept", "again"])
     }
 }
-

@@ -98,24 +98,6 @@ private struct ExclusionNameReviewTests {
         #expect(await harness.controller.status.unresolvedExclusions == [Self.name])
     }
 
-    /// The lookups fail from the refresh on, then answer something else before or near the end of the grace.
-    @Test(arguments: [1, 8])
-    func `an address held over a failed lookup leaves on time after a retry succeeds`(failures: Int) async throws {
-        let (harness, epoch) = try await Self.harness()
-        try await Self.pass(1, harness, epoch)
-        harness.ports.dns.setTunnelAnswers(nil)
-        try await Self.pass(TunnelController.exclusionRefreshSeconds, harness, epoch)
-        for _ in 1 ..< failures {
-            try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
-        }
-        harness.ports.dns.setTunnelAnswers(["198.51.100.8"])
-        try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
-        #expect(await Self.exclusions(harness) == Self.ranges([Self.first, "198.51.100.8"]))
-        let elapsed = failures * TunnelController.exclusionRetrySeconds
-        try await Self.pass(TunnelController.exclusionRefreshSeconds - elapsed, harness, epoch)
-        #expect(await Self.exclusions(harness) == Self.ranges(["198.51.100.8"]))
-    }
-
     @Test
     func `a network change gives the old answers no grace`() async throws {
         let (harness, epoch) = try await Self.harness()
@@ -297,5 +279,25 @@ private struct ExclusionNameReviewTests {
         #expect(released && !again)
         #expect(state.held.mapValues(\.addresses) == ["second.example.test": [other]])
         #expect(state.fresh == [Self.name: [other]] && state.resolved == [other] && state.unresolved.isEmpty)
+    }
+}
+
+private extension ExclusionNameReviewTests {
+    /// The lookups fail from the refresh on, then answer something else before or near the end of the grace.
+    @Test(arguments: [1, 8])
+    func `an address held over a failed lookup leaves on time after a retry succeeds`(failures: Int) async throws {
+        let (harness, epoch) = try await Self.harness()
+        try await Self.pass(1, harness, epoch)
+        harness.ports.dns.setTunnelAnswers(nil)
+        try await Self.pass(TunnelController.exclusionRefreshSeconds, harness, epoch)
+        for _ in 1 ..< failures {
+            try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
+        }
+        harness.ports.dns.setTunnelAnswers(["198.51.100.8"])
+        try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges([Self.first, "198.51.100.8"]))
+        let elapsed = failures * TunnelController.exclusionRetrySeconds
+        try await Self.pass(TunnelController.exclusionRefreshSeconds - elapsed, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges(["198.51.100.8"]))
     }
 }
