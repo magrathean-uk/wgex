@@ -83,7 +83,7 @@ private struct RuntimeCostTests {
                 underlay: PFInterface("en0"), tunnelRanges: ranges, consoleUID: 501,
             ))
         }
-        /// The name the declaration gives the table; every rule that refers to a table must refer to that one.
+        // The name the declaration gives the table; every rule that refers to a table must refer to that one.
         func tableName(_ text: String) throws -> Substring {
             #expect(text.contains("> const {"))
             let declaration = try #require(text.split(separator: "\n").first { $0.hasPrefix("table <wgex_") })

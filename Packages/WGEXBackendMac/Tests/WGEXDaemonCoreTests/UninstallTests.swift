@@ -106,8 +106,7 @@ private struct UninstallTests {
     @Test
     func `keep removes the daemon's profiles, secrets and key but keeps the journal; purge keeps only the marker`() async throws {
         let kept = try await Self.active()
-        // 75 is not the default, so a reset on the way through would show.
-        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 75; settings.lockdown = true
+        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 75; settings.lockdown = true // Not the default.
         #expect(try await kept.call(.setGlobalSettings(settings)) == .ok)
         // A sealed daemon copy of a profile secret, beside the bundle start-before-login keeps.
         let secret = SecretID(profileID: kept.harness.profile.id, kind: .privateKey, id: UUID())
@@ -117,8 +116,7 @@ private struct UninstallTests {
         #expect(kept.harness.trace.calls.contains("key.remove"))
         await #expect(throws: (any Error).self) { _ = try await kept.harness.store.load(secret) }
         #expect(Self.stateFiles(kept.harness) == ["journal.json"] || Self.stateFiles(kept.harness) == ["journal.json", "journal.log"])
-        // Kept: only lockdown is cleared. Read from disk, the journal a next launch opens.
-        var retained = settings; retained.lockdown = false
+        var retained = settings; retained.lockdown = false // Only Lockdown is cleared, on disk, as a next launch reads it.
         #expect(try DaemonJournal(directory: StateDirectory(root: kept.harness.root)).snapshot().settings == retained)
 
         let purged = try await Self.active()
@@ -203,10 +201,8 @@ private struct UninstallTests {
         #expect(try await second.call(.performSecureInstall) == .error(.uninstallFailed(step: .admission)))
         #expect(try await second.call(.uninstall(purgeState: false)) == .ok)
         let document = try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot()
-        let record = document.uninstall
-        #expect(record?.completed == true && record?.purgeState == false)
-        let finished = try #require(record).finished
-        #expect(!finished.contains(.purgeState))
+        #expect(document.uninstall?.completed == true && document.uninstall?.purgeState == false)
+        #expect(try #require(document.uninstall).finished.contains(.purgeState) == false)
         #expect(document.settings == settings)
     }
 

@@ -6,10 +6,10 @@ import WGEXCore
 
 /// What the teardown rows of `PortNATDurableTeardownTests`, `PortNATTeardownGateTests` and `PortNATTeardownMediumTests`
 /// require while a teardown is pending, and of the recovery that finishes it.
-extension PortNATDisconnectTableTests {
+internal extension PortNATDisconnectTableTests {
     /// The gate held since call `start`: no release, the anchor never emptied, the blocking text under the held reference
     /// and A still journalled. A replacement controller passes its own journal's snapshot.
-    internal static func expectHeld(_ rig: S.Rig, since start: Int, journal: DaemonJournalDocument? = nil, _ label: String) async {
+    static func expectHeld(_ rig: S.Rig, since start: Int, journal: DaemonJournalDocument? = nil, _ label: String) async {
         let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
         let loaded = await rig.system.loaded, enabled = await rig.system.pfEnabled, held = await rig.system.referenceHeld
         let journal = journal ?? rig.harness.journal.snapshot()
@@ -20,7 +20,7 @@ extension PortNATDisconnectTableTests {
     }
 
     /// Heals the faults, then ticks until the disconnect completes, at most three periodic retries.
-    internal static func healed(_ rig: S.Rig, _ controller: TunnelController, _ label: String) async {
+    static func healed(_ rig: S.Rig, _ controller: TunnelController, _ label: String) async {
         await heal(rig)
         for _ in 0 ..< 3 where await !check(rig, controller, translated: true, label) {
             await tick(rig, controller)
