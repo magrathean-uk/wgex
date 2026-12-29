@@ -197,7 +197,7 @@
             } else {
                 finishing ? .finish : .uninstall
             }
-            return MacUninstallDecision(kind: kind, removesProfiles: removes)
+            return MacUninstallDecision(kind: kind, removesProfiles: removes, clearsServiceDataOnly: finishing && removes)
         }
 
         /// The daemon step asks for administrator approval only when it still has to run.
@@ -350,13 +350,15 @@
 
         public let kind: Kind
         public let removesProfiles: Bool
+        /// The removal is a finish: it clears the service's data, and the tunnels saved in WGEX stay, also on a retry.
+        public let clearsServiceDataOnly: Bool
 
         public var title: String {
             switch (kind, removesProfiles) {
             case (.uninstall, false): MacStrings.uninstallEllipsis
             case (.uninstall, true): MacStrings.uninstallAndRemoveTunnelsEllipsis
             case (.retry, false): MacStrings.tryAgain
-            case (.retry, true): MacStrings.tryAgainAndRemoveTunnels
+            case (.retry, true): clearsServiceDataOnly ? MacStrings.tryAgainAndClearServiceData : MacStrings.tryAgainAndRemoveTunnels
             case (.removeRest, false): MacStrings.uninstallRemoveRest
             case (.removeRest, true): MacStrings.uninstallRemoveRestAndTunnels
             case (.finish, false): MacStrings.finishUninstall
@@ -375,10 +377,10 @@
 
         /// A line under the choice that says what this press will do to tunnels, in words rather than colour alone.
         public var consequence: String {
-            switch (kind, removesProfiles) {
-            case (.finish, true): MacStrings.finishUninstallConsequenceClear
-            case (_, true): MacStrings.uninstallConsequenceRemove
-            case (_, false): MacStrings.uninstallConsequenceKeep
+            switch (clearsServiceDataOnly, removesProfiles) {
+            case (true, _): MacStrings.finishUninstallConsequenceClear
+            case (false, true): MacStrings.uninstallConsequenceRemove
+            case (false, false): MacStrings.uninstallConsequenceKeep
             }
         }
     }

@@ -332,7 +332,7 @@
             #if DEBUG || WGEX_LAB_BUILD
                 guard shell.simulated else { shell.reportError(ServiceError.unsupported); return }
                 do {
-                    guard let url = Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf") else {
+                    guard let url = Self.exampleFixtureURL else {
                         throw MacWorkflowError.fixtureUnavailable
                     }
                     var bytes = try Array(Data(contentsOf: url))
@@ -454,4 +454,12 @@
         }
     }
 
+    #if DEBUG || WGEX_LAB_BUILD
+        public extension MacAppModel {
+            /// The harness's example configuration; nil when the bundle holds none, as in the project's own targets.
+            static var exampleFixtureURL: URL? {
+                Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf")
+            }
+        }
+    #endif
 #endif

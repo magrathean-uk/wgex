@@ -2,6 +2,7 @@
 
 #if os(macOS)
     import Foundation
+    import SwiftUI
     import Synchronization
     import Testing
     import WGEXCore
@@ -271,6 +272,38 @@
     }
 
     private extension MacShellTests {
+        @Test
+        func `a settings edit keeps a value the service reported before it was sent`() async {
+            var proposals: [MacGlobalSettings] = []
+            let model = shell(operations: MacShellOperations(setGlobalSettings: { proposals.append($0); return $0 }))
+            model.globalSetting(\.captiveWindowSeconds).wrappedValue = 600
+            var status = TunnelStatus.idle
+            status.measuredAt = Self.date
+            status.lockdownActive = true
+            model.receive(status, at: Self.date)
+            for _ in 0 ..< 100 where proposals.isEmpty {
+                await Task.yield()
+            }
+            #expect(proposals.map(\.captiveWindowSeconds) == [600])
+            #expect(proposals.map(\.lockdown) == [true])
+        }
+
+        @Test
+        func `a startup choice whose tunnel is no longer selected or gone is dropped`() async {
+            var saved: [UUID] = []
+            let model = shell(operations: MacShellOperations(saveStartup: { profile, _ in saved.append(profile.id) }))
+            let first = TunnelProfile(name: "First"), second = TunnelProfile(name: "Second")
+            model.profiles = [first, second]
+            model.selectedProfileID = second.id
+            await model.saveStartup(.login, for: first.id)
+            #expect(saved.isEmpty)
+            model.profiles = [second]
+            await model.saveStartup(.login, for: first.id)
+            #expect(saved.isEmpty)
+            await model.saveStartup(.login, for: second.id)
+            #expect(saved == [second.id])
+        }
+
         /// Kill switch off on a hotel network: nothing is blocked, yet apps get no name resolution while the tunnel is not up.
         @Test(arguments: [
             TunnelPhase.preparing(generation),

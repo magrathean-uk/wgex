@@ -75,6 +75,26 @@
             #expect(model.operationMessage != nil)
         }
 
+        @Test func `one switch of the login item writes the preferences once`() async {
+            var logins = 0
+            var writes: [Bool] = []
+            var operations = MacShellOperations()
+            operations.setOpenAtLogin = { _ in logins += 1 }
+            operations.savePreferences = { writes.append($0.openAtLogin) }
+            let model = MacShellModel(dependencies: .init(
+                backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true, operations: operations,
+            ))
+            let work = MacUIWork(shell: model, clock: .init(sleep: { _ in }), announce: { _ in })
+            work.observePreferences()
+            await model.setOpenAtLogin(true)
+            for _ in 0 ..< 20 {
+                await Task.yield()
+            }
+            await work.flushPreferences()
+            #expect(logins == 1 && writes == [true])
+            work.stop()
+        }
+
         @Test func `a first install keeps the login item off`() throws {
             #expect(MacPreferences().openAtLogin == false)
             let old = try JSONDecoder().decode(MacPreferences.self, from: Data(#"{"onboardingComplete":true}"#.utf8))

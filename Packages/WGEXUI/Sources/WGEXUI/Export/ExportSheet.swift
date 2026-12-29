@@ -72,6 +72,8 @@ public struct ExportSheet: View {
         .onChange(of: scenePhase) {
             _, phase in if phase != .active {
                 qrView = nil; outcome = nil; confirmedPurpose = nil; model.cancel()
+                // The confirmation goes with its request: left open, its button would confirm nothing.
+                showsConfirmation = false
             }
         }
         #if os(iOS)

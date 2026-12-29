@@ -5,7 +5,7 @@
     import WGEXCore
 
     /// The app pages in the main window (SPEC 8): one page per sidebar destination. The Log fills its page outside any
-    /// form; the legacy Network destination shows Protection, which now holds Allow local network.
+    /// form.
     public struct MacSettingsView: View {
         @Bindable private var model: MacShellModel
         private let acknowledgements: String

@@ -204,7 +204,8 @@
         public func flushPreferences() async {
             guard savedPreferences != nil else { return }
             preferencesTask?.cancel()
-            while savedPreferences != shell.preferences {
+            // A write under way is joined even when the value is back to the saved one: it is about to change what is on disk.
+            while writeTask != nil || savedPreferences != shell.preferences {
                 guard await saveIfNeeded() else { break }
             }
             preferencesTask?.cancel()

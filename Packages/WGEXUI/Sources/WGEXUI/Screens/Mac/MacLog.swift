@@ -149,7 +149,8 @@
             self.now = now
         }
 
-        /// One read from the held cursor. Overlapping calls are dropped; a failure keeps the held lines.
+        /// One read from the held cursor. Overlapping calls are dropped; a failure keeps the held lines. A read that fails
+        /// because its caller was cancelled says nothing about the service.
         public func refresh() async {
             guard !readInFlight else { return }
             readInFlight = true
@@ -160,6 +161,7 @@
                 available = true
                 lastUpdated = now()
             } catch {
+                guard !Task.isCancelled else { return }
                 available = false
             }
         }

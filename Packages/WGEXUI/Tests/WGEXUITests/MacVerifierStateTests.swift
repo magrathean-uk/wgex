@@ -35,6 +35,22 @@
         }
 
         @Test
+        func `a stale report does not say that the service is responding`() {
+            let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false))
+            var status = TunnelStatus.unreported
+            status.phase = .active(.init(rawValue: 7))
+            status.lastReportedAt = Date()
+            status.measuredAt = Date()
+            status.serviceResponding = true
+            model.receiveConnection(.connected(daemonBuild: 10))
+            model.receive(status, at: Date())
+            model.receiveConnection(.disconnected(lastError: nil))
+            #expect(model.presentation.isStale)
+            #expect(model.presentation.reporterDetail == nil)
+            #expect(!model.presentation.accessibilityLabel.contains(MacStrings.serviceResponding))
+        }
+
+        @Test
         func `simulated check again reads the fake without starting it again`() async throws {
             let backend = FakeTunnelBackend()
             let profile = TunnelProfile(name: "Fixture")

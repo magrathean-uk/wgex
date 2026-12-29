@@ -21,12 +21,16 @@
         public let title: String
         /// The title, plus the report's age when only an old report is left.
         public let toolTip: String
+        /// The state behind the mark and word, for the menu's rows: read once, so they cannot disagree with the verdict.
+        package let state: MacTunnelState
 
         public init(model: MacShellModel) {
             let presentation = model.presentation
             let verdict = presentation.verdict
-            let state = model.tunnelState
+            // Not `model.tunnelState`: it reads the clock again, and a report can expire between the two readings.
+            let state = MacTunnelState(presentation: presentation, status: model.status)
             let word = state.word(now: model.now)
+            self.state = state
             self.verdict = verdict
             // The mark follows the same state as the word, so "Inactive" never shows the unprotected slash.
             icon = switch state {
@@ -131,7 +135,7 @@
         private mutating func tunnelRows(_ model: MacShellModel, summary: MacStatusSummary) {
             let verdict = summary.verdict
             let unknown = verdict == .unknown || verdict == .stale
-            let state = model.tunnelState.word(now: model.now)
+            let state = summary.state.word(now: model.now)
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
             // One owner: the tunnel the daemon reports as running owns the tick and every measurement. A tunnel being switched
             // to is only named on its own line, so it never shows the owner's counters or status.
