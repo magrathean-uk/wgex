@@ -32,16 +32,13 @@ public extension ImportReviewModel {
         let routes = RouteSummary.text(profile)
         let addresses = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
         let servers = profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")
-        let domains = profile.interface.searchDomains.joined(separator: ", ")
-        let domainLabel = servers.isEmpty ? ImportCopy.unusedSearchDomains : MacStrings.searchDomains
-        let searchDomains = domains.isEmpty ? nil : "\(domainLabel): \(domains)"
+        let searchDomains = Self.searchDomainText(profile)
         let dns = [servers.isEmpty ? ImportCopy.none : servers, searchDomains].compactMap(\.self).joined(separator: " · ")
-        let exclusions = profile.exclusions.entries.map(\.text).joined(separator: ", ")
         return ImportReviewSummary(
             destination: destination, peerCount: profile.peers.count,
             addresses: addresses.isEmpty ? MacStrings.unavailable : addresses,
             routes: routes, dns: dns, searchDomains: searchDomains,
-            exclusions: exclusions.isEmpty ? nil : exclusions,
+            exclusions: Self.exclusionText(profile),
             warnings: diagnostics.filter { $0.severity == .warning },
         )
     }
@@ -49,14 +46,25 @@ public extension ImportReviewModel {
     /// What a row of the iPhone and iPad list says under the tunnel before it can be added: what the file sends outside the
     /// tunnel, every entry named, its search domains, then each distinct warning with its line.
     var listNotes: [String] {
-        let summary = summary
-        let exclusions = summary.exclusions.map { ["\(MacStrings.exclusions): \($0)"] } ?? []
-        let warnings = summary.warnings.filter { $0.code != .ignoredHook }.map { issue in
+        // Read straight from the file, not through `summary`, which formats every route for each row of a list.
+        let found = diagnostics.filter { $0.severity == .warning }
+        let exclusions = Self.exclusionText(profile).map { ["\(MacStrings.exclusions): \($0)"] } ?? []
+        let warnings = found.filter { $0.code != .ignoredHook }.map { issue in
             issue.line.map { "\(EditorStrings.line($0)): \(issue.message)" } ?? issue.message
         }
         var seen = Set<String>()
-        let domains = summary.searchDomains.map { [$0] } ?? []
-        return (exclusions + domains + warnings + ImportReviewScreen.hookLines(for: summary.warnings))
-            .filter { seen.insert($0).inserted }
+        let domains = Self.searchDomainText(profile).map { [$0] } ?? []
+        return (exclusions + domains + warnings + ImportReviewScreen.hookLines(for: found)).filter { seen.insert($0).inserted }
+    }
+
+    private static func searchDomainText(_ profile: TunnelProfile) -> String? {
+        let domains = profile.interface.searchDomains.joined(separator: ", ")
+        let label = profile.interface.dns.isEmpty ? ImportCopy.unusedSearchDomains : MacStrings.searchDomains
+        return domains.isEmpty ? nil : "\(label): \(domains)"
+    }
+
+    private static func exclusionText(_ profile: TunnelProfile) -> String? {
+        let text = profile.exclusions.entries.map(\.text).joined(separator: ", ")
+        return text.isEmpty ? nil : text
     }
 }

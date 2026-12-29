@@ -135,6 +135,8 @@ public actor ProviderController {
             try check(token)
             try await configureEngine(loaded, keys: keys, endpoints: endpoints, token: token)
             try await startMonitoring()
+            // The monitors were awaited: a stop, a newer start or a cancellation may have arrived meanwhile.
+            try check(token)
             activeRevision = token
             connected = true
             status.phase = .active(generation); status.protection = .unknown
@@ -407,7 +409,8 @@ internal extension ProviderController {
     }
 
     private func reassertTimedOut(generation current: Generation) async {
-        guard current == generation, case .reasserting = status.phase else { return }
+        // A sleep that had already ended when a newer reassertion cancelled it still arrives here, as a cancelled task.
+        guard !Task.isCancelled, current == generation, case .reasserting = status.phase else { return }
         reassertTask = nil
         status.phase = .active(current)
         log("Reassert timed out")

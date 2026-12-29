@@ -56,6 +56,10 @@ private struct IOSEditDeleteImportTests {
         draft.splitText = "corp.example, not a domain"
         #expect(!draft.isValid)
         #expect(draft.splitProblem == PlatformStrings.splitDomainInvalid("not a domain"))
+        // The entry named is the wrong one, wherever it stands.
+        draft.splitText = (1 ... 63).map { "d\($0).example" }.joined(separator: ", ") + ", not a domain"
+        #expect(!draft.isValid)
+        #expect(draft.splitProblem == PlatformStrings.splitDomainInvalid("not a domain"))
         draft.splitText = "corp.example"
         #expect(draft.isValid)
         #expect(draft.splitProblem == nil)

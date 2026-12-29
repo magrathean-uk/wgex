@@ -178,7 +178,8 @@ private struct ApplyCompletionTests {
     func `a restart the status stream never shows still completes`(connectsAtOnce: Bool) async throws {
         let (system, client, _, original) = try await connected(connectsAtOnce ? .connectsAtOnce : .held)
         var updates = Updates(client)
-        _ = await updates.until { isActive($0, original) }
+        let before = await updates.until { isActive($0, original) }
+        let mark = updates.seen.count
         let profile = flagsEdited(original)
         let install = Task { try await client.install(profile) }
         if !connectsAtOnce {
@@ -188,10 +189,28 @@ private struct ApplyCompletionTests {
         }
         try await install.value
         #expect(await system.running[profile.id]?.profileRevision == NEManagerClient.profileRevision(profile))
-        // Nothing reached the report between the edit and this marker.
-        await system.emit(profile.id, .reasserting)
-        let next = await updates.until { _ in true }
-        guard case .reasserting = next?.phase else { Issue.record("The stream showed the restart"); return }
+        // The new session is reported all the same, under a generation of its own.
+        let after = await updates.until { isActive($0, profile) }
+        let earlier = try #require(generation(before))
+        #expect(generation(after) == earlier.next())
+        #expect(updates.seen.dropFirst(mark).allSatisfy { $0.phase != .idle })
+        await client.shutdown()
+    }
+
+    /// The stream shows the session leave connected for connecting and no more: that is a new session.
+    @Test
+    func `a connected tunnel seen connecting again gets a new generation, and a reassertion keeps it`() async throws {
+        let (system, client, _, original) = try await connected()
+        var updates = Updates(client)
+        let first = await updates.until { isActive($0, original) }
+        await system.emit(original.id, .reasserting)
+        await system.emit(original.id, .connected)
+        let reasserted = await updates.until { isActive($0, original) }
+        #expect(generation(reasserted) == generation(first))
+        await system.emit(original.id, .connecting)
+        await system.emit(original.id, .connected)
+        let again = await updates.until { isActive($0, original) }
+        #expect(try #require(generation(again)) > #require(generation(first)))
         await client.shutdown()
     }
 

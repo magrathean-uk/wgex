@@ -25,7 +25,8 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
     public private(set) var phase: Phase
     /// The step to resume at, by name.
     public private(set) var stepName: String
-    /// The tunnels that existed when the run began. A tunnel not in this list was brought in by the run.
+    /// The tunnels the run did not bring in: those that existed when it began and those added after it was finished. A
+    /// tunnel not in this list was brought in by the run.
     public private(set) var baseline: [UUID]
     /// Imported tunnels whose kill switch was saved on, so a retry does not repeat them.
     public private(set) var killSwitchApplied: [UUID]
@@ -103,6 +104,12 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
     /// The tunnels this run brought in, in the order given.
     public func imported(in ids: [UUID]) -> [UUID] {
         ids.filter { !baseline.contains($0) }
+    }
+
+    /// A tunnel added once the run is finished is none of its imports: it is neither tested as one nor waited for by the
+    /// clean-up suggestion. One added while the run waits for later still belongs to it.
+    public mutating func added(_ id: UUID) {
+        if phase == .completed, !baseline.contains(id) { baseline.append(id) }
     }
 
     public mutating func moved(to step: IOSOnboardingStep) {

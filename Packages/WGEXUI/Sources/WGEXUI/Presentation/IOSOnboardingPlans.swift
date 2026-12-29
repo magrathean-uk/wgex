@@ -5,6 +5,35 @@ public nonisolated enum IOSScanFailure: Sendable, Equatable {
     case cameraDenied, cameraUnavailable, unreadable
 }
 
+/// One visit to the scan page as far as delivering goes, apart from the camera, so it can be tested without one.
+public nonisolated struct IOSScanAttempt: Sendable, Equatable {
+    /// The scan page is leaving or gone; a Back gesture can still be given up.
+    public private(set) var away = false
+    /// A code or a failure was delivered: the attempt is over for good.
+    public private(set) var finished = false
+
+    public init() {}
+
+    /// Whether a camera callback may still act.
+    public var accepts: Bool { !away && !finished }
+
+    public mutating func leave() { away = true }
+
+    /// True when the page comes back to an unfinished attempt, which the camera then has to take up again.
+    public mutating func comeBack() -> Bool {
+        let resumes = away && !finished
+        away = false
+        return resumes
+    }
+
+    /// Ends the attempt for one delivery; false when nothing may be delivered now.
+    public mutating func finish() -> Bool {
+        guard accepts else { return false }
+        finished = true
+        return true
+    }
+}
+
 /// What the scan page shows. Waiting, a failure and a delivered code are different states; once a code is delivered
 /// or a failure is shown, later camera events change nothing, so one scan opens one review.
 public nonisolated enum IOSScanState: Sendable, Equatable {
@@ -117,6 +146,12 @@ public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
             case .killSwitch, .connect: imported
             }
         }
+    }
+
+    /// Where a run saved on this step comes back: here while the run still shows it, else on the import step, when the
+    /// tunnels the later steps were about are gone.
+    public func resumed(imported: Bool, fromWireGuard: Bool) -> IOSOnboardingStep {
+        Self.sequence(imported: imported, fromWireGuard: fromWireGuard).contains(self) ? self : .bringTunnels
     }
 
     /// The step after this one in `sequence(imported:fromWireGuard:)`; nil after the last.

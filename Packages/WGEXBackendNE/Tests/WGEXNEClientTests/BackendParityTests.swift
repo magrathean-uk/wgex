@@ -303,7 +303,8 @@ private struct ActiveEditTests {
         var profile = original
         try Edit.keyReference.apply(to: &profile)
         await #expect(throws: NEManagerClient.reconnectFailure) { try await client.install(profile) }
-        #expect(await Array(system.calls.suffix(3)) == ["message", "stop", "start"])
+        // The last read finds what the failed start left.
+        #expect(await Array(system.calls.suffix(4)) == ["message", "stop", "start", "load"])
         #expect(await system.running[profile.id] == nil)
         await client.shutdown()
     }

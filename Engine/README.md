@@ -56,7 +56,9 @@ differ, and every packaged slice exports exactly those 19 symbols.
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
-and log lines (queue 1024) are dropped and counted when a queue is full. At
+and log lines (queue 1024) are dropped, uncounted, when their queue is full. The
+fatal `deviceClosed` event has a slot of its own, so other events cannot push it
+out. `callbackDrops` of the Swift package counts only its own streams. At
 synchronous destroy, queued events and at most 16 queued log lines are still delivered.
 An in-callback destroy immediately stops delivery and discards queued callbacks;
 the callback requesting destruction is the last one.
@@ -75,7 +77,7 @@ wireguard-go has no hooks for handshakes or traffic, so each engine samples
 | Kind | Rule |
 |---|---|
 | `handshakeCompleted` (1) | A peer's last handshake time advanced, or a peer seen for the first time (new or replaced by `wgex_set_config`) has a handshake newer than the previous sample. |
-| `txWithoutRx` (2) | `tx_bytes` grew or the bind was handed datagrams for the peer (data, keepalive or handshake initiation; a send that failed counts, but never shortens the wait) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. The daemon forces a handshake at window 1 and declares the peer lost 7 s later (`RekeyTimeout + 2 s`) unless one completes: about 22 to 23 s after the last reply with traffic or failing sends, about k + 22 s idle with PersistentKeepalive k, at the next traffic idle without keepalive. An endpoint change rebases the send-attempt baseline only. |
+| `txWithoutRx` (2) | `tx_bytes` grew or the bind was handed datagrams for the peer (data, keepalive or handshake initiation; a send that failed counts, but never shortens the wait) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. The daemon forces a handshake at window 1 and declares the peer lost 7 s later (`RekeyTimeout + 2 s`) unless one completes: about 22 to 23 s after the last reply with traffic or failing sends, about k + 22 s idle with PersistentKeepalive k, at the next traffic idle without keepalive. An endpoint change rebases the send-attempt baseline only. Send attempts are counted per destination: a new or replaced peer takes over only attempts made since the previous sample, and attempts to a destination where some peer's `tx_bytes` grew are not another peer's. |
 | `rx` (3) | Any peer's `rx_bytes` grew; at most one event per 5 s. |
 | `endpointChanged` (4) | A peer's endpoint changed to a new value (roaming or update). Not rx, not a recovery and not a new peer: a pending `txWithoutRx` window keeps its start. |
 | `engine` (0) | `socketsBumped`, `transportChanged`, `configRestored`, `deviceClosed`. |

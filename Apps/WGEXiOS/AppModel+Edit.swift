@@ -132,6 +132,7 @@ internal extension AppModel {
             profiles[index] = stored
         } else {
             // Create from scratch: the first save adds the new profile.
+            migration?.added(stored.id)
             profiles.append(stored)
             selectedProfileID = stored.id
             await savePreferences()

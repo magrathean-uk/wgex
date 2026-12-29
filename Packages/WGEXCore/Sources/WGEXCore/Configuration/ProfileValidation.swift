@@ -52,6 +52,16 @@ public extension TunnelProfile {
         return domains.isEmpty || domains.contains { !PublicFieldSafety.isSearchDomain($0) }
     }
 
+    /// The errors `validate()` raises for one split DNS domain, so an editor can name the wrong entry without checking the
+    /// whole tunnel once for each.
+    static func splitDomainErrors(_ domain: String) -> Set<ConfigDiagnostic.Code> {
+        var codes: Set<ConfigDiagnostic.Code> = []
+        if PublicFieldSafety.containsKey(domain.utf8) { codes.insert(.invalidKey) }
+        if !PublicFieldSafety.isSearchDomain(domain) { codes.insert(.invalidDNS) }
+        if ProfileValidator.hasControl(domain) { codes.insert(.controlCharacter) }
+        return codes
+    }
+
     /// Whether at least one peer has an `AllowedIPs` range, so something would be sent through the tunnel.
     var hasRoutes: Bool {
         peers.contains { !$0.allowedIPs.isEmpty }
@@ -298,7 +308,7 @@ private struct ProfileValidator {
         }
     }
 
-    private static func hasControl(_ text: String) -> Bool {
+    fileprivate static func hasControl(_ text: String) -> Bool {
         text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 }

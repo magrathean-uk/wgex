@@ -17,6 +17,8 @@ package final class TestClock: ProviderClock {
     private struct State {
         var now: TimeInterval = 0
         var sleepers: [Sleeper] = []
+        var holdsWakes = false
+        var held: [Sleeper] = []
     }
 
     private let state = Mutex(State())
@@ -64,12 +66,34 @@ package final class TestClock: ProviderClock {
         }
     }
 
+    /// Sleeps that end from now on stay unresumed until `releaseWakes`: ended, so a cancel no longer reaches them.
+    package func holdWakes() {
+        state.withLock { $0.holdsWakes = true }
+    }
+
+    package var heldWakes: Int {
+        state.withLock { $0.held.count }
+    }
+
+    package func releaseWakes() {
+        let held = state.withLock { state in
+            let held = state.held
+            state.held = []; state.holdsWakes = false
+            return held
+        }
+        for sleeper in held {
+            sleeper.continuation.resume()
+        }
+    }
+
     package func advance(_ seconds: TimeInterval) {
         let ready = state.withLock { state in
             state.now += seconds
             let ready = state.sleepers.filter { $0.deadline <= state.now }
             state.sleepers.removeAll { $0.deadline <= state.now }
-            return ready
+            guard state.holdsWakes else { return ready }
+            state.held += ready
+            return []
         }
         for sleeper in ready {
             sleeper.continuation.resume()
@@ -123,7 +147,10 @@ package actor FakeProviderSystem: ProviderSystem {
         descriptor = value
     }
 
-    package func paths() -> AsyncStream<ProviderPath> {
+    package func paths() async -> AsyncStream<ProviderPath> {
+        if holdPaths {
+            await withCheckedContinuation { parkedPaths.append($0) }
+        }
         let (stream, continuation) = AsyncStream<ProviderPath>.makeStream()
         pathContinuations.append(continuation)
         if let opening {
@@ -135,6 +162,26 @@ package actor FakeProviderSystem: ProviderSystem {
     /// Delivers a path to the newest stream the controller subscribed to.
     package func yieldPath(_ path: ProviderPath) {
         pathContinuations.last?.yield(path)
+    }
+
+    private var holdPaths = false
+    private var parkedPaths: [CheckedContinuation<Void, Never>] = []
+
+    /// The next `paths` calls park, ignoring cancellation, until `releasePaths`.
+    package func setHoldPaths() {
+        holdPaths = true
+    }
+
+    package var pathsParked: Int {
+        parkedPaths.count
+    }
+
+    package func releasePaths() {
+        holdPaths = false
+        let waiting = parkedPaths; parkedPaths = []
+        for continuation in waiting {
+            continuation.resume()
+        }
     }
 
     /// Parks `setReasserting` calls, ignoring cancellation like a system call already issued, until `releaseReasserting`.

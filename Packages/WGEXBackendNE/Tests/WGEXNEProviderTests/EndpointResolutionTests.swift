@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import dnssd
 import Foundation
 import Synchronization
 import Testing
@@ -199,6 +200,51 @@ private struct EndpointResolutionTests {
             throw TunnelError.backendUnavailable
         }, clock: TestClock())
         await #expect(throws: TunnelError.backendUnavailable) { try await target.resolveAvailable(named, interfaceIndex: nil) }
+    }
+
+    @Test
+    func `a literal that stalls after a slow name is used as written inside the start deadline`() async throws {
+        let clock = TestClock()
+        let release = DispatchSemaphore(value: 0)
+        let profile = try peers(literal: "192.0.2.1:51820", names: ["b.example.test"])
+        let recorder = LookupRecorder { _, _ in
+            release.wait()
+            return []
+        }
+        let target = PhysicalEndpointResolver(
+            lookup: { try recorder.lookup(host: $0, port: $1) },
+            hostLookup: { asked, _ in
+                try await clock.sleep(until: 2)
+                return try Endpoint(validatingHost: "198.51.100.9", port: asked.port)
+            }, clock: clock,
+        )
+        let system = FakeProviderSystem(clock: clock, opening: nil)
+        let factory = RecordingEngineFactory()
+        let controller = ProviderController(
+            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: target,
+            clock: clock, platform: .iOS, engineFactory: { try factory.make($0) },
+        )
+        let start = Task { try await controller.startTunnel(profileID: profile.id) }
+        // The start's deadline and the name.
+        await eventually { clock.sleeperCount == 2 }
+        clock.advance(2)
+        await eventually { recorder.queries.count == 1 && clock.sleeperCount == 2 }
+        clock.advance(6)
+        try await start.value
+        release.signal()
+        guard case .active = await controller.status.phase else { Issue.record("Not active"); return }
+        #expect(await system.settings.count == 1)
+        await controller.stopTunnel(reason: 1)
+    }
+
+    /// Asked of this Mac only, for a name that cannot exist: nothing goes to a network.
+    @Test
+    func `a query whose replies cannot be delivered fails at once`() async {
+        await #expect(throws: TunnelError.backendUnavailable) {
+            try await ScopedAddressQuery.run(name: "wgex.invalid", interfaceIndex: UInt32.max) { _, _ in
+                DNSServiceErrorType(kDNSServiceErr_Unknown)
+            }
+        }
     }
 
     @Test

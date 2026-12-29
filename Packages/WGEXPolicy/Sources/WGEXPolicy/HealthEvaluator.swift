@@ -178,7 +178,8 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
 
     private func result(_ level: TunnelHealth.Level, requests: [HealthEvaluation.Request] = []) -> HealthEvaluation {
         HealthEvaluation(
-            level: level, lastHandshake: lastHandshake, txWithoutRxSince: failures.values.map(\.since).min(), requests: requests,
+            level: level, lastHandshake: lastHandshake, txWithoutRxSince: failures.values.min { $0.since < $1.since }?.since,
+            requests: requests,
         )
     }
 }

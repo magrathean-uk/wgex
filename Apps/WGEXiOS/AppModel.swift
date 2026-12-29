@@ -47,6 +47,7 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var statisticsEpoch = 0
     /// The running tunnel the current epoch belongs to.
     @ObservationIgnored internal var statisticsOwnerSeen = StatisticsOwner(profileID: nil, generation: nil)
+    @ObservationIgnored internal var statisticsSampling = StatisticsSampling()
     @ObservationIgnored internal var apply = ApplyProgress()
     /// The save the open editor is waiting on; the deadline or a switch ends the wait without ending the save.
     @ObservationIgnored internal var editGate: EditGate?

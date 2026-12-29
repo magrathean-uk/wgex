@@ -263,9 +263,10 @@ func (b *SwitchBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 // interface answering EPERM, EHOSTUNREACH or ENETUNREACH), so it records
 // outbound intent.
 type SendStats struct {
-	Attempts   uint64 // datagrams handed to the inner transport
-	Failures   uint64 // of those, how many returned an error
-	FailStreak uint64 // consecutive failures ending now; 0 after any success
+	Attempts   uint64    // datagrams handed to the inner transport
+	Failures   uint64    // of those, how many returned an error
+	FailStreak uint64    // consecutive failures ending now; 0 after any success
+	Last       time.Time // when the latest datagram was handed over
 }
 
 // maxSendStats bounds the per-endpoint table against roaming peers.
@@ -349,7 +350,9 @@ func (b *SwitchBind) SendStatsFor(ep netip.AddrPort) SendStats {
 	b.statsMu.Lock()
 	defer b.statsMu.Unlock()
 	if s := b.stats[ep]; s != nil {
-		return s.SendStats
+		stats := s.SendStats
+		stats.Last = s.last
+		return stats
 	}
 	return SendStats{}
 }

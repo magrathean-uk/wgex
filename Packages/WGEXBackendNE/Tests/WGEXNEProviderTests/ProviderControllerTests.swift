@@ -127,6 +127,84 @@ private struct ProviderControllerTests {
         await eventually { h.clock.sleeperCount == 0 }
     }
 
+    @Test
+    func `a reassert timer that had already ended does not end the reassertion that replaced it`() async throws {
+        let h = try Harness()
+        try await h.start()
+        await h.controller.sleep()
+        h.clock.advance(10)
+        try await h.controller.wake()
+        await eventually { h.clock.sleeperCount == 1 }
+        h.clock.holdWakes()
+        h.clock.advance(90)
+        #expect(h.clock.heldWakes == 1)
+        await h.controller.sleep()
+        h.clock.advance(10)
+        try await h.controller.wake()
+        h.clock.releaseWakes()
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        #expect(await h.system.reasserting)
+        h.clock.advance(90)
+        await eventually { await !h.system.reasserting }
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    enum Overtaking: CaseIterable { case cancelled, stopped, restarted, reloadStopped }
+
+    /// The last thing a start does is set up its monitors; whatever arrives meanwhile must still end it.
+    @Test(arguments: Overtaking.allCases)
+    func `a start overtaken while its monitors are set up never reports success`(_ overtaking: Overtaking) async throws {
+        let clock = TestClock()
+        let system = FakeProviderSystem(clock: clock, opening: nil)
+        let factory = RecordingEngineFactory()
+        let profile = try GoldenFixture.profile()
+        let controller = ProviderController(
+            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: FakeResolver(),
+            clock: clock, platform: .iOS, engineFactory: { try factory.make($0) },
+        )
+        if overtaking == .reloadStopped {
+            try await controller.startTunnel(profileID: profile.id)
+        }
+        await system.setHoldPaths()
+        let reload = try ProviderCodec.encode(ProviderMessage.reload(profileID: profile.id))
+        let first = Task {
+            if overtaking == .reloadStopped {
+                let reply = try await ProviderCodec.decode(ProviderReply.self, from: #require(await controller.handle(reload)))
+                #expect(reply == .error(.cancelled))
+            } else {
+                await #expect(throws: TunnelError.cancelled) { try await controller.startTunnel(profileID: profile.id) }
+            }
+        }
+        await eventually { await system.pathsParked == 1 }
+        var newer: Task<Void, any Error>?
+        switch overtaking {
+        case .cancelled: first.cancel()
+        case .stopped, .reloadStopped: newer = Task<Void, any Error> { await controller.stopTunnel(reason: 1) }
+        case .restarted: newer = Task<Void, any Error> { try await controller.startTunnel(profileID: profile.id) }
+        }
+        // The newer request has arrived once it is queued behind the start; let it get there.
+        try await Task.sleep(for: .milliseconds(200))
+        await system.releasePaths()
+        try await first.value
+        try await newer?.value
+        let overtaken = try #require(factory.engines.last)
+        if overtaking == .restarted {
+            #expect(factory.engines.count == 2)
+            #expect(await factory.engines[0].isShutDown)
+            #expect(await !overtaken.isShutDown)
+            guard case .active = await controller.status.phase else { Issue.record("The newer start did not survive"); return }
+            await controller.stopTunnel(reason: 1)
+        } else {
+            #expect(await overtaken.isShutDown)
+            #expect(await system.settings.last == .some(nil))
+        }
+        if overtaking == .stopped || overtaking == .reloadStopped {
+            #expect(await controller.status == .idle)
+        }
+    }
+
     @Test(arguments: [0.0, 5, 5.001, 60, 130, 200])
     func `sleep never downs and continuous sleep delta controls handshake`(_ seconds: Double) async throws {
         let h = try Harness()

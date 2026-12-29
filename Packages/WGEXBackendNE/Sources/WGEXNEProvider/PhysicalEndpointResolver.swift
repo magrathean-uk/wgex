@@ -56,11 +56,20 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
         self.lookup = lookup; self.hostLookup = hostLookup; self.exclusionLookup = exclusionLookup; self.clock = clock
     }
 
+    /// Every name first, then the literals, which share what is left of eight seconds inside the caller's ten: a literal
+    /// that found no answer by then is used as it is written, so it never costs a start its deadline.
     public func resolve(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> [PublicKey: Endpoint] {
+        let literalDeadline = clock.continuousNow + 8
         var result: [PublicKey: Endpoint] = [:]
         for peer in profile.peers {
-            guard let endpoint = peer.endpoint else { continue }
-            result[peer.publicKey] = try await resolve(endpoint, interfaceIndex: interfaceIndex)
+            guard let endpoint = peer.endpoint, !Self.isLiteral(endpoint) else { continue }
+            result[peer.publicKey] = try await hostLookup(endpoint, interfaceIndex)
+        }
+        for peer in profile.peers {
+            guard let endpoint = peer.endpoint, Self.isLiteral(endpoint) else { continue }
+            try Task.checkCancellation()
+            let left = literalDeadline - clock.continuousNow
+            result[peer.publicKey] = left > 0 ? try await resolveLiteral(endpoint, seconds: left) : endpoint
         }
         return result
     }
@@ -144,10 +153,10 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
 
     /// A lookup that fails, times out or finds nothing leaves the literal unchanged, so a dual-stack or IPv4 network never
     /// breaks. Only cancellation propagates. The blocking call runs on its own queue; a late result is discarded.
-    private func resolveLiteral(_ endpoint: Endpoint) async throws -> Endpoint {
+    private func resolveLiteral(_ endpoint: Endpoint, seconds: TimeInterval = 10) async throws -> Endpoint {
         let lookup = lookup
         do {
-            let found = try await withProviderDeadlineValue(clock: clock, seconds: 10) {
+            let found = try await withProviderDeadlineValue(clock: clock, seconds: seconds) {
                 try await withCheckedThrowingContinuation { continuation in
                     Self.lookupQueue.async {
                         continuation.resume(with: Result { try lookup(endpoint.host, endpoint.port) })
@@ -270,7 +279,11 @@ private final class LookupAnswers<Key: Hashable & Sendable, Answer: Sendable>: S
 /// One `DNSServiceGetAddrInfo` query for IPv4 and IPv6 addresses on one interface index. Every DNS-SD call and all state
 /// stay on `queue`. It ends when both families have answered, two seconds after the first address, on a DNS-SD error
 /// or timeout (with the addresses found so far), or on cancellation.
-private final class ScopedAddressQuery: @unchecked Sendable {
+package final class ScopedAddressQuery: @unchecked Sendable {
+    /// Hands the query's replies to its queue; `DNSServiceSetDispatchQueue` outside tests.
+    package typealias Register = @Sendable (DNSServiceRef, DispatchQueue) -> DNSServiceErrorType
+
+    private let register: Register
     private let queue = DispatchQueue(label: "wgex.resolve.exclusion")
     private var reference: DNSServiceRef?
     private var continuation: CheckedContinuation<[IPAddressRange], any Error>?
@@ -279,8 +292,14 @@ private final class ScopedAddressQuery: @unchecked Sendable {
     private var graceStarted = false
     private var cancelled = false
 
-    static func run(name: String, interfaceIndex: UInt32) async throws -> [IPAddressRange] {
-        let query = ScopedAddressQuery()
+    private init(register: @escaping Register) {
+        self.register = register
+    }
+
+    package static func run(
+        name: String, interfaceIndex: UInt32, register: @escaping Register = { DNSServiceSetDispatchQueue($0, $1) },
+    ) async throws -> [IPAddressRange] {
+        let query = ScopedAddressQuery(register: register)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 query.queue.async { query.start(name: name, interfaceIndex: interfaceIndex, continuation: continuation) }
@@ -314,7 +333,10 @@ private final class ScopedAddressQuery: @unchecked Sendable {
             return
         }
         reference = created
-        DNSServiceSetDispatchQueue(created, queue)
+        // Without a queue no reply ever arrives, and the wait would take the deadline that the later names share.
+        if Int(register(created, queue)) != kDNSServiceErr_NoError {
+            finish(.failure(TunnelError.backendUnavailable))
+        }
     }
 
     private func reply(flags: DNSServiceFlags, error: DNSServiceErrorType, address: UnsafePointer<sockaddr>?) {

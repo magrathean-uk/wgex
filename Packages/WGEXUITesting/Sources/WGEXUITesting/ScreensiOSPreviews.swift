@@ -30,6 +30,7 @@
         public var applyingProfileID: UUID?
         public var statistics: TunnelStatistics?
         public var statisticsProfileID: UUID?
+        public var killSwitchAttempted: Set<UUID> = []
         public var connectedNetwork: (() async -> ConnectedNetworkReading)?
         public var logText: String
         public let engineVersion = "b3bc704ef0ee"

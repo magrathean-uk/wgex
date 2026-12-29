@@ -435,6 +435,27 @@ private extension IOSProtectionApplyTests {
     }
 
     @Test
+    func `a failed kill switch save is tried once per launch, whichever screen asks`() async throws {
+        let rig = try await rig()
+        let model = rig.model
+        await model.answerFirstTunnelOffer(killSwitch: true, for: [rig.home])
+        try await connectFromApp(rig)
+        let watcher = try await watchHandshake(rig)
+        #expect(model.killSwitchAwaitsSample)
+        #expect(model.claimKillSwitchDue(connectionStart: .now - 60) == rig.home)
+        await rig.system.failSave(.permissionDenied)
+        await model.applyPendingKillSwitch(to: rig.home)
+        #expect(model.firstTunnelOffer?.failed == [rig.home])
+        // The second screen finds the claim: no second try, and no more reads for it.
+        #expect(model.claimKillSwitchDue(connectionStart: .now - 60) == nil)
+        #expect(!model.killSwitchAwaitsSample)
+        watcher.cancel()
+        await watcher.value
+        await rig.system.failSave(nil)
+        await rig.finish()
+    }
+
+    @Test
     func `the open Log asks the tunnel for its handshakes and lists them with what the app saw`() async throws {
         let rig = try await rig()
         try await connectFromApp(rig)
