@@ -35,20 +35,21 @@ private struct CLIWordingTests {
     }
 
     @Test
-    func `usage explains exit codes 12 and 18 with a next step and keeps its code and JSON`() async {
+    func `usage explains exit codes 12 and 18 with a next step and keeps its code and JSON`() async throws {
         let (_, _, _, client) = clientFixture()
         let cli = WGEXCLICore(client: client, service: WordingService(), catalog: .empty)
         let usage = await cli.run([])
         #expect(usage.exitCode == 2)
         let lines = usage.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        let twelve = lines.first { $0.hasPrefix("12 ") }
-        let eighteen = lines.first { $0.hasPrefix("18 ") }
-        #expect(twelve?.contains("unknown") == true)
-        #expect(eighteen?.contains("incomplete") == true)
-        let index12 = lines.firstIndex { $0.hasPrefix("12 ") } ?? 0
-        let index18 = lines.firstIndex { $0.hasPrefix("18 ") } ?? 0
-        #expect(lines[index12 + 1].contains("wgex status") || twelve?.contains("wgex status") == true)
-        #expect(lines[index18 + 1].contains("wgex down"))
+        let index12 = try #require(lines.firstIndex(where: { $0.hasPrefix("12 ") }))
+        let index18 = try #require(lines.firstIndex(where: { $0.hasPrefix("18 ") }))
+        #expect(lines[index12].contains("unknown"))
+        #expect(lines[index18].contains("incomplete"))
+        // The hint for 12 may share its line; the one for 18 is the line after it.
+        let after12 = lines.dropFirst(index12 + 1).first
+        #expect(lines[index12].contains("wgex status") || after12?.contains("wgex status") == true)
+        let after18 = try #require(lines.dropFirst(index18 + 1).first)
+        #expect(after18.contains("wgex down"))
         #expect(await cli.run(["--json"]) == CLIResult(exitCode: 2, output: "{\"error\":\"usage\"}\n"))
         await client.disconnect()
     }
