@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import pipe_input
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +27,7 @@ def load(name, path):
 
 
 AUTH = load("auth_real_under_test", LAB / "auth-real.py")
+RUN = load("auth_real_verdict_run", LAB / "verdict-run.py")
 
 
 class Differences(unittest.TestCase):
@@ -157,6 +159,43 @@ class Driver(unittest.TestCase):
         self.assertLess(len(payload), AUTH.REPORT_LIMIT)
         with self.assertRaises(ValueError):
             AUTH.bounded(dict(row="AUTH-REAL", other="x" * AUTH.REPORT_LIMIT))
+
+
+class WriteReport(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name) / "AUTH-REAL"
+
+    def names(self):
+        return sorted(path.name for path in self.directory.iterdir())
+
+    def write(self, accepted=False, **extra):
+        """write_report with the real attempt numbering; the number of bounding calls it made."""
+        with mock.patch.object(AUTH, "bounded", wraps=AUTH.bounded) as bounded:
+            AUTH.write_report(self.directory, dict(row="AUTH-REAL", liveAcceptance=accepted, **extra), RUN)
+        return bounded.call_count
+
+    def test_a_failed_run_is_bounded_once_and_both_files_hold_the_same_bytes(self):
+        for attempt in (1, 2):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.write(gaps=["row stopped: x"]), 1)
+                current = (self.directory / "verdict.json").read_bytes()
+                self.assertEqual((self.directory / f"verdict-{attempt}.json").read_bytes(), current)
+                self.assertEqual(json.loads(current)["attempt"], attempt)
+        self.assertEqual(self.names(), ["README.md", "verdict-1.json", "verdict-2.json", "verdict.json"])
+
+    def test_a_verdict_over_the_limit_leaves_no_numbered_file(self):
+        with self.assertRaises(ValueError):
+            self.write(other="x" * AUTH.REPORT_LIMIT)
+        self.assertEqual(self.names(), [])
+        self.write()
+        self.assertEqual(json.loads((self.directory / "verdict.json").read_text())["attempt"], 1)
+
+    def test_an_accepted_run_writes_one_unnumbered_verdict(self):
+        self.assertEqual(self.write(accepted=True), 1)
+        self.assertEqual(self.names(), ["README.md", "verdict.json"])
+        self.assertEqual((self.directory / "verdict.json").read_bytes(), AUTH.bounded(dict(row="AUTH-REAL", liveAcceptance=True)))
 
 
 class ApprovalSheet(unittest.TestCase):
