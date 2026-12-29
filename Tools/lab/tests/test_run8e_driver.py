@@ -250,6 +250,7 @@ class PressTimingTests(unittest.TestCase):
         offset = result["clockMeasurement"]["offsetSeconds"]
         opened = [item["openClickedAt"] for item in observation(result)["scenarios"]]
         self.assertEqual(len(opened), 3)
+        self.assertEqual(len(presses), len(opened), "zip would skip the stamps of a press the ledger does not hold")
         for stamp, press in zip(opened, presses):
             self.assertAlmostEqual(stamp, press["start"] + offset, delta=0.05)
 
