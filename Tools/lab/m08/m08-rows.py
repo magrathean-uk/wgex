@@ -927,8 +927,7 @@ class Rows:
         self.checks.append(check("saved", closed, "Save closes the editor"))
         page = self.read("wgex.main.detail.exclusions")
         self.evidence["pageExclusions"] = page
-        self.checks.append(check("pageShowsNone", page is not None and "198.51.100" not in page,
-                                 f"the tunnel page no longer lists the range ({page!r})"))
+        self.checks.append(check("pageShowsNone", page_count(page) == 0, f"the tunnel page states an empty exclusions list ({page!r})"))
         self.activate(uuid, "after:activated")
         self.checks.append(range_gone(self.anchor("after"), "198.51.100.0/24"))
         self.routes("after:", excluded=False)
