@@ -68,7 +68,7 @@
             set { if newValue == nil { exportAllOutcome = nil } }
         }
 
-        @ObservationIgnored private let persistence: MacPersistence
+        @ObservationIgnored internal let persistence: MacPersistence
         /// Sparkle updates (ADR-020); inert in Debug and Lab builds and without a configured feed.
         @ObservationIgnored internal let updates = MacUpdateController()
         #if DEBUG || WGEX_LAB_BUILD
