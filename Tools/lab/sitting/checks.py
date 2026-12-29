@@ -1066,7 +1066,9 @@ def cmd_leakwatch(args, runner, out):
         remaining = args.window - (runner.monotonic() - start)
         if remaining < 1:
             break
-        result = probe(runner, 4, max(1, min(3, int(remaining))), timeout=remaining)
+        result = probe(runner, 4, min(3, remaining), timeout=remaining)
+        if result.rc is None:
+            break  # the budget ran out before any request: nothing was measured, so no outage either
         offset = runner.monotonic() - start
         printed = result.address
         if printed is not None and printed != args.vps4:
