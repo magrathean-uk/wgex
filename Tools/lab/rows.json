@@ -1089,7 +1089,7 @@
         "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
         "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
         "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
-        "The extension of the window (the daemon allows one) cannot be requested from the app or the CLI; see OD-SIGNIN-EXTEND",
+        "The row does not ask for the window's one extension (More Time in the app, `wgex signin extend`); see OD-SIGNIN-EXTEND",
         "`--window` names the daemon's configured sign-in window (default 120 s); the row does not read it back"
       ]
     },
@@ -1121,7 +1121,7 @@
     "OD-SIGNIN-EXTEND": {
       "title": "On-demand: sign-in window extended once, a second extension refused",
       "driver": "ondemand",
-      "command": "pending: no product surface",
+      "command": "pending: no lab driver",
       "steps": [
         "Open the sign-in window; request the open again while it is open (the one allowed extension); request it a third time",
         "Compare the close time with the unextended window of the same length"
@@ -1133,7 +1133,7 @@
       "action": "none",
       "profile": "full4",
       "dependencies": {},
-      "gap": "No product surface asks the daemon to extend an open sign-in window: the app shows only End while a window is open and the CLI has no captive verb, so the daemon's extend-once rule (ControllerMonitoringTests) cannot be driven in a guest. A Lab-only request (a CLI verb, or an injected event like the power injection) is a product change; see WORKER-NOTES.md.",
+      "gap": "No lab driver yet: the product can ask for the extension (More Time in the app, `wgex signin extend`), but no lab step drives it or compares the two close times, so nothing has been measured in a guest. After the extension the app withdraws More Time and the command answers `alreadyExtended` itself, so neither shows the daemon's own refusal of a further request; that is covered only by a unit test (ControllerMonitoringTests).",
       "limitations": [
         "Declared pending; `just lab ondemand run OD-SIGNIN-EXTEND` prints the reason and exits non-zero"
       ]

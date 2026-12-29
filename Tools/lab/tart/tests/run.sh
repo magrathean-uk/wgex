@@ -859,7 +859,7 @@ run_refuse 'run needs an evidence directory' 'usage: just lab' env -u WGEX_LAB_E
 run_refuse 'an unknown row is refused before the guest' 'unknown row' bash "$od" --dry-run run OD-NOPE --out "$work/od-out"
 run_refuse 'a loss that is not whole seconds is refused' 'usage: just lab' bash "$od" --dry-run run OD-DUP-EVENTS --out "$work/od-out" --loss 0
 run_refuse 'a pending row never runs and never passes' 'OD-SIGNIN-EXTEND: FAIL cannot be made' bash "$od" --dry-run run OD-SIGNIN-EXTEND --out "$work/od-out"
-output_has 'the pending reason is printed with the failure' 'No product surface'
+output_has 'the pending reason is printed with the failure' 'No lab driver yet'
 run_refuse 'a hardware row never runs and never passes' 'OD-WIFI-ROAM: FAIL cannot be made' bash "$od" --dry-run run OD-WIFI-ROAM --out "$work/od-out"
 run_ok 'the pending list is generated from the catalogue' bash "$od" pending
 output_has 'pending lists a gap row from rows.json' 'M5.4-06 \| gap'
