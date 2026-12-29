@@ -424,14 +424,15 @@ class ResetOnboardingGuestTests(GuestHarness):
 
 class SmokeLaunchGuestTests(unittest.TestCase):
     """The real guest actions, with a fake desktop whose app exposes only the identifiers given (SwiftUI never exposes
-    wgex.main.profiles; the window carries wgex.main.surface). BLIND_AT=start|quit: the first BLIND_READS process reads of
-    that phase print BLIND_ANSWER and end with BLIND_STATUS. QUIT_FAILS=1: the quit command fails and the app stays."""
+    wgex.main.profiles; the window carries wgex.main.surface). BLIND_AT=start|launch|walk|quit: the first BLIND_READS process reads of
+    that phase print BLIND_ANSWER and end with BLIND_STATUS. QUIT_FAILS=1: the quit command fails and the app stays.
+    PKILL_FAILS=1: ending the app has no effect."""
     SURFACE = "wgex.main.surface"
     TOOLS = {
         "id": "#!/bin/bash\necho admin\n",
         "stat": "#!/bin/bash\necho admin\n",
         "open": "#!/bin/bash\necho \"open $*\" >>\"$LOG\"\ntouch \"$STATE/running\"\necho launch >\"$STATE/phase\"\n",
-        "pkill": "#!/bin/bash\nrm -f \"$STATE/running\"\n",
+        "pkill": "#!/bin/bash\n[[ \"${PKILL_FAILS:-}\" == 1 ]] || rm -f \"$STATE/running\"\n",
         "osascript": r"""#!/bin/bash
 printf 'osascript %s\n' "$*" >>"$LOG"
 phase=start
@@ -439,7 +440,7 @@ phase=start
 case "$*" in
   *ax-dump.applescript*) for id in $EXPOSED; do [[ "$*" != *" $id" ]] || { echo 'ax-walk: elements=2 truncated=0 errors=0 target=found'; exit 0; }; done
                          echo 'ax-walk: elements=2 truncated=0 errors=0 target=missing' ;;
-  *arrow-keys*) echo path=window ;;
+  *arrow-keys*) echo walk >"$STATE/phase"; echo path=window ;;
   *'exists process'*)
     if [[ "$phase" == "${BLIND_AT:-}" ]]; then
       echo read >>"$STATE/blind"
@@ -504,17 +505,34 @@ esac
                                            blind_status=status)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("could not read whether WGEX quit in 1s", result.stderr)
-                self.assertIn("launch 1 failed: quit", result.stderr)
+                self.assertIn("launch 1 failed: quit (could not read whether WGEX quit in 1s)", result.stderr)
                 self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
 
     def test_an_app_seen_running_after_the_quit_did_not_quit(self):
         result, _ = self.run_smoke(self.SURFACE, quit_fails=1)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("did not quit in 1s", result.stderr)
+        self.assertIn("launch 1 failed: quit (did not quit in 1s)", result.stderr)
         self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
 
+    def test_no_launch_follows_a_failed_quit_until_the_app_is_seen_to_be_gone(self):
+        unreadable = {"blind_at": "quit", "blind_reads": 1_000_000, "blind_answer": "", "blind_status": 1}
+        for name, desktop, launched in (("still running", {"pkill_fails": 1}, 1), ("unreadable", unreadable, 1), ("ended", {}, 2)):
+            with self.subTest(name):
+                result, calls = self.run_smoke(self.SURFACE, launches=2, quit_fails=1, **desktop)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(calls.count("\nopen "), launched)
+                self.assertEqual(result.stdout.strip(), f"smoke-launch: FAIL launches={launched}/2 ok=0 failed={launched} crashes=0")
+                self.assertEqual("stopped after launch 1: WGEX was not confirmed gone" in result.stderr, launched == 1)
+
+    def test_a_launch_or_walk_that_cannot_be_observed_says_so(self):
+        for phase, reason in (("launch", "could not read whether WGEX started in 1s"), ("walk", "could not read whether WGEX runs at sidebar step 1")):
+            with self.subTest(phase=phase):
+                result, _ = self.run_smoke(self.SURFACE, blind_at=phase, blind_reads=1_000_000, blind_answer="", blind_status=1)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(reason, result.stderr)
+
     def test_a_read_that_recovers_within_the_deadline_passes_and_absence_allows_the_next_launch(self):
-        for phase in ("start", "quit"):
+        for phase in ("start", "launch", "walk", "quit"):
             with self.subTest(phase=phase):
                 result, calls = self.run_smoke(self.SURFACE, launches=2, timeout=10, blind_at=phase, blind_reads=2, blind_answer="",
                                                blind_status=1)

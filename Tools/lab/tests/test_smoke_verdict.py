@@ -46,6 +46,15 @@ class SmokeVerdictTests(unittest.TestCase):
         self.assertIn("3 of 5", result["launches"][1])
         self.assertIn("stopped early", result["launches"][1])
 
+    def test_a_run_stopped_over_an_app_that_may_still_run_says_so_and_why_the_quit_failed(self):
+        result = lines(5, 1, "smoke-launch: FAIL launches=1/5 ok=0 failed=1 crashes=0\n"
+                       "smoke-launch: launch 1 failed: quit (could not read whether WGEX quit in 30s)\n"
+                       "smoke-launch: stopped after launch 1: WGEX was not confirmed gone, and another launch could reuse it\n")
+        self.assertFalse(result["launches"][0])
+        self.assertIn("WGEX was not confirmed gone", result["launches"][1])
+        self.assertNotIn("repeated failures", result["launches"][1])
+        self.assertIn("could not read whether WGEX quit", result["failed"][1])
+
     def test_the_guest_ran_a_different_count_than_asked(self):
         self.assertFalse(lines(40, 0, PASSED)["requested"][0])
 

@@ -108,6 +108,12 @@ class SmokeLaunchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.summary(result), ("FAIL", (3, 10, 0, 3, 0)))
 
+    def test_a_failed_quit_stops_the_app_before_the_next_launch(self):
+        result = self.run_script("2", fail="quit", fail_from=2)
+        self.assertEqual(self.summary(result), ("FAIL", (2, 2, 1, 1, 0)))
+        self.assertIn("launch 2 failed: quit (quit failed)", result.stderr)
+        self.assertEqual(self.calls()[-3:], ["quit", "stop", "crash-reports"])
+
     def test_a_running_app_is_not_launched_over(self):
         result = self.run_script("2", running="running")
         self.assertEqual(result.returncode, 1)

@@ -11,10 +11,11 @@
 # On the clean-guest route (no SSH) `just lab clean smoke --out DIR` stages the helpers, runs this script and judges its output.
 # Waits are element waits: the targeted AX walk of ax-dump.applescript is polled against a deadline, with no fixed sleeps.
 # Test seam: WGEX_SMOKE_DRIVER=<program> replaces every action that touches the app or the desktop (launch, running,
-# wait-window, wait-status-item, walk-sidebar, quit, crash-reports) and skips the guest guard, so the loop and the summary
+# wait-window, wait-status-item, walk-sidebar, quit, stop, crash-reports) and skips the guest guard, so the loop and the summary
 # are tested without a guest. A nonzero status from the driver is a failed step; its first stdout line is the reason.
 # `running` prints what was observed: running, absent or unreadable. Only an explicit absent counts as "not running", at the
-# start and after each quit; a read that failed is never taken for an app that quit.
+# start and after each quit; a read that failed is never taken for an app that quit. After a failed quit `stop` ends the app;
+# when it cannot confirm that the app is gone, the run stops there, so that no launch reuses a running app.
 set -euo pipefail
 usage='usage: smoke-launch.sh [LAUNCHES (1..1000, default 40)] [--timeout SECONDS (1..600, default 30)]'
 launches=40
@@ -101,9 +102,18 @@ real_running() {
   echo "$process_state"
 }
 real_launch() {
-  if open "$app" && wait_until "$timeout" process_running; then return 0; fi
-  echo "did not start"
-  return 1
+  open "$app" || {
+    echo "did not start"
+    return 1
+  }
+  wait_until "$timeout" process_running || {
+    if [[ "$process_state" == unreadable ]]; then
+      echo "could not read whether WGEX started in ${timeout}s"
+    else
+      echo "did not start"
+    fi
+    return 1
+  }
 }
 real_wait_window() { wait_until "$timeout" ax_has "$window_id" || {
   echo "no main window ($window_id) in ${timeout}s"
@@ -122,7 +132,11 @@ real_walk_sidebar() {
       echo "sidebar step $step failed"
       return 1
     }
-    if ! { process_running && ax_has "$window_id"; }; then
+    wait_until "$timeout" process_readable || {
+      echo "could not read whether WGEX runs at sidebar step $step"
+      return 1
+    }
+    if ! { [[ "$process_state" == running ]] && ax_has "$window_id"; }; then
       echo "WGEX gone or window lost at sidebar step $step"
       return 1
     fi
@@ -137,7 +151,13 @@ real_quit() {
     else
       echo "did not quit in ${timeout}s"
     fi
-    pkill -x WGEX || true
+    return 1
+  }
+}
+real_stop() {
+  pkill -x WGEX || true
+  wait_until "$timeout" process_absent || {
+    echo "WGEX is $process_state ${timeout}s after it was told to end"
     return 1
   }
 }
@@ -175,7 +195,13 @@ for ((i = 1; i <= launches; i++)); do
     act wait-status-item >&2 || reason="${reason:+$reason,}status-item"
     [[ -n "$reason" ]] || act walk-sidebar >&2 || reason="sidebar"
   fi
-  act quit >&2 || reason="${reason:+$reason,}quit"
+  stopped=1
+  if ! detail="$(act quit)"; then
+    # The first line says why, so that a quit nobody could observe reads differently from an app that stayed open.
+    detail="${detail%%$'\n'*}"
+    reason="${reason:+$reason,}quit${detail:+ ($detail)}"
+    act stop >&2 || stopped=0
+  fi
   if [[ -z "$reason" ]]; then
     ok=$((ok + 1))
     consecutive=0
@@ -183,6 +209,10 @@ for ((i = 1; i <= launches; i++)); do
     failed=$((failed + 1))
     consecutive=$((consecutive + 1))
     echo "smoke-launch: launch $i failed: $reason" >&2
+    ((stopped)) || {
+      echo "smoke-launch: stopped after launch $i: WGEX was not confirmed gone, and another launch could reuse it" >&2
+      break
+    }
     # A launch that never works would otherwise repeat its full timeouts for every remaining round.
     ((consecutive < 3)) || break
   fi

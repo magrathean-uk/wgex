@@ -167,7 +167,8 @@ a blank figure.
   console user, waits for the window (`wgex.main.surface`; the catalogue's
   `wgex.main.profiles` is never exposed by SwiftUI), the status item, walks the
   sidebar, quits and looks for new crash reports. A quit counts only when the guest
-  answers that the process is absent, not when that read failed. `Tools/lab/smoke-verdict.py` prints
+  answers that the process is absent, not when that read failed, and the run stops when
+  the app is not confirmed gone after a failed quit. `Tools/lab/smoke-verdict.py` prints
   one line per check (`summary`, `requested`, `launches`, `failed`, `crashes`,
   `verdict`) into `DIR/smoke.txt` behind the header. The app must be installed and
   bootstrapped, and the console session logged in with the TCC rows.
