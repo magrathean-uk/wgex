@@ -61,9 +61,9 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
         entries.compactMap { try? CIDRBlock(parsing: $0.text) }
     }
 
-    /// At least one entry, and no invalid entry.
+    /// At least one entry, and every entry valid: a blank one blocks Save too.
     public var isValid: Bool {
-        !blocks.isEmpty && !validations.contains { $0.message != nil }
+        !entries.isEmpty && validations.allSatisfy { $0 == .valid }
     }
 
     /// Whether an address shows its own message under its field, so that the form need not repeat it.

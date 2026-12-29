@@ -60,6 +60,20 @@ private struct FieldModelTests {
         #expect(disjoint)
     }
 
+    @Test(arguments: [
+        ["10.0.0.0/8", ""], ["", "10.0.0.0/8"], ["10.0.0.0/8", "  "], ["10.0.0.0/8", "nonsense"], [],
+    ])
+    @MainActor
+    func `a list with a blank or bad entry, or none, is not announced as valid`(_ texts: [String]) {
+        var model = AllowedIPsModel(texts)
+        #expect(!model.isValid)
+        #expect(AllowedIPsEditor.accessibilityLabel(for: model).contains("needs fixing"))
+        for entry in model.entries where entry.text != "10.0.0.0/8" {
+            model.remove(id: entry.id)
+        }
+        #expect(model.isValid == !texts.isEmpty)
+    }
+
     @Test
     func `the AllowedIPs helpers`() {
         var model = AllowedIPsModel(text: "10.0.0.0/8, fd00::/8")
