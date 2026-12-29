@@ -54,7 +54,7 @@ private struct ControllerEngineLifecycleTests {
         let injected = try await ports.create(configuration: configuration, generation: .initial)
         #expect(await ports.engine === own)
         #expect(injected.engine as? HostEngine === own)
-        await ports.useEngine(try FakeEngine(configuration: configuration))
+        try await ports.useEngine(FakeEngine(configuration: configuration))
         _ = try await ports.create(configuration: configuration, generation: .initial)
         #expect(await ports.engine == nil)
     }
