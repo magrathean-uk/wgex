@@ -123,7 +123,12 @@
             func inputs(connected: Bool, hint: @escaping @Sendable () async -> Void = {}) -> TakeoverInputs {
                 TakeoverInputs(
                     readings: {
-                        [.init(profileID: id, isEnabled: connected, isOnDemandEnabled: false, status: connected ? .connected : .disconnected)]
+                        [.init(
+                            profileID: id,
+                            isEnabled: connected,
+                            isOnDemandEnabled: false,
+                            status: connected ? .connected : .disconnected,
+                        )]
                     },
                     otherVPNSeemsActive: { await hint(); return false },
                 )
