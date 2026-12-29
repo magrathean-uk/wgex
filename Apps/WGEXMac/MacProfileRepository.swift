@@ -533,14 +533,14 @@
         }
 
         /// Removes the registrations failed saves left behind, unless the tunnel has since been saved complete (and so
-        /// registered on purpose); the journal keeps any the daemon still refuses.
+        /// registered on purpose); the journal keeps any the daemon still refuses, and any whose document cannot be read now.
         private func finishUnregistering(_ journal: inout Journal, failures: inout [any Error]) async {
             for id in journal.unregistering where !journal.isSaving(id) {
-                if let document = try? await store.load(id), document.isComplete {
-                    journal.unregistering.removeAll { $0 == id }
-                    continue
-                }
-                do { try await removeRegistration(id) } catch { failures.append(error); continue }
+                do {
+                    if try await storedDocument(id)?.isComplete != true {
+                        try await removeRegistration(id)
+                    }
+                } catch { failures.append(error); continue }
                 journal.unregistering.removeAll { $0 == id }
             }
         }

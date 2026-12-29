@@ -197,6 +197,23 @@
             #expect(try journal(rig).isEmpty)
         }
 
+        @Test func `a pending removal waits while the saved tunnel cannot be read`() async throws {
+            let rig = rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let saved = try await savedEmpty(rig)
+            rig.installs.failingRemovals = 1
+            try await failComplete(rig, saved, with: .timedOut)
+            let document = rig.root.appendingPathComponent("profiles/\(saved.id.uuidString).json")
+            try Data("not a document".utf8).write(to: document)
+            await #expect(throws: ProfileStoreError.invalidDocument) { try await rig.app.repository.reconcile() }
+            #expect(rig.installs.removals == [saved.id], "A document that cannot be read proves nothing")
+            #expect(try journal(rig) == [saved.id.uuidString])
+            try await rig.app.profileStore.save(completed(saved))
+            try await rig.app.repository.reconcile()
+            #expect(rig.installs.removals == [saved.id], "The tunnel is saved complete, so its registration stays")
+            #expect(try journal(rig).isEmpty)
+        }
+
         @Test func `a revision conflict on a retry keeps the earlier pending removal`() async throws {
             let rig = rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
