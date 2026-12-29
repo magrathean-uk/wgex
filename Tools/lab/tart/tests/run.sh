@@ -91,7 +91,8 @@ case "$name" in
             printf '%s\n' "${FAKE_ADMIN:-system-dialog}"
             ;;
           # The guest's daemon (a guest script's name travels on stdin, so its first argument is what the command line shows): facts come from the files 1, 2, ... of FAKE_FACTS_DIR (one per call, the last file repeats),
-          # the build floor from FAKE_FLOOR (1: it is the cause) and FAKE_RESET_FAIL (1: floor.sh reset fails).
+          # the build floor from FAKE_FLOOR (1: above the bundle until floor.sh reset or clear removes it, stuck: always above) and
+          # FAKE_RESET_FAIL (1: floor.sh reset removes the floor, then fails to load the daemon).
           *' bash facts '*)
             n=0
             if [[ -f "$FAKE_FACTS_DIR/n" ]]; then read -r n <"$FAKE_FACTS_DIR/n"; fi
@@ -116,10 +117,17 @@ case "$name" in
             printf 'at %s.5\n== pf anchor\n%s\n== routes\nInternet:\nDestination        Gateway            Flags               Netif Expire\ndefault            192.168.64.1       UGScg                 en0\n192.168.64.1       0:1c:42:11:22:33   UHLWIir               en0   %s\n' "$n" "$rule" "$((1200 - n * 31))"
             ;;
           *' bash cause'*)
-            [[ "${FAKE_FLOOR:-0}" == 1 ]] || exit 1
+            if [[ "${FAKE_FLOOR:-0}" == 0 || ("$FAKE_FLOOR" == 1 && -f "$FAKE_FACTS_DIR/floor-removed") ]]; then
+              printf 'floor: not the cause (floor 0, bundle build 1)\nfloor: latest daemon failure in the log: startup failed, type: StateError case: synthetic code: 7\n'
+              exit 1
+            fi
             printf 'floor: daemon build floor 3 is above this bundle (build 1): FloorError downgradeDetected\n'
             ;;
-          *' bash reset'*) [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1 ;;
+          *' bash reset'*)
+            : >"$FAKE_FACTS_DIR/floor-removed"
+            [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1
+            ;;
+          *' bash clear'*) : >"$FAKE_FACTS_DIR/floor-removed" ;;
           *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
           *'launchctl print'*) printf '\tstate = running\n' ;;
         esac
@@ -911,6 +919,49 @@ contains 'the guest is stopped through the wrapper' 'vm-tart stop macos26-wgex'
 absent 'the floor file is left alone when the floor is not the cause' ' bash (reset|clear)'
 set_facts 500
 run_refuse 'a daemon that is still old after the reboot fails with the reason' 'older-than-install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap --reboot
+# The floor was the first cause and is gone; the restarted daemon fails for another reason. The verdict comes from a fresh read.
+set_facts 500
+run_refuse 'a different failure after the floor was removed is not called a floor refusal' 'not running after the restart and the build floor was not found above the bundle' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor --reboot
+if [[ "$(rg -o ' bash (cause|reset|clear)$|^vm-tart (stop|run) ' "$FAKE_LOG" | tr '\n' ',' || true)" == ' bash cause, bash reset, bash clear,vm-tart stop ,vm-tart run , bash cause,' ]]; then ok 'the floor is read again after the restart'; else bad 'no fresh floor read after the restart'; fi
+output_has 'the fresh reading and the latest daemon failure are shown' 'latest daemon failure in the log: startup failed, type: StateError'
+output_lacks 'no second reset is advised' 'Rerun bootstrap with --reset-floor'
+set_facts 500
+run_refuse 'a floor that is above the bundle after the restart is named, with the reset' 'the build floor is above the bundle. Rerun bootstrap with --reset-floor --reboot' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=stuck FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor --reboot
+# floor.sh itself, against a fake bundle, state file and log: only the current numbers name the floor.
+floor_root="$work/floor"
+mkdir -p "$floor_root/bin" "$floor_root/WGEX.app/Contents/Library/LaunchDaemons"
+: >"$floor_root/WGEX.app/Contents/Library/LaunchDaemons/com.magrathean.WGEXApp.dev.daemon.plist"
+cat >"$floor_root/bin/sudo" <<'SUDO'
+#!/usr/bin/env bash
+[[ "$1" != -n ]] || shift
+[[ "${FAKE_SUDO_FAIL:-0}" != 1 ]] || exit 1
+exec "$@"
+SUDO
+printf '#!/usr/bin/env bash\necho 7\n' >"$floor_root/bin/plutil"
+printf '#!/usr/bin/env bash\ncat "%s/log.txt"\n' "$floor_root" >"$floor_root/bin/log"
+chmod +x "$floor_root/bin/"*
+{
+  echo 'guest_guard() { :; }'
+  sed -e "s|^app=.*|app='$floor_root/WGEX.app'|" -e "s|^floor_file=.*|floor_file='$floor_root/min-build'|" -e "s|/usr/bin/log show|'$floor_root/bin/log' show|" "$base/guest/floor.sh"
+} >"$floor_root/floor.sh"
+floor_cause=(env PATH="$floor_root/bin:$PATH" bash "$floor_root/floor.sh" cause)
+refusal='startup failed, type: FloorError case: downgradeDetected code: 1'
+printf '%s\nLab adapter failure; detailed data withheld\nstartup failed, type: StateError case: synthetic code: 7\nLab adapter failure; detailed data withheld\n' "$refusal" >"$floor_root/log.txt"
+echo 3 >"$floor_root/min-build"
+run_refuse 'an old refusal in the log does not make a lower floor the cause' 'floor: not the cause .floor 3, bundle build 7.' "${floor_cause[@]}"
+output_has 'the old refusal is reported as an earlier one' 'holds an earlier build floor refusal'
+output_has 'the latest daemon failure is shown' 'latest daemon failure in the log: startup failed, type: StateError case: synthetic code: 7$'
+output_lacks 'the numbers are not contradicted' 'is above this bundle'
+rm "$floor_root/min-build"
+run_refuse 'a removed floor file is a floor of 0' 'floor: not the cause .floor 0, bundle build 7.' "${floor_cause[@]}"
+run_refuse 'a floor that cannot be read is unknown, whatever the log holds' 'floor: unknown' env FAKE_SUDO_FAIL=1 "${floor_cause[@]}"
+output_lacks 'an unread floor gives no numbers' 'above this bundle|not the cause'
+echo 9 >"$floor_root/min-build"
+run_ok 'a floor above the bundle is the cause' "${floor_cause[@]}"
+output_has 'the two numbers are named' 'build floor 9 is above this bundle .build 7.'
+: >"$floor_root/log.txt"
+run_ok 'a floor above the bundle is the cause with an empty log too' "${floor_cause[@]}"
+output_lacks 'an empty log gives no failure line' 'latest daemon failure'
 # A daemon that was started after the install, at the installed path, and shows as running, but answers no status request (a
 # daemon that refuses to start on purpose stays alive for 60 s): not a success, and not the "previous build" either.
 set_facts 1010
