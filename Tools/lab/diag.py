@@ -33,7 +33,8 @@ KINDS = ("systemInfo", "profileSummaries", "pf", "routes", "dns", "provider")
 # Packages/WGEXDiagnostics DiagnosticsBundleBuilder: a section that was left out is named in the manifest as
 # "KIND: unavailable (REASON)" ("sections: unavailable (unreadable)" when a whole source failed) and its file holds one sentence.
 SECTION_NOTE = re.compile(r"^(systemInfo|profileSummaries|pf|routes|dns|provider|sections): unavailable \((unreadable|too-large|tool-failed)\)$")
-LOG_NOTE = re.compile(r"^logs: \d+ oldest log lines were left out to stay within the size limit$")
+# When log lines were left out, one note states the same count as omittedLogLines.
+LOG_NOTE = re.compile(r"^logs: (\d+) oldest log lines were left out to stay within the size limit$")
 
 
 def fixed_sentence(reason):
@@ -128,8 +129,9 @@ def archive_checks(checks, blob, expected, record, case):
     checks.add("archive-opens", True)
     shape = (isinstance(manifest, dict) and manifest.get("version") == 1 and isinstance(manifest.get("partial"), bool)
              and isinstance(manifest.get("notes"), list) and all(isinstance(n, str) for n in manifest["notes"])
-             and isinstance(manifest.get("omittedLogLines"), int) and isinstance(manifest.get("entries"), list))
-    checks.add("manifest-shape", shape, "manifest.json lacks version, partial, notes, omittedLogLines or entries")
+             and type(manifest.get("omittedLogLines")) is int and manifest["omittedLogLines"] >= 0  # a JSON true is an int here
+             and isinstance(manifest.get("entries"), list))
+    checks.add("manifest-shape", shape, "manifest.json lacks version, partial, notes, omittedLogLines or entries, or one is not valid")
     if not shape:
         return
     listed = {}
@@ -138,14 +140,18 @@ def archive_checks(checks, blob, expected, record, case):
     wrong = sorted(n for n, digest in listed.items() if n not in files or hashlib.sha256(files[n]).hexdigest() != digest)
     unlisted = sorted(set(files) - set(listed) - {"manifest.json"})
     checks.add("manifest-hashes", not wrong and not unlisted, f"mismatch: {wrong}; not listed: {unlisted}")
-    partial, notes = manifest["partial"], manifest["notes"]
+    partial, notes, omitted = manifest["partial"], manifest["notes"], manifest["omittedLogLines"]
+    logs = [n for n in notes if n.startswith("logs:")]
+    stated = [match.group(1) if (match := LOG_NOTE.fullmatch(n)) else None for n in logs]
+    checks.add("omission-note-agrees", stated == ([str(omitted)] if omitted else []),
+               f"omittedLogLines={omitted}, log notes={len(logs)}, counts stated in the fixed wording: {[c for c in stated if c]}")
     if expected == "complete":
-        checks.add("outcome-complete", not partial and not notes, f"partial={partial} notes={len(notes)}")
+        checks.add("outcome-complete", not partial and not notes and omitted == 0,
+                   f"partial={partial} notes={len(notes)} omittedLogLines={omitted}")
         checks.add("sections-present", any(n.startswith("sections/") for n in files), "no system section in the archive")
     elif expected == "partial-logs":
-        logs = [n for n in notes if n.startswith("logs:")]
-        checks.add("outcome-partial-logs", partial and bool(logs) and manifest["omittedLogLines"] > 0,
-                   f"partial={partial} log notes={len(logs)} omittedLogLines={manifest['omittedLogLines']}")
+        checks.add("outcome-partial-logs", partial and bool(logs) and omitted > 0,
+                   f"partial={partial} log notes={len(logs)} omittedLogLines={omitted}")
     elif expected == "partial-section":
         section_checks(checks, files, manifest)
     log_checks(checks, files, manifest, record, case)

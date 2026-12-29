@@ -47,6 +47,11 @@ def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, start
     return out.getvalue()
 
 
+def omission(count):
+    """The manifest note of DiagnosticsBundleBuilder for this many log lines left out."""
+    return f"logs: {count} oldest log lines were left out to stay within the size limit"
+
+
 def record(**extra):
     base = {"case-start-epoch": START, "export-epoch": START + 100, "connect-result": "failed", "archive-panel": "saved",
             "archive-ui": "saved", "archive-target": "present", "archive-temp-files": 0, "archive-old-export": "intact",
@@ -68,6 +73,15 @@ class CompleteArchive(unittest.TestCase):
     def test_a_partial_manifest_is_not_a_complete_outcome(self):
         result = run("complete", record(), archive(partial=True, notes=["logs: 3 oldest log lines were left out"], omitted=3))
         self.assertFalse(result["outcome-complete"][0])
+
+    def test_a_complete_archive_that_declares_omitted_lines_fails(self):
+        result = run("complete", record(), archive(omitted=3))
+        self.assertEqual({k for k, v in result.items() if not v[0]}, {"outcome-complete", "omission-note-agrees"})
+
+    def test_an_omission_count_that_is_not_a_non_negative_integer_fails(self):
+        for count in (-1, True, False, 0.0, "0", None):
+            with self.subTest(count=count):
+                self.assertFalse(run("complete", record(), archive(omitted=count))["manifest-shape"][0])
 
     def test_an_entry_changed_after_hashing_or_not_listed_fails(self):
         self.assertFalse(run("complete", record(), archive(tamper=True))["manifest-hashes"][0])
@@ -111,12 +125,35 @@ class PartialArchives(unittest.TestCase):
     wrapped = {"ring-status-lines": 4300, "case-start-epoch": START}
 
     def test_ring_wrap_needs_the_note_the_count_and_a_bounded_recent_log(self):
-        blob = archive([line(START + 90 + i * 0.01) for i in range(512)], True, ["logs: 3788 oldest log lines were left out to stay within the size limit"], 3788)
+        blob = archive([line(START + 90 + i * 0.01) for i in range(512)], True, [omission(3788)], 3788)
         result = run("ring-wrap", record(**self.wrapped), blob)
         self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
 
+    def test_a_malformed_contradictory_missing_or_duplicate_omission_note_fails(self):
+        recent = [line(START + 90 + i * 0.01) for i in range(512)]
+        wrong = {
+            "unknown words": ["logs: unknown"],
+            "no count": [omission("some")],
+            "cut short": ["logs: 3788 oldest log lines were left out"],
+            "text after it": [omission(3788) + "\n"],
+            "leading zero": [omission("03788")],
+            "another count": [omission(3787)],
+            "missing": [],
+            "twice": [omission(3788), omission(3788)],
+            "two counts": [omission(3788), omission(12)],
+            "a second log note": [omission(3788), "logs: unknown"],
+        }
+        for label, notes in wrong.items():
+            with self.subTest(label):
+                result = run("ring-wrap", record(**self.wrapped), archive(recent, True, notes, 3788))
+                failed = {k for k, v in result.items() if not v[0]}
+                self.assertEqual(failed, {"omission-note-agrees"} if notes else {"omission-note-agrees", "outcome-partial-logs"})
+        with self.subTest("note without a count in the manifest"):
+            result = run("ring-wrap", record(**self.wrapped), archive(recent, True, [omission(3788)], 0))
+            self.assertEqual({k for k, v in result.items() if not v[0]}, {"omission-note-agrees", "outcome-partial-logs"})
+
     def test_a_ring_that_did_not_wrap_fails_even_with_the_note(self):
-        blob = archive(None, True, ["logs: 1 oldest log lines were left out"], 1)
+        blob = archive(None, True, [omission(1)], 1)
         self.assertFalse(run("ring-wrap", record(**{"ring-status-lines": 3000}), blob)["ring-wrapped"][0])
 
     def test_an_unreadable_status_count_is_a_failure_not_a_skip(self):
@@ -134,6 +171,13 @@ class PartialArchives(unittest.TestCase):
         blob = archive(None, True, self.OVERSIZE_NOTES, 0, self.oversize_sections())
         result = run("section-oversize", record(**{"pf-section-bytes": 1_300_000}), blob)
         self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
+
+    def test_an_oversize_archive_that_also_dropped_log_lines_needs_the_matching_note(self):
+        for stated, agrees in ((7, True), (8, False)):
+            with self.subTest(stated=stated):
+                blob = archive(None, True, [*self.OVERSIZE_NOTES, omission(stated)], 7, self.oversize_sections())
+                result = run("section-oversize", record(**{"pf-section-bytes": 1_300_000}), blob)
+                self.assertEqual({k for k, v in result.items() if not v[0]}, set() if agrees else {"omission-note-agrees"})
 
     def test_raw_firewall_text_in_place_of_the_sentence_fails(self):
         blob = archive(None, True, self.OVERSIZE_NOTES, 0, self.oversize_sections(pf=b"block drop quick proto udp " * 30))
