@@ -10,7 +10,8 @@ or was a key in use. Addresses are `10.77.0.0/16` and documentation ranges. Rebu
 | `conf/legacy-settings.conf` | `FwMark`, `SaveConfig`, `Table = off`, three hook lines |
 | `conf/key-shaped-comment.conf` | a retired private key and a public key in comments: never stored, exported as `$WGEX_REDACTED$` |
 | `conf/same-key-{a,b}.conf` | one private key, two files, different peers |
-| `conf/malformed-{bad-key,no-peer,binary}.conf` | three different ways to be refused |
+| `conf/malformed-{bad-key,binary}.conf` | two different ways to be refused |
+| `conf/malformed-no-peer.conf` | no peer: offered and saved as an unfinished tunnel, which cannot connect yet |
 | `archives/mixed.zip` | tunnels in a folder, a case-only twin, a broken tunnel, `notes.txt`, a directory entry, Finder metadata |
 | `archives/long-unicode-names.zip` | names of 128 and 129 characters (1,024 and 1,032 bytes) and 128 accented ones |
 | `older-documents/v{1,2,3}-tunnel.json` | stored profile documents of schema 1, 2 and 3, frozen by hand from the encoder of that time; not regenerated |
