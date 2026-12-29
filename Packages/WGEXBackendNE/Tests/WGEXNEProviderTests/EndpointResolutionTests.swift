@@ -202,6 +202,41 @@ private struct EndpointResolutionTests {
     }
 
     @Test
+    func `a literal that stalls after a slow name is used as written inside the start deadline`() async throws {
+        let clock = TestClock()
+        let release = DispatchSemaphore(value: 0)
+        let profile = try peers(literal: "192.0.2.1:51820", names: ["b.example.test"])
+        let recorder = LookupRecorder { _, _ in
+            release.wait()
+            return []
+        }
+        let target = PhysicalEndpointResolver(
+            lookup: { try recorder.lookup(host: $0, port: $1) },
+            hostLookup: { asked, _ in
+                try await clock.sleep(until: 2)
+                return try Endpoint(validatingHost: "198.51.100.9", port: asked.port)
+            }, clock: clock,
+        )
+        let system = FakeProviderSystem(clock: clock, opening: nil)
+        let factory = RecordingEngineFactory()
+        let controller = ProviderController(
+            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: target,
+            clock: clock, platform: .iOS, engineFactory: { try factory.make($0) },
+        )
+        let start = Task { try await controller.startTunnel(profileID: profile.id) }
+        // The start's deadline and the name.
+        await eventually { clock.sleeperCount == 2 }
+        clock.advance(2)
+        await eventually { recorder.queries.count == 1 && clock.sleeperCount == 2 }
+        clock.advance(6)
+        try await start.value
+        release.signal()
+        guard case .active = await controller.status.phase else { Issue.record("Not active"); return }
+        #expect(await system.settings.count == 1)
+        await controller.stopTunnel(reason: 1)
+    }
+
+    @Test
     func `getaddrinfo is asked for UDP datagrams of any family with address configuration on`() {
         let hints = PhysicalEndpointResolver.literalHints()
         #expect(hints.ai_family == AF_UNSPEC)
