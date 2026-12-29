@@ -10,8 +10,9 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case connecting
         /// The server answered: a handshake of this connection was seen.
         case started
-        /// The tunnel was on, then the connection changed to another one of WGEX's tunnels before the server had answered.
-        case replaced(by: String)
+        /// The tunnel was on, then the connection changed to another one of WGEX's tunnels before the server had answered. The
+        /// name is nil for a tunnel that is not in the list.
+        case replaced(by: String?)
         /// The tunnel is on and no handshake came in time. `quiet` is a tunnel for which that is normal.
         case noReply(quiet: Bool)
         /// The start did not happen; `connection` says why, when that is known, and what is connected now.
@@ -77,7 +78,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
 
     /// Live status names another tunnel, `name`, as the one that is on or on its way up. That ends the wait only once this one
     /// was on: before that it is a late report about the tunnel that ran before.
-    public mutating func observeOther(_ phase: TunnelPhase, name: String) {
+    public mutating func observeOther(_ phase: TunnelPhase, name: String?) {
         guard awaitsReply else { return }
         switch phase {
         case .idle, .failed, .stopping: break
@@ -113,7 +114,8 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case .starting: "Starting “\(name)”…"
         case .connecting: "Connecting…"
         case .started: "“\(name)” is active."
-        case let .replaced(other): "“\(name)” was on, then the connection changed to “\(other)”."
+        case let .replaced(other?): "“\(name)” was on, then the connection changed to “\(other)”."
+        case .replaced(nil): "“\(name)” was on, then the connection changed to another tunnel."
         case .noReply(quiet: true): "“\(name)” is on, no reply yet. \(PlatformStrings.noReplyQuietNote)"
         case .noReply(quiet: false): "“\(name)” is on, but the server has not answered."
         case let .failed(connection): "“\(name)” could not be started. It is saved and stays in the list. \(connection)"

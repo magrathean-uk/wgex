@@ -92,6 +92,8 @@
             await TunnelListSupport.finish(model, runner)
         }
 
+        // MARK: #202
+
         /// The system names the tunnel that is on, as the real client does; the fake's own scripts do not.
         private func publish(_ fake: FakeTunnelBackend, _ id: UUID, _ generation: UInt64) {
             var status = TunnelStatus.idle
@@ -100,30 +102,80 @@
             fake.publish(status)
         }
 
-        @Test(arguments: [false, true])
-        func `another tunnel that takes over ends the wait for the server`(afterNoReply: Bool) async throws {
+        private func sample(answered: Bool) throws -> TunnelStatistics {
+            let peer = try PeerStatistics(
+                publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: answered ? .now : nil, rxBytes: 0,
+                txBytes: 148, persistentKeepalive: nil,
+            )
+            return TunnelStatistics(generation: 1, sampledAt: .now, interfaceName: nil, listenPort: nil, peers: [peer])
+        }
+
+        /// Adds and activates Office next to Cafe, and stops at a read of its statistics that is under way: before the time
+        /// limit, or after the result has said that no reply came.
+        private func heldReply(afterNoReply: Bool) async throws -> (
+            model: AppModel, fake: FakeTunnelBackend, runner: Task<Void, Never>, gate: SampleGate, office: UUID,
+        ) {
             let (model, fake, runner) = try await TunnelListSupport.rig(["Cafe"])
-            let cafe = model.profiles[0].id
-            model.watch.replyTiming = (afterNoReply ? .milliseconds(50) : .seconds(60), .milliseconds(10))
+            let gate = try SampleGate(sample(answered: false))
+            model.readStatistics = { await gate.read() }
+            model.watch.replyTiming = (.milliseconds(50), .milliseconds(10))
+            // The start is accepted and says nothing more; the test publishes each status itself.
+            fake.scriptStart([])
             try queueReview(model, name: "Office", connect: true)
-            try await TunnelListSupport.until { model.importOutcome?.awaitsReply == true }
+            try await TunnelListSupport.until { model.importOutcome?.start == .connecting }
             let office = try #require(model.importOutcome?.profileID)
+            if !afterNoReply { await gate.hold() }
             publish(fake, office, 5)
-            try await TunnelListSupport.until { model.status.activeProfileID == office }
             if afterNoReply {
                 try await TunnelListSupport.until { model.importOutcome?.start == .noReply(quiet: false) }
+                await gate.hold()
             }
-            // A handshake of Cafe is no answer to Office.
-            let peer = try PeerStatistics(
-                publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now, rxBytes: 92, txBytes: 148,
-                persistentKeepalive: nil,
-            )
-            publish(fake, cafe, 6)
+            try await TunnelListSupport.eventually { await gate.isHeld }
+            return (model, fake, runner, gate, office)
+        }
+
+        @Test(arguments: [false, true], [false, true])
+        func `another tunnel that takes over ends the wait for the server`(afterNoReply: Bool, answered: Bool) async throws {
+            let (model, fake, runner, gate, _) = try await heldReply(afterNoReply: afterNoReply)
+            publish(fake, model.profiles[0].id, 6)
             try await TunnelListSupport.until { model.importOutcome?.start == .replaced(by: "Cafe") }
-            fake.setStatistics(TunnelStatistics(generation: 6, sampledAt: .now, interfaceName: nil, listenPort: nil, peers: [peer]))
+            let reads = await gate.reads
+            // The time limit has passed when the reply comes, so one without a handshake could say that Office is on.
+            try await Task.sleep(for: .milliseconds(60))
+            try await gate.release(sample(answered: answered), keepHolding: false)
             try await TunnelListSupport.until { model.watch.replyWatch == nil }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(await gate.reads == reads)
             #expect(model.importOutcome?.start == .replaced(by: "Cafe"))
             #expect(model.importOutcome?.savedLine == "“Office” was saved.")
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `a stale answer does not complete a later session of the same tunnel`() async throws {
+            let (model, fake, runner, gate, office) = try await heldReply(afterNoReply: false)
+            publish(fake, office, 6)
+            try await TunnelListSupport.until { model.status.phase.generation == Generation(rawValue: 6) }
+            let reads = await gate.reads
+            // The next read is held too, so what the stale answer did can be seen.
+            try await gate.release(sample(answered: true), keepHolding: true)
+            try await TunnelListSupport.eventually {
+                let count = await gate.reads
+                let held = await gate.isHeld
+                return count == reads + 1 && held
+            }
+            #expect(model.importOutcome?.start == .connecting)
+            // The later session's own answer counts.
+            try await gate.release(sample(answered: true), keepHolding: false)
+            try await TunnelListSupport.until { model.importOutcome?.start == .started }
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test(arguments: [false, true])
+        func `a delayed answer still counts while the tunnel stays on`(afterNoReply: Bool) async throws {
+            let (model, _, runner, gate, _) = try await heldReply(afterNoReply: afterNoReply)
+            try await gate.release(sample(answered: true), keepHolding: false)
+            try await TunnelListSupport.until { model.importOutcome?.start == .started }
             await TunnelListSupport.finish(model, runner)
         }
 

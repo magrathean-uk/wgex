@@ -95,7 +95,7 @@ internal extension AppModel {
     func observeImportOutcome(_ update: TunnelStatus) {
         guard let outcome = importOutcome, outcome.isAwaited else { return }
         if let other = update.activeProfileID, other != outcome.profileID {
-            importOutcome?.observeOther(update.phase, name: profileName(other))
+            importOutcome?.observeOther(update.phase, name: profiles.first { $0.id == other }?.name)
             return
         }
         guard update.activeProfileID != nil || requestedProfileID == outcome.profileID else { return }
@@ -115,14 +115,17 @@ internal extension AppModel {
     private func followReply(_ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: watch.replyTiming.limit)
         while let outcome = importOutcome, outcome.profileID == id, outcome.awaitsReply {
+            let epoch = statisticsEpoch
             let sample = try? await readStatistics()
-            // The connection can have changed during the read; the result then ended, and neither outcome is published.
-            guard let current = importOutcome, current.profileID == id, current.awaitsReply else { return }
-            if let sample, isTunnelOn(id), sample.peers.contains(where: { $0.lastHandshake != nil }) {
+            // The connection can have changed during the read. The reply is then about an earlier session, even if this tunnel is
+            // on again: neither outcome is published, and a result that is still open starts a new wait.
+            guard epoch == statisticsEpoch, let current = importOutcome, current.profileID == id, current.awaitsReply else { return }
+            let isOn = isTunnelOn(id)
+            if isOn, let sample, sample.peers.contains(where: { $0.lastHandshake != nil }) {
                 importOutcome?.answered()
                 return
             }
-            if ContinuousClock.now >= deadline, importOutcome?.start == .connecting {
+            if isOn, ContinuousClock.now >= deadline, importOutcome?.start == .connecting {
                 let quiet = profiles.first(where: { $0.id == id }).map { IOSImportOutcome.staysQuiet($0) } ?? false
                 importOutcome?.unanswered(quiet: quiet)
             }

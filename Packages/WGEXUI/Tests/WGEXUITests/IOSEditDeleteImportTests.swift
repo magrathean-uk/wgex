@@ -214,6 +214,10 @@ private struct IOSEditDeleteImportTests {
             ended.unanswered(quiet: false)
             #expect(ended.start == .replaced(by: "Cafe"))
         }
+        // A tunnel that is not in the list has no name to give.
+        var unnamed = outcome
+        unnamed.observeOther(.active(Generation(rawValue: 3)), name: nil)
+        #expect(unnamed.startLine == "“Office” was on, then the connection changed to another tunnel.")
         // An answered result is settled.
         outcome.answered()
         outcome.observeOther(.active(Generation(rawValue: 3)), name: "Cafe")
