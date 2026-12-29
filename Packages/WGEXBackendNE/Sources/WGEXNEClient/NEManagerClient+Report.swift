@@ -102,14 +102,22 @@ internal extension NEManagerClient {
     }
 
     /// Replaces the idle report of a tunnel that failed to start by one that says why. Dropped when anything newer
-    /// has happened to that manager meanwhile, so a later start or stop is never overwritten.
-    func reportStartFailure(_ id: UUID, reason: TunnelError, after sequence: UInt64) {
-        guard sequences[id] == sequence, statuses[id] == .disconnected, focus == id,
+    /// has happened to that manager meanwhile, so a later start or stop is never overwritten. The system only repeating
+    /// that the manager is down is not newer.
+    func reportStartFailure(_ id: UUID, reason: TunnelError, of attempt: UInt64?) {
+        guard attempts[id] == attempt, statuses[id] == .disconnected, focus == id,
               published?.manager == id, published?.status == .disconnected else { return }
         note(.failed(reason))
         var snapshot = composed(.disconnected)
         snapshot.phase = .failed(reason, blockedByPolicy: false, needsSecrets: reason == .secretsUnavailable)
         hub.publish(snapshot)
+    }
+
+    /// A start, stop or remove of this tunnel has arrived: a reason still being looked up belongs to the attempt before it.
+    func endAttempt(ofProfile id: UUID) {
+        for (manager, profile) in profileIDs where profile == id {
+            attempts[manager, default: 0] &+= 1
+        }
     }
 
     /// Keeps one more event for the Log, dropping the oldest beyond the bound.
