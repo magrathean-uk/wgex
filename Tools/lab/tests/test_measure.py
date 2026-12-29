@@ -2,7 +2,9 @@
 """The judges of the peer-loss and restart-up commands. A run that did not really cut the path, or whose figures are
 blank, must fail instead of producing numbers (L3, L5, L7, L9). Never a VM: guest output is replayed text."""
 import importlib.util
+import itertools
 from pathlib import Path
+import re
 import unittest
 
 spec = importlib.util.spec_from_file_location("measure", Path(__file__).resolve().parents[1] / "measure.py")
@@ -216,8 +218,10 @@ class RestartTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_every_combination_appears_once(self):
         plan = M.plan()
-        self.assertEqual(len(plan), 24)
-        self.assertEqual(len(set(plan)), 24)
+        command = re.compile(r"just lab peerloss run --profile (\S+) --kill-switch (\S+) --traffic (\S+) --block (\S+)")
+        parsed = [command.fullmatch(line).groups() for line in plan]
+        every = itertools.product(("split", "full"), ("off", "on"), ("idle", "traffic"), ("out", "in", "both"))
+        self.assertEqual(sorted(parsed), sorted(every))
         self.assertEqual([("--kill-switch off" in line) for line in plan[:12]], [True] * 12, "grouped by the saved kill switch")
 
 
