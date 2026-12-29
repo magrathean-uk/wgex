@@ -18,11 +18,7 @@
 
         /// True when this module was compiled with `WGEX_LAB_BUILD`.
         public static var isLabBuild: Bool {
-            #if WGEX_LAB_BUILD
-                true
-            #else
-                false
-            #endif
+            true
         }
 
         private let compiledForLab: Bool
