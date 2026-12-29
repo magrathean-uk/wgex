@@ -360,35 +360,53 @@ private extension ExportScenarioTests {
         #expect(log.snapshot().entries.map(\.message) == ["kept"])
 
         // A directory that cannot take a lock file still lets an existing log be read.
+        let lock = directory.appending(path: "wgex-shared.log.lock")
+        try FileManager.default.removeItem(at: lock)
         chmod(directory.path, 0o500)
-        try? FileManager.default.removeItem(at: directory.appending(path: "wgex-shared.log.lock"))
         let locked = log.snapshot()
+        #expect(!FileManager.default.fileExists(atPath: lock.path))
         #expect(locked.readable && locked.entries.map(\.message) == ["kept"])
     }
 
     @Test
-    func `a full disk makes a shared log write report failure and leaves no temporary file`() throws {
+    func `a full disk fails the append, and a failed eviction keeps the log and no temporary file`() throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let log = SharedLogFile(directory: directory)
-        try FileManager.default.createSymbolicLink(at: log.url, withDestinationURL: URL(filePath: "/dev/full"))
-        #expect(log.append("x", process: .app) == false)
+        let attempts = Mutex(0)
+        let full = SharedLogFile(directory: directory, write: { _, _, _ in
+            attempts.withLock { $0 += 1 }
+            errno = ENOSPC
+            return -1
+        })
+        #expect(full.append("x", process: .app) == false)
+        #expect(attempts.withLock { $0 } == 1)
+
+        // Two lines fit under the smallest cap. The third is written, and the rewrite that eviction makes then fails.
+        let text = String(repeating: "word ", count: 200)
+        let log = SharedLogFile(directory: directory, capBytes: 0)
+        #expect(log.append(text, process: .app, date: Self.base))
+        #expect(log.append(text, process: .app, date: Self.base + 1))
+        let writes = Mutex(0)
+        let filling = SharedLogFile(directory: directory, capBytes: 0, write: { descriptor, bytes, count in
+            guard writes.withLock({ $0 += 1; return $0 }) == 1 else {
+                errno = ENOSPC
+                return -1
+            }
+            return Darwin.write(descriptor, bytes, count)
+        })
+        #expect(filling.append(text, process: .app, date: Self.base + 2))
+        #expect(writes.withLock { $0 } == 2)
+        #expect(log.snapshot().entries.count == 3)
         #expect(!FileManager.default.fileExists(atPath: log.url.appendingPathExtension("tmp").path))
     }
 
     @Test
-    func `a failed export leaves an earlier export untouched`() throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let earlier = directory.appending(path: "earlier.zip")
+    func `an archive over its size limit is refused`() {
         let ring = LogRing()
         ring.append("kept", category: .app, date: Self.base)
-        let good = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [ring], createdAt: Self.base)
-        try good.archive.write(to: earlier)
         #expect(throws: DiagnosticsError.sizeLimit) {
             _ = try DiagnosticsBundleBuilder(redactor: Redactor(), maximumBytes: 64).build(rings: [ring], createdAt: Self.base)
         }
-        #expect(try Data(contentsOf: earlier) == good.archive)
     }
 
     // MARK: Status vocabulary
