@@ -312,8 +312,8 @@ def plan(case, out):
     labels = dict(failconnect="bring up the failing profile until it fails, then down", restart="kill and restart the daemon (launchctl kickstart -k)",
                   churn="up/down cycles until more than %d status lines were produced" % RING_CAPACITY,
                   oversize="load a firewall ruleset over 1 MiB into the product anchor so the pf section is unreadable")
-    steps += [labels[s] for s in spec["steps"]]
     steps.append(f"destination: {spec['dest']} (old export seeded, state read back)")
+    steps += [labels[s] for s in spec["steps"]]
     if spec["archive"]:
         steps.append("export through Help > Export Diagnostics... (the app's sheet and save panel): " + spec["archive"])
     if spec["log"]:

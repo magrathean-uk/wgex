@@ -265,7 +265,14 @@ guard and say why in the refusal.
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
   no lab key to compare against fails. `redaction-setup` cannot be made from
-  outside the product and fails by name. `--dry-run` prints the plan only.
+  outside the product and fails by name. `--dry-run` prints the plan only. The
+  oversize ruleset and the destination carry a token of the run that set them up.
+  Only that run removes them, or for the ruleset a timer after 15 minutes when the
+  host is gone; rules or images that were there before, or came later, stay. A
+  clean-up that fails is a FAIL line and the run exits 1. A destination left by a
+  run that lost its host is refused by the next one before its other steps. The
+  refusal names the token; `just lab clean script diag.sh dest release TOKEN`
+  removes what that run left.
 
 ### Procedures: one list
 
