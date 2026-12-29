@@ -66,12 +66,16 @@ public actor SystemRouteSocket: RouteMessageExchanging {
             let deadline = ContinuousClock.now.advanced(by: .seconds(2))
             while ContinuousClock.now < deadline {
                 try Task.checkCancellation()
-                if let bytes = try operations.read(fd), let reply = try? RouteMessageCodec.parse(bytes),
+                guard let bytes = try operations.read(fd) else {
+                    try await ContinuousClock().sleep(for: .milliseconds(10)); continue
+                }
+                if let reply = try? RouteMessageCodec.parse(bytes),
                    RouteMessageCodec.isReply(reply, operation: operation, sequence: expected.sequence, pid: expected.pid)
                 {
                     return reply
                 }
-                try await ContinuousClock().sleep(for: .milliseconds(10))
+                // Someone else's message, and the reply may be queued behind it: read on, letting other work on the actor run.
+                await Task.yield()
             }
             throw DaemonFailure.portTimedOut
         #else
