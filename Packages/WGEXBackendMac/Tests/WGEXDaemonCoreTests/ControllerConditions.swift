@@ -20,6 +20,19 @@ private struct ControllerConditionsTests {
         try await waitForCondition { polls.withLock { $0 += 1; return $0 > 50 } }
         #expect(polls.withLock { $0 } == 51)
     }
+
+    @Test func `a cancelled wait ends and opens the gate deferred around it`() async throws {
+        let gate = StepGate(point: .createEngine)
+        let parked = Task { try await gate.adapterCall(.createEngine, generation: Generation(rawValue: 1)) }
+        await gate.wait()
+        let waiter = Task {
+            defer { gate.releaseOnExit() }
+            try await waitForCondition { false }
+        }
+        waiter.cancel()
+        await #expect(throws: CancellationError.self) { try await waiter.value }
+        try await parked.value
+    }
 }
 
 package struct ControllerRecoveryObservation: Sendable {

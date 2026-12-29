@@ -60,6 +60,7 @@ private struct UninstallFenceTests {
         let harness = try ControllerHarness(portsTransform: { $0.gatingPolicy(read) })
         try await harness.install()
         read.arm()
+        defer { read.release() }
         let settings = Task {
             await harness.controller.handle(.setGlobalSettings(Self.lockdown), context: Self.context(harness), secrets: nil)
         }
@@ -67,10 +68,7 @@ private struct UninstallFenceTests {
         #expect(harness.journal.snapshot().settings.lockdown && harness.journal.snapshot().pfToken != nil)
         let mark = harness.trace.calls.count
         let uninstall = Task { try await harness.controller.uninstall(purgeState: false) }
-        while await !harness.controller.uninstallFenced {
-            await Task.yield()
-        }
-        try #require(await harness.controller.uninstallFenced)
+        try await waitForCondition { await harness.controller.uninstallFenced }
         for _ in 0 ..< 200 {
             await Task.yield()
         }

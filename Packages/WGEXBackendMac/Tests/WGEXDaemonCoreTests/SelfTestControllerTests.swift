@@ -426,9 +426,10 @@ private extension SelfTestControllerTests {
     func `a hung statistics read is abandoned after its limit, so the test goes on and the next one is not refused`() async throws {
         let rig = try await trial(handshake: true)
         let gate = BlockingGate()
+        defer { gate.open() }
         await rig.harness.ports.engine?.hangStatistics(gate)
         let task = Task { try await ask(rig, seconds: 60) }
-        while gate.waiters == 0 { await Task.yield() }
+        try await waitForCondition { gate.waiters > 0 }
         _ = await rig.harness.clock.sleeps.first { $0 == .seconds(3) } // The read's own limit, on the controller's clock.
         rig.harness.clock.advance(.seconds(3))
         _ = await rig.harness.clock.sleeps.first { $0 == .seconds(5) } // The unreadable pass is skipped; the runner retries.

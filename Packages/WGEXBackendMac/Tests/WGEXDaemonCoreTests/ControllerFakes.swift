@@ -596,4 +596,9 @@ package actor StepGate: DaemonStepObserving {
     package func release() {
         parking.release()
     }
+
+    /// `release()` for a `defer`, which cannot await: a test that leaves early, cancelled or not, parks nothing for good.
+    package nonisolated func releaseOnExit() {
+        parking.release()
+    }
 }
