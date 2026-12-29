@@ -223,7 +223,10 @@ public struct WGEXCLICore: Sendable {
         return text + (uninstall.map(uninstallText) ?? "")
     }
 
-    private func failure(_ error: any Error, json: Bool, includeCutoverRecovery: Bool = false) async -> CLIResult {
+    private func failure(_ thrown: any Error, json: Bool, includeCutoverRecovery: Bool = false) async -> CLIResult {
+        // Startup outlasted every read of `observe`: a further one would only wait at the same fence.
+        let exhausted = thrown is CLIObservationExhausted
+        let error: any Error = exhausted ? DaemonError.recovering : thrown
         let category = CLIErrorCategory.resolve(error)
         var fields: [String: Any] = [:]
         var text = Self.explain(error, as: category.name, in: &fields)
@@ -231,7 +234,7 @@ public struct WGEXCLICore: Sendable {
             let message = "No answer from the underlay resolver; check the network connection and retry."
             fields["message"] = message; text += ": " + message
         }
-        if (error as? DaemonError) == .recovering, case let .status(reported) = try? await client.request(.status) {
+        if !exhausted, (error as? DaemonError) == .recovering, case let .status(reported) = try? await client.request(.status) {
             let status = reported.claimable(at: client.clock.now())
             fields["protection"] = Self.protection(status.protection)
             text += ": protection=" + Self.protection(status.protection)
@@ -403,20 +406,6 @@ extension WGEXCLICore {
         default: return usage(json: json)
         }
         return try await renderStatus(observe(), json: json, showsTrial: true)
-    }
-
-    /// Attempts a status read may take while startup restores the policy: the daemon holds each one up to 3 s, then answers
-    /// `recovering`, so the CLI reaches the run's first publication (DEC-011) or reports recovery within about 12 s.
-    private static let startupAttempts = 4
-
-    /// The status with its telemetry, read again while the daemon answers `recovering` at startup.
-    internal func observe() async throws -> StatusTelemetry {
-        var attempt = 1
-        while true {
-            do { return try await client.statusTelemetry() } catch DaemonError.recovering where attempt < Self.startupAttempts {
-                attempt += 1
-            }
-        }
     }
 
     /// Every field of `wgex status --json`; the old fields keep their meaning and the telemetry sits beside them (M03-T01).
