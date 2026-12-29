@@ -8121,6 +8121,10 @@ else:
 import json, os, pathlib, plistlib, sys
 with (pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "xcodebuild-calls").open("a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
+status = json.loads((pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "control.json").read_text()).get("build", 0)
+if status:
+    print("** BUILD FAILED **")
+    sys.exit(status)
 print("** BUILD SUCCEEDED **")
 # Like Xcode, leave the product with the expanded engine revision that build.sh asserts (unless a test staged its own).
 args = sys.argv[1:]
@@ -8286,6 +8290,22 @@ if args[0] == "archive":
         (call,) = self.calls("xcodebuild-calls")
         self.assertIn("generic/platform=iOS Simulator", call)
         self.assertEqual(self.forbidden_in_simulator_build(call), [])
+
+    def test_tv_build_never_asks_for_simulator_runtimes(self):
+        """The generic destination needs no installed runtime, so a slow or failing simctl can neither delay nor mislabel the
+        build: xcodebuild runs once, xcrun never, and the status is xcodebuild's own."""
+        for status in (0, 65):
+            with self.subTest(xcodebuild_status=status):
+                (self.work / "xcodebuild-calls").unlink(missing_ok=True)
+                self.control({"build": status})
+                result = self.run_script("Config/Scripts/build.sh", "tv")
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                (call,) = self.calls("xcodebuild-calls")
+                pairs = {call[index]: call[index + 1] for index in range(len(call) - 1) if call[index].startswith("-")}
+                self.assertEqual((call[0], pairs["-scheme"], pairs["-destination"]),
+                                 ("build", "WGEX-TV", "generic/platform=tvOS Simulator"))
+                self.assertEqual(self.calls("xcrun-calls"), [])
+                self.assertNotIn("runtime", result.stdout + result.stderr)
 
     def test_device_build_refusals_build_nothing(self):
         cases = (
