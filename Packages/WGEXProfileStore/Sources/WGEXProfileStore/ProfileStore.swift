@@ -130,13 +130,18 @@ public actor ProfileStore {
 
     /// Replaces the stored document with its migrated form once that reads back. A write that the system refuses, on a full disk for
     /// one, does not make a tunnel unreadable that was read without fault: while the steps changed only the version, the file stays
-    /// as it is and a later load tries again.
+    /// as it is and a later load tries again. The same holds for a rewrite over `maximumProfileBytes`, which no later load would
+    /// accept: the encoder writes every field, also those an older document leaves out, so the rewrite can outgrow the limit.
     private func publishMigrated(_ document: ProfileDocument, from original: ProfileDocument, to url: URL) throws {
+        let data = try document.encoded()
+        guard data.count <= Self.maximumProfileBytes else {
+            guard document.profile == original.profile else { throw ProfileStoreError.invalidDocument }
+            return
+        }
         do {
-            try atomicWrite(document.encoded(), to: url) { candidate in
+            try atomicWrite(data, to: url) { candidate in
                 try self.hook?(.beforeMigrationReadBack, candidate)
-                let readBack = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: candidate))
-                guard readBack == document else { throw ProfileStoreError.invalidDocument }
+                guard try self.readDocument(candidate) == document else { throw ProfileStoreError.invalidDocument }
             }
         } catch ProfileStoreError.system where document.profile == original.profile {
             // The next load migrates it again.
