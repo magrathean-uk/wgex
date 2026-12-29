@@ -14,8 +14,10 @@
             try SecretText(bytes: SecretBytes(zeroedCount: count))
         }
 
-        /// Copies the archive to a new path. Whatever is already there may be anyone's, so it is never replaced.
-        private func keep(_ archive: URL, at path: String) throws {
+        /// `WGEX_T08_KEEP_ARCHIVE` keeps a copy of the archive to look at: a path where nothing exists yet. Whatever is already
+        /// there may be anyone's, so it is never replaced; the test fails instead.
+        private func keepIfAsked(_ archive: URL, environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+            guard let path = environment["WGEX_T08_KEEP_ARCHIVE"] else { return }
             try FileManager.default.copyItem(atPath: archive.path, toPath: path)
         }
 
@@ -27,12 +29,12 @@
             let archive = root.appendingPathComponent("archive.zip"), file = root.appendingPathComponent("file.txt")
             try Data("archive".utf8).write(to: archive)
             for existing in [file, inside] { try Data("mine".utf8).write(to: existing) }
-            #expect(throws: CocoaError.self) { try keep(archive, at: file.path) }
-            #expect(throws: CocoaError.self) { try keep(archive, at: folder.path) }
+            #expect(throws: CocoaError.self) { try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": file.path]) }
+            #expect(throws: CocoaError.self) { try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": folder.path]) }
             #expect(try Data(contentsOf: file) == Data("mine".utf8))
             #expect(try Data(contentsOf: inside) == Data("mine".utf8))
             let new = root.appendingPathComponent("new.zip")
-            try keep(archive, at: new.path)
+            try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": new.path])
             #expect(try Data(contentsOf: new) == Data("archive".utf8))
         }
 
@@ -90,10 +92,7 @@
             // Fake profiles only: zeroed text stands in for configurations, so no key material exists here.
             let names = ["Home", "Work/Phone", huge, "Home", String(repeating: "L", count: 400)]
             try await TunnelArchive.write(names: names, to: destination) { _ in try zeroText(32) }
-            // Optional, to look at the archive afterwards: a path where nothing exists yet. The test fails on any other.
-            if let kept = ProcessInfo.processInfo.environment["WGEX_T08_KEEP_ARCHIVE"] {
-                try keep(destination, at: kept)
-            }
+            try keepIfAsked(destination)
             func run(_ tool: String, _ arguments: [String]) throws -> (Int32, String) {
                 let process = Process(), pipe = Pipe()
                 process.executableURL = URL(fileURLWithPath: tool); process.arguments = arguments
