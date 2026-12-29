@@ -103,7 +103,7 @@ int32_t      wgex_down(wgex_handle h);
 /* Idempotent; see the callback rule above. */
 int32_t      wgex_destroy(wgex_handle h);
 /* Returns at once; rebinds in the background (BindUpdate up to 10 x 500 ms, then keepalives),
-   cancelling a previous attempt. A wgex_force_handshake called meanwhile runs after the rebind.
+   replacing a previous attempt, which then reports nothing. A wgex_force_handshake called meanwhile runs after the rebind.
    The outcome arrives as an engine event "socketsBumped". */
 int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6);
 /* Only {"kind":"udp"} until phase 6 (udp -> udp rebinds on the same port); else WGEX_EINVAL. */
