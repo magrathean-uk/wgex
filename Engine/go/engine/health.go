@@ -108,15 +108,19 @@ func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // SendAttempts is counted per destination endpoint, so when a peer's
 // endpoint changes only the attempt baseline is rebased to the new endpoint's
 // counter: endpointChanged is emitted, and the change is neither rx, recovery
-// nor a new peer (txSince and the window count stay). A peer seen for the
-// first time, or whose tx_bytes or rx_bytes went backwards (it was replaced
-// by a full configuration), starts a new baseline. Its counters all
-// accrued since the previous sample, so a handshake newer than that sample is
-// reported, rx > 0 counts as rx, and tx > 0 with rx == 0 starts a
-// txWithoutRx window.
+// nor a new peer (txSince and the window count stay). Where tx_bytes of a peer
+// grew, sends to its destination succeeded, and the attempts there say nothing
+// about another peer that shares it. A peer seen for the first time, or whose
+// tx_bytes or rx_bytes went backwards (it was replaced by a full
+// configuration), starts a new baseline. Its own counters all accrued since the
+// previous sample, so a handshake newer than that sample is reported, rx > 0
+// counts as rx, and tx > 0 with rx == 0 starts a txWithoutRx window. The
+// attempts are the destination's, not the peer's: they count only if the latest
+// one is newer than the previous sample.
 func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind, any)) {
 	seen := make(map[[32]byte]bool, len(st.Peers))
 	anyRx := false
+	delivered := h.deliveredEndpoints(st)
 	for _, p := range st.Peers {
 		seen[p.PublicKey] = true
 		hs := p.lastHandshake()
@@ -131,7 +135,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 			switch {
 			case p.RxBytes > 0:
 				anyRx = true
-			case p.TxBytes > 0 || p.SendAttempts > 0:
+			case p.TxBytes > 0 || (p.SendAttempts > 0 && p.SendLast.After(h.lastSeen) && !delivered[p.Endpoint]):
 				nph.txSince = now
 			}
 			continue
@@ -145,6 +149,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		// counter below the baseline (its table entry was evicted and
 		// restarted) counts as intent if it is above zero.
 		attGrew := p.SendAttempts > ph.att || (p.SendAttempts < ph.att && p.SendAttempts > 0)
+		attGrew = attGrew && !delivered[p.Endpoint]
 		if p.Endpoint != "" && p.Endpoint != ph.endpoint {
 			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key, Endpoint: p.Endpoint})
 			attGrew = false
@@ -177,6 +182,19 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 	h.lastSeen = now
 }
 
+// deliveredEndpoints is the destinations some peer's tx_bytes grew for since
+// the previous sample.
+func (h *healthTracker) deliveredEndpoints(st uapiState) map[string]bool {
+	delivered := make(map[string]bool)
+	for _, p := range st.Peers {
+		ph, ok := h.peers[p.PublicKey]
+		if p.Endpoint != "" && ((!ok && p.TxBytes > 0) || (ok && p.TxBytes > ph.tx)) {
+			delivered[p.Endpoint] = true
+		}
+	}
+	return delivered
+}
+
 // attachSendStats copies the bind's per-endpoint send counters onto each peer
 // (matched by its endpoint).
 func attachSendStats(st *uapiState, b *transport.SwitchBind) {
@@ -184,6 +202,7 @@ func attachSendStats(st *uapiState, b *transport.SwitchBind) {
 		if ap, err := netip.ParseAddrPort(st.Peers[i].Endpoint); err == nil {
 			ss := b.SendStatsFor(ap)
 			st.Peers[i].SendAttempts, st.Peers[i].SendFailStreak = ss.Attempts, ss.FailStreak
+			st.Peers[i].SendLast = ss.Last
 		}
 	}
 }
