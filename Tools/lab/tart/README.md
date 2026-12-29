@@ -145,8 +145,11 @@ a blank figure.
   restart-to-up delay: CLI = `wgex up` accepted, app = the window's action button
   (`wgex.main.action`; `wgex.main.connectionCommand` is a menu command that is
   not in the window; pressed through the in-guest accessibility helper only while
-  the tunnel is idle) moved the tunnel out of idle. It also
-  records when the tunnel becomes `active`, and every attempt's rc and message.
+  the tunnel is idle) moved the tunnel out of idle. An app trial counts only when
+  the helper reported a delivered press (`rc=0 ... path=element`) before that; a
+  tunnel that leaves idle earlier is a failed trial that names the last press
+  report. It also records when the tunnel becomes `active`, and every attempt's rc
+  and message.
   The app surface first selects the tunnel under test itself: it reads the window
   title (`NAME` or `NAME – status`), and when that is another tunnel it presses the
   sidebar rows' arrow keys (up once per row, then down to the wanted one) and reads

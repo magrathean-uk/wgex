@@ -165,17 +165,23 @@ def _figures(text, flush_failed):
 
 
 def restart(surface, trial, text):
-    """One restart-up trial. Guest lines: `restart T`, `attempt T rc=N msg`, `up T`, `active T` or `FAIL reason`."""
-    stamps, attempts = {}, []
+    """One restart-up trial. Guest lines: `restart T`, `attempt T rc=N msg`, `up T`, `active T` or `FAIL reason`.
+    An app trial counts only when a press was reported as delivered (`rc=0 ... path=element`) before the `up` line."""
+    stamps, attempts, pressed, unpressed = {}, [], False, False
     reason = next((line[5:] for line in text.splitlines() if line.startswith("FAIL ")), None)
     for line in text.splitlines():
         parts = line.split(" ", 2)
         if parts[0] in ("restart", "up", "active") and len(parts) > 1:
             stamps[parts[0]] = float(parts[1])
+            unpressed = unpressed or (parts[0] == "up" and not pressed)
         elif parts[0] == "attempt" and len(parts) == 3:
             attempts.append(parts[2])
+            words = parts[2].split()
+            pressed = pressed or (words[:1] == ["rc=0"] and "path=element" in words)
     if reason is None and not all(k in stamps for k in ("restart", "up", "active")):
         reason = "the trial did not report restart, up and active times"
+    if reason is None and surface == "app" and unpressed:
+        reason = f"the tunnel left idle before a delivered Connect press; last attempt {attempts[-1] if attempts else 'none'}"
     if reason:
         return f"trial {trial} {surface}: FAIL {reason}", True
     first, last = (attempts[0], attempts[-1]) if attempts else ("none", "none")

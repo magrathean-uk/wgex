@@ -4,6 +4,8 @@
 # print what happened with guest-clock stamps. measure.py turns the lines into the delay. Run with guard.sh in front (stdin).
 #   trial cli|app PROFILE-NAME TIMEOUT-SECONDS
 # Lines: selected NAME | restart T | attempt T rc=N message | up T (request accepted / the tunnel left idle) | active T | FAIL reason
+# On the app surface `up` also needs a press that the helper reported as delivered (rc=0 path=element): a tunnel that leaves
+# idle before one was not started by the button, so the trial fails and names the last press report.
 # The app surface selects the tunnel under test itself (sidebar row by arrow keys, then the window title is read back):
 # the Connect button acts on whichever tunnel is selected, so a wrong selection would measure another tunnel.
 set -euo pipefail
@@ -16,6 +18,11 @@ gui="$HOME/lab/gui"
 label="$(basename /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist .plist)"
 first_line() {
   local text="${1%%$'\n'*}"
+  printf '%s' "${text:0:120}"
+}
+# The button helper's report on one line: it prints `pressedAt=T` before `path=element`, so the first line alone would lose the path.
+one_line() {
+  local text="${1//$'\n'/ }"
   printf '%s' "${text:0:120}"
 }
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
@@ -101,7 +108,7 @@ start="$(now)"
 printf 'restart %s\n' "$start"
 sudo -n /bin/launchctl kickstart -k "system/$label"
 deadline="$(perl -e 'printf "%.3f", $ARGV[0] + $ARGV[1]' "$start" "$timeout")"
-up=0
+up=0 pressed=0 report=none
 while awk -v n="$(now)" -v d="$deadline" 'BEGIN { exit !(n < d) }'; do
   pid="$(pgrep -o -x WGEXDaemon || true)"
   if [[ -z "$pid" || "$pid" == "$before" ]]; then # the old daemon is still the one answering; not a restart yet
@@ -120,12 +127,18 @@ while awk -v n="$(now)" -v d="$deadline" 'BEGIN { exit !(n < d) }'; do
     elif [[ -z "$current" ]]; then
       printf 'attempt %s rc=1 status not answering yet\n' "$(now)"
     elif [[ "$current" != idle ]]; then
+      ((pressed == 1)) || {
+        echo "FAIL the tunnel left idle ($current) before a delivered Connect press; last press report: $report"
+        exit 0
+      }
       printf 'up %s\n' "$(now)"
       up=1
     else
       # Press only while the tunnel is idle: a second press on a connecting tunnel would disconnect it.
       out="$(bash "$gui/asu.sh" osascript "$gui/ax-action.applescript" WGEX 1 wgex.main.action press-only AXButton 2>&1)" && rc=0 || rc=$?
-      printf 'attempt %s rc=%s %s\n' "$(now)" "$rc" "$(first_line "$out")"
+      report="rc=$rc $(one_line "$out")"
+      printf 'attempt %s %s\n' "$(now)" "$report"
+      if [[ "$rc" == 0 && " $report " == *' path=element '* ]]; then pressed=1; fi
     fi
   elif [[ "$current" == active ]]; then
     printf 'active %s\n' "$(now)"
