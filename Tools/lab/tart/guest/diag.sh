@@ -3,7 +3,7 @@
 # Diagnostics scenarios, guest side (just lab diag). It prepares, observes and cleans; diag.py judges. Run with guard.sh in
 # front (stdin). Every output line is `key: value` (the record) or FAIL text; no key material is ever printed.
 #   preflight NAME             profile saved, tunnel idle, daemon answering, lab keys present (a count)
-#   failconnect NAME SECONDS   up the profile until it fails (or the time is out), then down
+#   failconnect NAME SECONDS   up the profile until it fails, then down; an error unless the failure and the stop were both seen
 #   restart                    wait past the plist's throttle, launchctl kickstart -k, wait for a new daemon that answers a status request
 #   churn NAME TARGET SECONDS  up/down cycles until TARGET daemon status lines were logged since the start
 #   oversize on|off TOKEN      a firewall ruleset over 1 MiB in the product's anchor (tunnel idle only) | flush it
@@ -98,8 +98,12 @@ case "${1:?action required}" in
       sleep 1
     done
     "$cli" down >/dev/null 2>&1 || true
-    wait_idle || echo 'FAIL the tunnel did not stop after the failed connect'
+    stopped=1
+    wait_idle || stopped=0
     echo "connect-result: $result"
+    # The record keeps one result, so a later step would hide this one: a failed setup ends the case here.
+    ((stopped)) || fail 'the tunnel did not stop after the connect'
+    [[ "$result" == failed ]] || fail "the connect was not seen to fail within $limit s"
     ;;
   restart)
     label="$(basename /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist .plist)"
