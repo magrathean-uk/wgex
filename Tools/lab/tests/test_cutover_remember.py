@@ -115,6 +115,12 @@ class ReplayTests(unittest.TestCase):
 
     def test_records_already_in_the_checkpoint_are_skipped(self):
         stale = json.dumps({"durable": True, "removed": [], "sequence": CHECKPOINT_SEQUENCE, "set": {"pfToken": "1"}}, sort_keys=True).encode()
+        alone = self.replay(log_bytes([stale]))
+        self.assertEqual(alone.returncode, 0, alone.stderr)
+        document = json.loads(alone.stdout)
+        # Alone, so that no newer record can write over a stale one that was applied.
+        self.assertTrue(document["journalSequence"] == CHECKPOINT_SEQUENCE and "pfToken" not in document,
+                        "the stale record was applied (values not shown)")
         result = self.replay(log_bytes([stale] + records()))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["pfToken"] == EXPECTED["pfToken"], "the stale record was applied (values not shown)")
