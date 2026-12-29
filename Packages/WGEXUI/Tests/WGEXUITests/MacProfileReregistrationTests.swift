@@ -194,32 +194,37 @@
             let store = ProfileStore(container: root, admitsIncomplete: true)
             let secrets = InMemorySecretStore()
             let parsed = try EditorFixtures.parsed()
-            let complete = try await MacProfileRepository(container: root, store: store, secrets: secrets)
-                .save(parsed.profile, secrets: parsed.secrets, previous: nil)
-            var routeless = try EditorFixtures.profile()
+            let saving = MacProfileRepository(container: root, store: store, secrets: secrets)
+            let complete = try await saving.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            // As an earlier version left it: saved with its keys, its routes empty by today's rules.
+            let second = try EditorFixtures.parsed()
+            var routeless = try await saving.save(second.profile, secrets: second.secrets, previous: nil)
             for index in routeless.peers.indices {
                 routeless.peers[index].allowedIPs = []
             }
             try await store.save(routeless)
             #expect(!routeless.peers.isEmpty && !routeless.isComplete)
+            #expect(try await Self.keyCount(secrets, [complete, routeless]) == 2)
 
+            var refuses = true
             var removed: [UUID] = []
             var purged: [Bool] = []
             let repository = MacProfileRepository(
                 container: root, store: store, secrets: secrets,
-                removeProfile: { id, purge in removed.append(id); purged.append(purge) },
+                removeProfile: { id, purge in
+                    removed.append(id); purged.append(purge)
+                    if refuses { throw TunnelError.busy }
+                },
             )
+            // A service that refuses is asked again on the next connection.
             try await repository.registerMissing { _ in false }
             #expect(removed == [routeless.id])
-            #expect(purged == [false], "the keys stay")
+            refuses = false
+            try await repository.registerMissing { _ in false }
+            #expect(removed == [routeless.id, routeless.id])
+            #expect(purged == [false, false], "the keys stay")
             #expect(try await Set(store.list().map(\.id)) == [complete.id, routeless.id])
-
-            // A service that refuses now is asked again on the next connection.
-            let refusing = MacProfileRepository(
-                container: root, store: store, secrets: secrets,
-                removeProfile: { _, _ in throw TunnelError.busy },
-            )
-            try await refusing.registerMissing { _ in false }
+            #expect(try await Self.keyCount(secrets, [complete, routeless]) == 2)
         }
 
         /// M04-T34 review: a verified reconnect during a save dropped the pass, and the lost tunnels stayed missing until
