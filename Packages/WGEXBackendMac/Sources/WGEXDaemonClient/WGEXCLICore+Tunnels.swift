@@ -118,7 +118,7 @@ internal extension WGEXCLICore {
             ]
         }
         let fields: [String: Any] = ["tunnels": rows, "daemonReachable": status != nil, "unreadable": reading.unreadable]
-        var text = ordered.isEmpty ? "no tunnels\n" : Self.table(rows)
+        var text = ordered.isEmpty ? "no tunnels\n" : Self.table(rows, measured: status != nil)
         if status == nil { text += "daemon unavailable: states are unknown\n" }
         if reading.unreadable > 0 { text += "\(reading.unreadable) saved tunnel(s) cannot be read here; open WGEX\n" }
         return render(fields, json: json, text: text)
@@ -134,11 +134,13 @@ internal extension WGEXCLICore {
         }
     }
 
-    private static func table(_ rows: [[String: Any]]) -> String {
+    /// Without an answer from the service (`measured` false) nothing is known about on-demand, so no row says `off`.
+    private static func table(_ rows: [[String: Any]], measured: Bool) -> String {
         func cells(_ row: [String: Any]) -> [String] {
             [
                 CLIText.plain(row["name"] as? String ?? ""), row["id"] as? String ?? "", row["state"] as? String ?? "",
-                (row["killSwitch"] as? Bool) == true ? "on" : "off", (row["onDemand"] as? Bool) == true ? "on" : "off",
+                (row["killSwitch"] as? Bool) == true ? "on" : "off",
+                measured ? ((row["onDemand"] as? Bool) == true ? "on" : "off") : "unknown",
             ]
         }
         let all = [["NAME", "UUID", "STATE", "KILL SWITCH", "ON-DEMAND"]] + rows.map(cells)

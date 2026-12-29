@@ -87,6 +87,28 @@ private struct CLITunnelCommandTests {
         await client.disconnect()
     }
 
+    @Test
+    func `list calls on-demand unknown while the service cannot answer`() async throws {
+        let (service, _, transport, client) = clientFixture()
+        let home = try Sample.tunnel("Home", id: service.id, killSwitch: true)
+        _ = try await client.connect()
+        await transport.override(.error(.disconnected))
+        let core = cli(tunnels: [home], client: client)
+
+        let text = await core.run(["list"])
+        let row = try #require(text.output.split(separator: "\n").dropFirst().first)
+        #expect(row.split(separator: " ").suffix(3) == ["unknown", "on", "unknown"])
+        let json = await core.run(["list", "--json"])
+        let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+        #expect(fields["daemonReachable"] as? Bool == false)
+
+        await transport.override(nil)
+        let answered = await core.run(["list"])
+        let measured = try #require(answered.output.split(separator: "\n").dropFirst().first)
+        #expect(measured.split(separator: " ").last == "off")
+        await client.disconnect()
+    }
+
     // MARK: the store is only read
 
     @Test
