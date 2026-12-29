@@ -18,6 +18,7 @@ class FinishUpdatePressTests(unittest.TestCase):
         runner, live = element.session(dump)
         live.open_settings = lambda keep_probing=None: "1"
         live.select_settings_tab = lambda window, tab, keep_probing=None: None
+        live.peer_handshake = lambda: dict(now=100, epochs=[])   # the read after the press is SlowTabTests' subject
         live.press_finish_update()
         return runner, live
 
@@ -87,6 +88,47 @@ class SlowTabTests(unittest.TestCase):
         for earlier, later in zip(starts, starts[1:]):
             self.assertLessEqual(later - earlier, GENERATOR_SECONDS)
         self.assertLessEqual(runner.monotonic() - starts[-1], GENERATOR_SECONDS, "the press itself lies inside a window")
+
+    def press_with_peer_clock(self):
+        """The slow press against a peer whose own clock is far from the guest's; returns the peer times of the start and of the
+        delivered press, and the recorded bound."""
+        runner, live, _ = self.slow_session()
+        delivered, real_run = [], runner.run
+        peer_clock = lambda: runner.clock + 5000.75
+
+        def run(argv, *args, **kw):
+            result = real_run(argv, *args, **kw)
+            if argv[:4] == ["just", "lab", "gui", "press"]:
+                delivered.append(peer_clock())
+            return result
+
+        runner.run = run
+        live.peer = lambda *args, **kw: f"{int(peer_clock())}\nsynthetic-peer {int(peer_clock())}\n".encode()
+        began = peer_clock()
+        _, since = live.press_finish_update()
+        self.assertEqual(len(delivered), 1)
+        self.assertGreater(delivered[0] - began, 40, "the fixture really is as slow as M5.3-07 was")
+        return began, delivered[0], since
+
+    def test_only_a_handshake_clearly_after_the_delivered_press_counts(self):
+        began, delivered, since = self.press_with_peer_clock()
+        after = LIVE.VERDICT.UPDATE.handshake_after
+        self.assertGreaterEqual(since, int(delivered), "the bound is not older than the press")
+        for name, epoch, counts in (("during the navigation", int(began) + 20, False),
+                                    ("in the second of the bound, before or after the press", since, False),
+                                    ("in the next second", since + 1, True), ("clearly later", since + 25, True)):
+            with self.subTest(name):
+                self.assertIs(after(since, dict(now=since + 30, epochs=[epoch])), counts)
+
+    def test_a_missing_peer_clock_sample_gives_no_credit(self):
+        _, live, _ = self.slow_session()
+        live.peer = lambda *args, **kw: b""
+        _, since = live.press_finish_update()
+        self.assertIsNone(since)
+        after = LIVE.VERDICT.UPDATE.handshake_after
+        self.assertFalse(after(since, dict(now=170, epochs=[165])))
+        self.assertFalse(after(145, None))
+        self.assertFalse(after(145, dict(now=None, epochs=[165])))
 
     def test_without_the_hook_the_same_slow_path_does_leave_a_gap(self):
         runner, live, starts = self.slow_session()

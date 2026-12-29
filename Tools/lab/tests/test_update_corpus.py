@@ -597,7 +597,7 @@ class DriverTests(unittest.TestCase):
                 session.runner.value += step
                 keep_probing()
             calls.append("finish")
-            return session.guest_now()
+            return session.guest_now(), session.peer_handshake()["now"]
 
         def start_probe(state, role):
             session.window_number += 1
@@ -667,6 +667,7 @@ class DriverTests(unittest.TestCase):
         checks = V.row_checks("update", session.row_observation)
         self.assertTrue(all(check["met"] for check in checks), checks)
         self.assertIn("handoffProbedThroughout", [check["name"] for check in checks])
+        self.assertEqual(session.row_observation["update"]["peerSince"], 100, "the bound is the one taken with the press")
         self.assertTrue({"profilesAndKeysUnchanged", "oneBackgroundItem", "handshakeAfterHandoff"} <= {check["name"] for check in checks})
         self.assertTrue(session.cleanups)
 
