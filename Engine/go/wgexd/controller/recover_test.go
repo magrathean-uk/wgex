@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 	"github.com/magrathean-uk/wgex/engine/wgexd/journal"
 	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
 )
@@ -78,6 +79,26 @@ func TestRecoverRefusesUnprovedOwnership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+func TestRecoverRemovesAnOwnedResolverInAnUnclearState(t *testing.T) {
+	c, l, f, r, snap := recoveryFixture(t)
+	defer l.Close()
+	f.resolver = ports.ResolverIntent{Resource: r.Resolver.Resource}
+	f.resolverErr = contract.Failure{Code: contract.ProtectionUnknown}
+	if err := c.Recover(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if !containsOrder(calls(f), []string{"resolver:remove", "filter:remove", "journal:stopped"}) {
+		t.Fatal(calls(f))
+	}
+	// The same answer without the resource proves nothing.
+	c, other, f, _, snap := recoveryFixture(t)
+	defer other.Close()
+	f.resolver = ports.ResolverIntent{}
+	f.resolverErr = contract.Failure{Code: contract.ProtectionUnknown}
+	if !errors.Is(c.Recover(context.Background(), snap), ErrRecoveryOwnership) || containsOrder(calls(f), []string{"resolver:remove"}) {
+		t.Fatal("removed without proof", calls(f))
 	}
 }
 func TestRecoverInterruptedEngineAndStopped(t *testing.T) {

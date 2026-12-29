@@ -78,6 +78,10 @@ func (c *Lifecycle) Recover(ctx context.Context, snapshot journal.Checkpoint) er
 	var resolver, routes, engine bool
 	if r.ResolverAttempted {
 		got, e := c.ports.Resolver.Observe(work, r.Resolver.Resource)
+		if errors.Is(e, contract.Failure{Code: contract.ProtectionUnknown}) && got.Resource == r.Resolver.Resource {
+			// Ours, but half applied or changed by another program. It is about to be removed, so its state does not matter.
+			e = nil
+		}
 		if e == nil {
 			if got.Resource != r.Resolver.Resource {
 				return ErrRecoveryOwnership

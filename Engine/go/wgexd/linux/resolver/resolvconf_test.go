@@ -62,6 +62,40 @@ func TestResolvConfLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestResolvConfHalfAppliedIsOursAndCanBeRemoved(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "resolv.conf")
+	original := []byte("# Managed by WGEX\nnameserver 192.0.2.1\n")
+	res := resource("7", "link")
+	for _, content := range []string{string(original), "external change"} {
+		// Applying stopped after the ledger was written and before the file was, or something else wrote the file later.
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		ledger := &confLedger{record: &ResolvConfRecord{Resource: res, Original: original, Applied: []byte("applied"), Mode: 0644}}
+		r := NewResolvConf(path, ledger, func(context.Context, ports.Resource) (bool, error) { return true, nil })
+		got, err := r.Observe(ctx, res)
+		code(t, err, contract.ProtectionUnknown)
+		if got.Resource != res || got.DefaultRoute || len(got.Servers) != 0 {
+			t.Fatalf("observe: %+v", got)
+		}
+		err = r.Remove(ctx, res)
+		if content == string(original) {
+			if err != nil || ledger.record != nil {
+				t.Fatalf("a half-applied file was not cleaned up: %v", err)
+			}
+		} else {
+			code(t, err, contract.ProtectionUnknown)
+		}
+		if b, _ := os.ReadFile(path); string(b) != content {
+			t.Fatalf("file changed to %q", b)
+		}
+		// Another resource learns nothing.
+		if got, err = r.Observe(ctx, resource("8", "other")); err == nil || got.Resource != (ports.Resource{}) {
+			t.Fatalf("foreign resource: %+v %v", got, err)
+		}
+	}
+}
 func TestResolvConfRefusals(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
