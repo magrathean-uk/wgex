@@ -27,6 +27,9 @@ The scope file lists the 37 rows of `Tools/lab/scope-v2.txt`, each with one stat
 - `waived`: the owner decided not to require it for this commit. A `reason` is required.
 - `unavailable`: the row could not be run (no guest, no hardware, a kept gap). Evidence is missing, so the track is withheld.
 
+A device record must hold every step of the checklist in `Tools/device/template.json` exactly once and carry the format of that
+checklist. A missing, repeated or unknown step makes it faulty.
+
 Device waivers apply only to a step recorded as `not-available`: `{"waivers": [{"id": "iphone:C6", "reason": "no cellular SIM"}]}`.
 A failed step cannot be waived.
 
@@ -38,7 +41,7 @@ A failed step cannot be waived.
 - **pass**: everything stated passed.
 - **invalid**: the track's input is faulty. The command then exits 1. Faults are: an input that names a different commit, a row or
   step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
-  class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
+  class, a device record that does not hold the whole checklist or does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.

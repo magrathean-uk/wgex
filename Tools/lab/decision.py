@@ -21,9 +21,10 @@ A track's verdict is read off its inputs by fixed rules and decides nothing else
     invalid             an input is faulty (see below), so the track says nothing
 
 The exit status is 1 when an input is faulty: it names a different commit, a row or step has no status or an unknown one, a
-passed row's evidence cannot be read or does not show a pass, a device record does not say that its build came from a clean tree,
-a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
-owner sign-off line is printed empty and stays the owner's. Nothing is tagged, signed or published by this tool.
+passed row's evidence cannot be read or does not show a pass, a device record does not hold every step of the checklist
+(Tools/device/template.json) exactly once or does not say that its build came from a clean tree, a waiver has no reason or names
+nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The owner sign-off line is printed
+empty and stays the owner's. Nothing is tagged, signed or published by this tool.
 """
 import argparse
 import importlib.util
@@ -34,6 +35,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 SCOPE_ROWS = HERE / "scope-v2.txt"
+DEVICE_TEMPLATE = HERE.parent / "device" / "template.json"
 STATUSES = ("passed", "failed", "waived", "unavailable")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 OS = re.compile(r"2[67]")
@@ -195,8 +197,20 @@ def mac_track(commit, ledgers, scopes, ledger_os, scope_os, rows):
     return track
 
 
+def checklist_problems(record, template):
+    """Why the steps of a device record are not the checklist, each step exactly once ([] when they are)."""
+    if type(record.get("format")) is not int or record["format"] != template["format"]:  # true == 1 in Python
+        return [f"has format {record.get('format')!r}, but the checklist has format {template['format']}"]
+    expected, ids = [step["id"] for step in template["steps"]], [step.get("id") for step in record["steps"]]
+    found = (("lacks step(s)", [i for i in expected if i not in ids]),
+             ("repeats step(s)", [i for i in expected if ids.count(i) > 1]),
+             ("has step(s) that are not in the checklist:", [i for i in ids if i not in expected]))
+    return [f"{what} " + ", ".join(map(str, which)) for what, which in found if which]
+
+
 def mobile_track(commit, devices, waivers):
     track = Track("mobile")
+    template = json.loads(DEVICE_TEMPLATE.read_text())
     for family in ("iphone", "ipad"):
         record = devices.get(family)
         if record is None:
@@ -214,6 +228,7 @@ def mobile_track(commit, devices, waivers):
         if not isinstance(steps, list) or not steps:
             track.problems.append(f"{where} has no steps")
             continue
+        track.problems += [f"{where} {problem}" for problem in checklist_problems(record, template)]
         counts = {status: [] for status in STATUSES}
         for step in steps:
             key = f"{family}:{step.get('id')}"
