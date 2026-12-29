@@ -160,9 +160,18 @@ class ClockStepTests(unittest.TestCase):
 
     def test_the_offset_changing_between_the_boot_samples_is_named_clockDrift(self):
         boot = summary(observe(clean_lines(), app=None))
-        sample = dict(sampledAt=D + 60, hostStartedAt=D + 59.9, hostReturnedAt=D + 60.5, uncertaintySeconds=0.05)
-        boot["clockSamples"] = [dict(sample, offsetSeconds=-7.7), dict(sample, offsetSeconds=0.3)]
-        self.assertTrue(any("offset" in text for name, text in V.restart_timeline(boot)["diagnostics"] if name == "clockDrift"))
+        # Each sample agrees with its own offset; only the eight seconds between the two offsets is wrong.
+        first = dict(sampledAt=D + 52.3, hostStartedAt=D + 59.9, hostReturnedAt=D + 60.5, offsetSeconds=-7.7, uncertaintySeconds=0.05)
+        second = dict(first, sampledAt=D + 70.3, hostStartedAt=D + 69.9, hostReturnedAt=D + 70.5, offsetSeconds=0.3)
+        for sample in (first, second):
+            boot["clockSamples"] = [sample]
+            self.assertEqual(V.restart_timeline(boot)["diagnostics"], [])
+        boot["clockSamples"] = [first, second]
+        view = V.restart_timeline(boot)
+        self.assertEqual(view["observations"]["clockDrift"]["maxDriftSeconds"], 0)
+        self.assertEqual(view["observations"]["clockDrift"]["offsetSpreadSeconds"], 8.0)
+        self.assertEqual([name for name, _ in view["diagnostics"]], ["clockDrift"])
+        self.assertIn("offset changed by 8.0 s", view["diagnostics"][0][1])
 
     def test_a_stored_capture_without_host_stamps_says_clock_drift_not_measured_and_never_passes_silently(self):
         boot = summary(observe(clean_lines(), app=None))
