@@ -293,11 +293,23 @@ func TestConfigureProcess(t *testing.T) {
 		t.Fatalf("different repeat = %d", c)
 	}
 
+	h := CreateGo(engine.Params{LogLevel: engine.LogLevelDebug, TUN: newFakeTUN()})
+	defer Destroy(h)
+	// Changed behind the registry's back: a repeat must not apply it again.
+	debug.SetMemoryLimit(1 << 41)
+	if c := ConfigureProcessParams(p); c != 0 {
+		t.Fatalf("identical repeat after create = %d", c)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 1<<41 {
+		t.Fatalf("settings applied again: %d", got)
+	}
+	if c := ConfigureProcessParams(q); c != int32(engine.ESTATE) {
+		t.Fatalf("different repeat after create = %d", c)
+	}
+
 	reg.mu.Lock()
 	reg.procSet = false
 	reg.mu.Unlock()
-	h := CreateGo(engine.Params{LogLevel: engine.LogLevelDebug, TUN: newFakeTUN()})
-	defer Destroy(h)
 	if c := ConfigureProcessParams(p); c != int32(engine.ESTATE) {
 		t.Fatalf("after create = %d", c)
 	}
