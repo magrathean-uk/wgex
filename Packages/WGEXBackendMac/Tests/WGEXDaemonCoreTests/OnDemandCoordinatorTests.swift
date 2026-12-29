@@ -33,6 +33,8 @@ internal final class OnDemandRig: Sendable {
     internal let profile: TunnelProfile
     internal let reporters = Shared(0)
     internal let requested = Shared<[String]>([])
+    /// The markers `publishedRequests` has published, and the last of them the observer has reached.
+    private let fence = Shared<(published: UInt64, seen: UInt64)>((0, 0))
     /// The reporter standing the dispatcher would attach to this rig's reports.
     internal let membership = WiFiReporterMembership()
     private let observer: Task<Void, Never>
@@ -56,11 +58,13 @@ internal final class OnDemandRig: Sendable {
         profile.onDemand = policy
         self.profile = profile
         try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: Self.uid)
-        let events = harness.controller.wireEvents.observe()
-        observer = Task { [requested] in
+        let events = harness.controller.wireEvents.observe(bufferingPolicy: .unbounded)
+        observer = Task { [requested, fence] in
             for await item in events {
                 if case let .wifiNetworkRequested(name) = item.event {
                     requested.withLock { $0.append(name) }
+                } else if case let .status(status) = item.event, status.sequence != 0 {
+                    fence.withLock { $0.seen = status.sequence }
                 }
             }
         }
@@ -77,6 +81,18 @@ internal final class OnDemandRig: Sendable {
     /// call that caused the request races that delivery.
     internal func requests(_ count: Int) async throws -> [String] {
         try await waitForCondition { [requested] in requested.withLock { $0.count } >= count }
+        return requested.withLock { $0 }
+    }
+
+    /// Every Wi-Fi name asked for so far. A status carrying a marker follows them on the same stream, so a check that
+    /// nothing was asked cannot run ahead of the observer.
+    internal func publishedRequests() async throws -> [String] {
+        let marker = fence.withLock { fence in
+            fence.published += 1
+            return fence.published
+        }
+        await controller.publishFence(marker)
+        try await waitForCondition { [fence] in fence.withLock { $0.seen } >= marker }
         return requested.withLock { $0 }
     }
 
@@ -506,7 +522,7 @@ private struct OnDemandSSIDAndRestartTests {
         #expect(include.intent == nil)
         #expect(await include.onDemand?.decision == .hold(.ssidUnavailable))
         #expect(await include.onDemand?.ssid == .unavailable(.noReporter))
-        #expect(include.requested.withLock { $0 }.isEmpty)
+        #expect(try await include.publishedRequests().isEmpty)
         let free = try await OnDemandRig(.interfaces(.wifiOnly(.anySSID)), underlay: OnDemandRig.wifi)
         try await free.arm(); await free.idle()
         #expect(free.intent?.startedOnDemand == true)

@@ -316,14 +316,16 @@ private struct OnDemandPersistenceTests {
         let reconcile = Task { try await replacement.reconcileAtStartup() }
         try await gate.reached()
         #expect(await replacement.handle(.disarmOnDemand(profileID: rig.profile.id), context: rig.context, secrets: nil) == .ok)
-        let log = await PhaseLog(replacement)
+        let recorder = StatusRecorder(replacement.wireEvents.observe(bufferingPolicy: .unbounded))
         gate.open()
         try await reconcile.value
         await replacement.awaitOnDemandIdle()
         // Not even transiently: no status after the disarm names the profile armed again.
-        let final = await replacement.status
-        try await waitForCondition { log.statuses.withLock { $0.last } == final }
-        #expect(!log.contains { $0?.armedProfileID == rig.profile.id }, "the older read was published after the disarm")
+        try await recorder.flush(replacement)
+        #expect(
+            !recorder.statuses.contains { $0.onDemand?.armedProfileID == rig.profile.id },
+            "the older read was published after the disarm",
+        )
         #expect(await replacement.onDemandArmedProfileID == nil)
         #expect(try rig.record()?.armed == nil)
         #expect(await replacement.status.onDemand?.armedProfileID == nil)

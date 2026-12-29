@@ -255,7 +255,7 @@ private struct OnDemandInterleavingTests {
             rig.reporters.withLock { $0 = 0 }
             await rig.controller.wifiReporterLost()
             gate.open(); await rig.idle()
-            #expect(rig.requested.withLock { $0 }.isEmpty, "the retired continuation asked a reporter that is gone")
+            #expect(try await rig.publishedRequests().isEmpty, "the retired continuation asked a reporter that is gone")
         case .continuationFirst:
             gate.open(); try await rig.settling()
             #expect(try await rig.requests(1) == ["en0"])
@@ -294,7 +294,7 @@ private struct OnDemandInterleavingTests {
         first.open()
         second.open()
         try await waitForCondition { await rig.controller.onDemand.scheduled.isEmpty }
-        #expect(rig.requested.withLock { $0 }.isEmpty, "a count read before the loss asked a reporter that is gone")
+        #expect(try await rig.publishedRequests().isEmpty, "a count read before the loss asked a reporter that is gone")
         #expect(await rig.onDemand?.decision == .hold(.ssidUnavailable))
         #expect(await rig.onDemand?.ssid == .unavailable(.noReporter))
     }
@@ -374,18 +374,20 @@ private struct OnDemandTransitionTests {
         await rig.controller.setOnDemandPause(gate.pause)
         try await rig.path(OnDemandRig.ethernet)
         try await gate.reached()
-        let log = await PhaseLog(rig.controller)
+        let recorder = StatusRecorder(rig.controller.wireEvents.observe(bufferingPolicy: .unbounded))
         #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) == .ok)
         gate.open(); await rig.idle()
         let status = await rig.onDemand
         #expect(status?.armedProfileID == nil)
         #expect(status?.decision == nil)
         #expect(rig.intent == nil)
-        // Events arrive in publication order: once the re-arm's status is in, every earlier publication is too.
         try await rig.arm(); await rig.idle()
-        try await waitForCondition { log.contains { $0?.armedProfileID == rig.profile.id } }
+        try await recorder.flush(rig.controller)
+        let published = recorder.published.map(\.onDemand)
+        let disarmed = try #require(published.firstIndex { $0?.armedProfileID == nil }, "the disarm was not published")
+        #expect(published[disarmed...].contains { $0?.armedProfileID == rig.profile.id }, "the re-arm was not published")
         #expect(
-            !log.contains { $0?.armedProfileID == nil && $0?.decision != nil },
+            !published.contains { $0?.armedProfileID == nil && $0?.decision != nil },
             "a superseded continuation republished its decision",
         )
     }

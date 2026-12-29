@@ -22,10 +22,13 @@ package final class DaemonEventChannel: Sendable {
         }
     }
 
-    /// An additional consumer receives only events published after attachment.
-    package func observe() -> AsyncStream<DaemonServiceEvent> {
+    /// An additional consumer receives only events published after attachment. A consumer that falls behind loses the
+    /// oldest ones, unless it asks for another `bufferingPolicy`, as a test that checks for an absent event does.
+    package func observe(
+        bufferingPolicy: AsyncStream<DaemonServiceEvent>.Continuation.BufferingPolicy = .bufferingNewest(32),
+    ) -> AsyncStream<DaemonServiceEvent> {
         let id = UUID()
-        let pair = AsyncStream<DaemonServiceEvent>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        let pair = AsyncStream<DaemonServiceEvent>.makeStream(bufferingPolicy: bufferingPolicy)
         observers.withLock { $0[id] = pair.continuation }
         pair.continuation.onTermination = { [weak self] _ in
             self?.observers.withLock { _ = $0.removeValue(forKey: id) }
