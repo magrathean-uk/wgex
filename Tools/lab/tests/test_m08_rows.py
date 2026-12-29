@@ -2,6 +2,7 @@
 """M08-T04: the exclusion row driver's pure parts (probe plans, capture parsing, the en0 packet classes, probe outcomes,
 verdict outcome and scrubbing), the peer watcher's header parser, and the row catalogue.
 Never a VM, never a guest, never a socket."""
+import contextlib
 import importlib.util
 import io
 import ipaddress
@@ -10,6 +11,7 @@ from pathlib import Path
 import socket
 import struct
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -219,6 +221,72 @@ class RecordTests(unittest.TestCase):
         written = json.loads(text)
         self.assertEqual(written["result"], "passed")
         self.assertFalse(written["liveAcceptance"])
+
+
+class FinalDeactivationTests(unittest.TestCase):
+    """main() with a fake session and clock: the row's own steps pass or fail, then the tunnel goes down, stays up or the
+    command raises."""
+    GAP = "deactivate at the row's end failed"
+
+    def finish(self, after_down, met=True):
+        """The written verdict of a row that leaves the tunnel protected; after_down is the protection status reports once
+        `down` ran, or the exception that `down` raises."""
+        state = {"protection": "protected", "clock": 0.0}
+
+        class Session:
+            nonce, output, provenance, installation = "n", "build", {}, {}
+
+            def measure_provenance(self):
+                pass
+
+            def cleanup(self):
+                return []
+
+            def status(self, budget=None):
+                return {"phase": "active", "protection": state["protection"]}
+
+            def guest_action(self, action, *args, check=True):
+                if isinstance(after_down, Exception):
+                    raise after_down
+                state["protection"] = after_down
+                return b""
+
+        live = types.SimpleNamespace(Session=lambda *args, **kw: Session(), RowFailure=RuntimeError, PollDeadline=RuntimeError)
+        run = types.SimpleNamespace(HARNESS=types.SimpleNamespace(host_load=dict, load_record=lambda start, end: {}),
+                                    PROVENANCE=types.SimpleNamespace(provenance_errors=lambda record, major: []))
+        modules = {"m08_verdict_run": run, "m08_verdict_live": live, "m08_auth_real": None}
+        clock = types.SimpleNamespace(monotonic=lambda: state["clock"],
+                                      sleep=lambda seconds: state.update(clock=state["clock"] + seconds))
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(M, "load", lambda name, path: modules[name]), \
+                unittest.mock.patch.object(M, "time", clock), \
+                unittest.mock.patch.object(M, "environment", lambda parser: None), \
+                unittest.mock.patch.object(M.Rows, "stage", lambda rows: None), \
+                unittest.mock.patch.dict(M.RUNS, {"EXCL-ADDR": lambda rows: rows.checks.append(M.check("a", met, "s"))}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = M.main(["EXCL-ADDR", "--report-root", folder])
+            record = json.loads((Path(folder) / "EXCL-ADDR/verdict.json").read_text())
+        self.assertEqual(code, M.EXIT[record["result"]])
+        return record
+
+    def test_a_verified_deactivation_adds_no_gap(self):
+        record = self.finish("unprotected")
+        self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [], True))
+
+    def test_a_tunnel_that_stays_up_blocks_acceptance_and_keeps_the_result(self):
+        # None is a status without a readable protection: not a verified deactivation either.
+        for after_down in ("protected", None):
+            with self.subTest(after_down=after_down):
+                record = self.finish(after_down)
+                self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [self.GAP], False))
+
+    def test_a_deactivation_that_raises_blocks_acceptance_and_keeps_the_result(self):
+        record = self.finish(RuntimeError("ssh"))
+        self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [self.GAP], False))
+
+    def test_a_failed_row_stays_a_product_failure_with_its_own_cause(self):
+        record = self.finish("protected", met=False)
+        self.assertEqual((record["result"], record["firstCause"], record["gaps"]), ("failed", "a: s", [self.GAP]))
 
 
 class FindTests(unittest.TestCase):
