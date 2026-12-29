@@ -339,12 +339,12 @@ func TestRedactKeys(t *testing.T) {
 }
 
 func TestParseTransport(t *testing.T) {
-	for _, ok := range []string{"", "  ", `{"kind":"udp"}`} {
+	for _, ok := range []string{"", "  ", `{"kind":"udp"}`, " {\"kind\":\"udp\"} \n\t"} {
 		if k, err := ParseTransport([]byte(ok)); err != nil || k != "udp" {
 			t.Errorf("ParseTransport(%q) = %q, %v", ok, k, err)
 		}
 	}
-	for _, bad := range []string{`{"kind":"vless"}`, `{}`, `[]`, `{"kind":"udp","extra":true}`, `{"kind":"udp"}x`} {
+	for _, bad := range []string{`{"kind":"vless"}`, `{}`, `[]`, `{"kind":"udp","extra":true}`, `{"kind":"udp"}x`, `{"kind":"udp"}}`, `{"kind":"udp"} ]`, `{"kind":"udp"} {}`} {
 		if _, err := ParseTransport([]byte(bad)); CodeOf(err) != EINVAL {
 			t.Errorf("ParseTransport(%q) = %v, want EINVAL", bad, err)
 		}

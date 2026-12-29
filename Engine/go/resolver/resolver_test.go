@@ -286,3 +286,17 @@ func FuzzParseResponse(f *testing.F) {
 		_, _ = parseResponse(b, 7, q)
 	})
 }
+
+func TestParseServersTrailingData(t *testing.T) {
+	const doc = `{"servers":["192.0.2.1"]}`
+	for _, bad := range []string{doc + "}", doc + " ]", doc + " {}", doc + "x", `["192.0.2.1"] {}`} {
+		if _, _, err := ParseServers([]byte(bad)); err == nil {
+			t.Errorf("ParseServers(%q) accepted", bad)
+		}
+	}
+	for _, ok := range []string{" " + doc + " \n", ` ["192.0.2.1"] `} {
+		if _, _, err := ParseServers([]byte(ok)); err != nil {
+			t.Errorf("ParseServers(%q) = %v", ok, err)
+		}
+	}
+}

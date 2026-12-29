@@ -83,6 +83,9 @@ func ParseServers(doc []byte) ([]netip.AddrPort, time.Duration, error) {
 		if err := dec.Decode(&d); err != nil {
 			return nil, 0, err
 		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, 0, errors.New("trailing data")
+		}
 	}
 	if len(d.Servers) == 0 || len(d.Servers) > maxServers {
 		return nil, 0, fmt.Errorf("need 1...%d servers, got %d", maxServers, len(d.Servers))

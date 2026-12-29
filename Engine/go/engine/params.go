@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 )
@@ -82,7 +83,7 @@ func ParseTransport(doc []byte) (string, error) {
 	if err := dec.Decode(&spec); err != nil {
 		return "", errorf(EINVAL, "transport spec: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return "", errorf(EINVAL, "transport spec: trailing data")
 	}
 	if spec.Kind != TransportUDP {

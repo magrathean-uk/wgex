@@ -156,6 +156,9 @@ func CreatePair(cfgJSON []byte, pa, pb unsafe.Pointer) (*Pair, error) {
 		if err := dec.Decode(&cfg); err != nil {
 			return nil, fmt.Errorf("pair config: %w", err)
 		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, errors.New("pair config: trailing data")
+		}
 	}
 	if len(cfg.Addresses) == 0 {
 		cfg.Addresses = []string{"10.99.0.1", "10.99.0.2"}
