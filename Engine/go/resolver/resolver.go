@@ -123,7 +123,8 @@ func parseServer(s string) (netip.AddrPort, error) {
 // Resolve looks up the A and AAAA records of host. An IP literal is returned
 // as-is. Each query tries the servers in order (UDP, then TCP when the UDP
 // answer is truncated) and stops at the first server that answers with
-// NOERROR or NXDOMAIN; A and AAAA run concurrently. The worst case is
+// NOERROR or NXDOMAIN; a reply still truncated over TCP counts as none. A and
+// AAAA run concurrently. The worst case is
 // len(Servers) × 2 attempts × AttemptTimeout.
 func Resolve(ctx context.Context, host string, opt Options) Result {
 	res := Result{A: []string{}, AAAA: []string{}}
@@ -220,6 +221,10 @@ func query(ctx context.Context, name dnsmessage.Name, qt dnsmessage.Type, opt Op
 		resp, err := exchange(ctx, "udp", server, ifindex, q, opt.AttemptTimeout)
 		if err == nil && resp.header.Truncated {
 			resp, err = exchange(ctx, "tcp", server, ifindex, q, opt.AttemptTimeout)
+			// Still cut short: an incomplete answer says nothing about the name.
+			if err == nil && resp.header.Truncated {
+				err = fmt.Errorf("server %s: truncated over TCP", server)
+			}
 		}
 		if err != nil {
 			lastErr = err

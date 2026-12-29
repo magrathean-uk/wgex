@@ -29,6 +29,8 @@ type stub struct {
 	addr    netip.AddrPort
 	udpHits atomic.Int32
 	tcpHits atomic.Int32
+	// cut marks every reply, over TCP too, as truncated.
+	cut atomic.Bool
 }
 
 func newStub(t *testing.T) *stub {
@@ -104,6 +106,14 @@ func answer(req []byte, tcp bool) []byte {
 	return out
 }
 
+func (s *stub) reply(req []byte, tcp bool) []byte {
+	resp := answer(req, tcp)
+	if resp != nil && s.cut.Load() {
+		resp[2] |= 0x02 // the TC bit
+	}
+	return resp
+}
+
 func (s *stub) serveUDP() {
 	buf := make([]byte, 512)
 	for {
@@ -112,7 +122,7 @@ func (s *stub) serveUDP() {
 			return
 		}
 		s.udpHits.Add(1)
-		if resp := answer(buf[:n], false); resp != nil {
+		if resp := s.reply(buf[:n], false); resp != nil {
 			_, _ = s.udp.WriteToUDPAddrPort(resp, from)
 		}
 	}
@@ -136,7 +146,7 @@ func (s *stub) serveTCP() {
 				return
 			}
 			s.tcpHits.Add(1)
-			resp := answer(req, true)
+			resp := s.reply(req, true)
 			out := binary.BigEndian.AppendUint16(nil, uint16(len(resp)))
 			_, _ = c.Write(append(out, resp...))
 		}()
@@ -324,5 +334,26 @@ func TestParseServersTimeoutClamp(t *testing.T) {
 	}
 	if _, err := parse(-1); err == nil {
 		t.Error("negative timeout accepted")
+	}
+}
+
+func TestResolveSkipsAServerTruncatedOverTCP(t *testing.T) {
+	cut, whole := newStub(t), newStub(t)
+	cut.cut.Store(true)
+	resolve := func(host string, servers ...netip.AddrPort) Result {
+		return Resolve(context.Background(), host, Options{Servers: servers, AttemptTimeout: time.Second})
+	}
+	if res := resolve("relay.example", cut.addr, whole.addr); res.Error != "" || len(res.A) != 2 || res.TTL != 60 {
+		t.Fatalf("second server not used: %+v", res)
+	}
+	if res := resolve("relay.example", cut.addr); res.Error != ErrFailed {
+		t.Fatalf("incomplete replies: %+v", res)
+	}
+	if res := resolve("nodata.example", whole.addr); res.Error != ErrNoData {
+		t.Fatalf("complete empty reply: %+v", res)
+	}
+	hits := cut.udpHits.Load()
+	if res := resolve("big.example", whole.addr, cut.addr); len(res.A) != 3 || cut.udpHits.Load() != hits {
+		t.Fatalf("a complete TCP reply did not end the search: %+v", res)
 	}
 }
