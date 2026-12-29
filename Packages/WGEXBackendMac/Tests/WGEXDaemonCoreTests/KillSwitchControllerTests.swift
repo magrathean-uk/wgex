@@ -160,6 +160,13 @@ private struct KillSwitchControllerTests {
     func `the sign-in window opens and closes with the kill switch on or off`(killSwitch: Bool) async throws {
         let rig = try await harness { $0.protection.killSwitch = killSwitch }
         let generation = try await rig.start()
+        func reportedKillSwitch() async throws -> Bool? {
+            try await rig.controller.publicationMeasurement(nextSequence: { 1 }).status.killSwitchActive
+        }
+        #expect(try await reportedKillSwitch() == killSwitch)
+        let routes = await rig.ports.routeItems[generation] ?? []
+        let dns = await rig.ports.dnsItems[generation]
+        #expect(!routes.isEmpty && dns != nil)
         try await rig.controller.openCaptiveWindow(seconds: 10, connectionUID: ControllerHarness.uid)
         #expect(rig.journal.snapshot().captiveWindow != nil)
         #expect(await rig.ports.modifiers.last?.captiveWindow != nil)
@@ -167,7 +174,15 @@ private struct KillSwitchControllerTests {
         guard case .captiveWindow = await rig.controller.status.protection else {
             await Issue.record("Expected the captive window protection, got \(rig.controller.status.protection)"); return
         }
-        _ = generation
+        #expect(await rig.ports.routeItems[generation] == nil)
+        #expect(await rig.ports.dnsItems[generation] == nil)
+        try await rig.controller.closeCaptiveWindow()
+        #expect(rig.journal.snapshot().captiveWindow == nil)
+        #expect(await rig.ports.modifiers.last?.captiveWindow == nil)
+        #expect(await Set(rig.ports.routeItems[generation] ?? []) == Set(routes))
+        #expect(await rig.ports.dnsItems[generation] == dns)
+        #expect(await rig.controller.status.phase == .active(generation))
+        #expect(try await reportedKillSwitch() == killSwitch)
         await rig.controller.cancelBackgroundWork()
     }
 
