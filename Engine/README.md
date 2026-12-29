@@ -103,7 +103,8 @@ Engine/scripts/smoke-macos.sh
    that compiles to match: the found `go version` output and the Xcode version and build are part of the
    cache key (`toolchain_sha256` in provenance), the `Toolchain.lock` minimums are not. A floor edit never
    rebuilds; a toolchain change rebuilds once, and a reused archive's log line names the tools recorded in
-   its provenance.
+   its provenance. Every slice must also still hold its archive, `wgex.h` and `module.modulemap` as built, or the
+   engine is built again.
 2. Exports `GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off CGO_ENABLED=1
    GOARCH=arm64` and checks with `go env` that they are in effect. A caller's
    own `GOFLAGS`, `GOPROXY` or `GOTOOLCHAIN` is overridden. An import that is
@@ -199,6 +200,7 @@ differs between builds. Editing any source-digest input changes
 `CWGEXEngineTest`: `wgex.h` plus `wgex_test.h`). It contains the full engine
 plus the `wgex_test_*` exports, so a test target links it *instead of*
 `WGEXEngine.xcframework`. Two Go c-archives cannot be linked into one binary.
+Its reuse needs `wgex_test.h` and the test module map as well.
 It is never linked into a product, and it stays macOS-only (the Swift
 loopback tests run on the host).
 
