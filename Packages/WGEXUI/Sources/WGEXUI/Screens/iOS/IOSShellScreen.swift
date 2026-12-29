@@ -66,6 +66,7 @@
                 .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
                 .onChange(of: editing) { _, _ in offerPendingReview() }
                 .onChange(of: model.isBusy) { _, _ in offerPendingReview() }
+                .onChange(of: model.refusedFile == nil) { _, _ in offerPendingReview() }
                 .alert(
                     "Discard Protection Changes?",
                     isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),

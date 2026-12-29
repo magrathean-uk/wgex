@@ -104,9 +104,9 @@ internal extension AppModel {
         operationMessage = message
     }
 
-    /// Opens the next file that arrived during a save, once nothing else is under way.
+    /// Opens the next file that arrived during a save, once nothing else is under way. A refusal still to be read comes first.
     func openHeldImport() {
-        guard !isBusy, reviewQueue.isEmpty, !heldImports.items.isEmpty else { return }
+        guard !isBusy, refusedFile == nil, reviewQueue.isEmpty, !heldImports.items.isEmpty else { return }
         switch heldImports.items.removeFirst() {
         case .file(var data, name: let name, isArchive: let isArchive):
             defer { data.resetBytes(in: 0 ..< data.count) }
