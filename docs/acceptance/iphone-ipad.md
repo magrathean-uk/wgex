@@ -516,7 +516,7 @@ Look for: the first handshake completes within a few seconds of Connecting, with
 
 ### Part D. Interrupted saves and a locked store
 
-These steps prove that an app killed in the middle of saving or deleting a tunnel comes back consistent, and that a locked device never looks like a fresh install. Use throwaway tunnels from the scratch folder. Save points, in the order a save passes them: `intentWritten` (the intention is journalled), `keysStored` (new Keychain items exist), `documentSaved` (the tunnel document is on disk), `installed` (iOS has the VPN configuration), `committed` (the journal entry is closed), `retired` (replaced Keychain items are deleted). A deletion passes `deletionIntentWritten`, then `retired`. The launch argument makes the app end itself abruptly (no clean-up) right after the named point.
+These steps prove that an app killed in the middle of saving or deleting a tunnel comes back consistent, and that a locked device never looks like a fresh install. Use throwaway tunnels from the scratch folder. Save points, in the order a save passes them: `intentWritten` (the intention is journalled), `keysStored` (new Keychain items exist), `documentSaved` (the tunnel document is on disk), `installed` (iOS has the VPN configuration), `committed` (the journal entry is closed), `retired` (replaced Keychain items are deleted). A new tunnel replaces no items, so it never passes `retired`. A deletion passes `deletionIntentWritten`, then `retired` (the tunnel's Keychain items are gone, its document is not yet). The launch argument makes the app end itself abruptly (no clean-up) right after the named point.
 
 For one launch with a point named: quit the app from the app switcher, run `xcrun devicectl device process launch --device <device> <bundle identifier> -WGEXTerminateAfter <save point>`, do the action in the step, wait for the app to disappear, then reopen it normally **twice** (open, look, quit, open, look). The first reopen resolves the interrupted work; the second proves that resolving it left nothing pending. A launch without the argument is normal.
 
@@ -535,7 +535,7 @@ Look for: after the second reopen the tunnel is either fully there (listed, one 
 **Needs:** debug-launch
 
 1. With a saved tunnel and a second one beside it, launch with `intentWritten`, then (separately) with each of `keysStored`, `documentSaved`, `installed`, `committed` and `retired`. In each launch edit the first tunnel and save: change Keepalive from 25 to 30 and replace its preshared key by generating a new one (a keys-changing edit passes every point).
-2. Repeat once with `intentWritten`, `documentSaved` and `installed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
+2. Repeat once with `intentWritten`, `documentSaved`, `installed` and `committed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
 3. After each kill reopen twice and open the first tunnel's page.
 
 Look for: the tunnel shows either all of the old values or all of the new ones, the same on both reopens; it is listed once; Settings > VPN has one configuration for it; the second tunnel is unchanged; after a reopen with a tunnel that was active, the status never claims Active unless Settings > VPN agrees.
@@ -545,7 +545,7 @@ Look for: the tunnel shows either all of the old values or all of the new ones, 
 **Needs:** debug-launch
 
 1. With two tunnels saved, launch with `deletionIntentWritten`, open the first tunnel's page, tap "Delete Tunnel…" and confirm. The app ends.
-2. Reopen twice. Repeat with `retired` (the app ends after the tunnel's old Keychain items are retired).
+2. Reopen twice. Repeat with `retired` (the app ends after the tunnel's Keychain items are deleted, before its document goes).
 
 Look for: the deleted tunnel is not listed after the second reopen and its VPN configuration is gone from iOS Settings; the other tunnel is listed and works; no message about unfinished changes remains after the second reopen.
 

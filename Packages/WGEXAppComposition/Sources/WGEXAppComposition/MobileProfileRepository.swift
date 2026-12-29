@@ -57,7 +57,8 @@ public final class MobileProfileRepository {
         case unavailable(Unavailable)
     }
 
-    /// Test seam: a point at which a test simulates sudden termination.
+    /// Test seam: a point at which a test simulates sudden termination. A save passes them in this order, `retired` once for each
+    /// replaced item, so not for a new tunnel; a deletion passes `deletionIntentWritten`, then `retired` once all its items are gone.
     public enum SavePoint: Equatable, Sendable {
         case intentWritten, keysStored, documentSaved, installed, committed, retired, deletionIntentWritten
     }
@@ -205,9 +206,9 @@ public final class MobileProfileRepository {
             await retireDirectly(intent.retired)
             return
         }
-        guard !journal.retiring.isEmpty else { return }
         do {
             try crashPoint?(.committed)
+            guard !journal.retiring.isEmpty else { return }
             try await retire(&journal)
             try writeJournal(journal)
         } catch { /* The journal keeps what remains for `restore()`. */ }
@@ -240,7 +241,7 @@ public final class MobileProfileRepository {
             try writeJournal(journal)
         }
         try crashPoint?(.deletionIntentWritten)
-        try await finishDeletion(profile, in: &journal, manager: manager)
+        try await finishDeletion(profile, in: &journal, manager: manager) { try self.crashPoint?(.retired) }
         try writeJournal(journal)
     }
 
@@ -302,8 +303,10 @@ public final class MobileProfileRepository {
 extension MobileProfileRepository {
     /// Everything of the tunnel goes, the document last: its manager, the items of the document the caller holds and of the
     /// stored one, and those an unfinished save wrote or was to replace. On success the journal holds nothing about it; the
-    /// caller writes it.
-    private func finishDeletion(_ profile: TunnelProfile, in journal: inout Journal, manager: Manager) async throws {
+    /// caller writes it. `itemsDeleted` runs before the document goes.
+    private func finishDeletion(
+        _ profile: TunnelProfile, in journal: inout Journal, manager: Manager, itemsDeleted: () throws -> Void = {},
+    ) async throws {
         try await removeManager(profile.id, manager)
         let saves = journal.pendingSaves.filter { $0.profileID == profile.id }
         let stored = try? await storedDocument(profile.id)
@@ -315,6 +318,7 @@ extension MobileProfileRepository {
             do { try await keychain.delete(id) }
             catch SecretStoreError.notFound { /* Already gone. */ }
         }
+        try itemsDeleted()
         do { try await store.delete(profile.id) }
         catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
         journal.pendingSaves.removeAll { $0.profileID == profile.id }

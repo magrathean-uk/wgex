@@ -181,15 +181,25 @@ private func fixture(_ name: String) throws -> ParsedConfiguration {
     return parsed
 }
 
-private let points: [MobileProfileRepository.SavePoint] = [.intentWritten, .keysStored, .documentSaved, .installed, .committed, .retired]
+private typealias SavePoint = MobileProfileRepository.SavePoint
 
-private func terminate(at point: MobileProfileRepository.SavePoint) -> (MobileProfileRepository.SavePoint) throws -> Void {
-    { if $0 == point { throw MobileProfileRepository.SimulatedTermination() } }
+/// What a new tunnel passes; an edit that replaces the keys also retires the old ones.
+private let firstSavePoints: [SavePoint] = [.intentWritten, .keysStored, .documentSaved, .installed, .committed]
+
+/// Runs `operation` in a process that ends at `point`. An operation that never gets there would prove nothing, so that fails.
+@MainActor
+private func terminate(
+    _ rig: Rig, at point: SavePoint, sourceLocation: SourceLocation = #_sourceLocation,
+    _ operation: (MobileProfileRepository) async throws -> Void,
+) async {
+    var reached = false
+    let doomed = rig.launch { if $0 == point { reached = true; throw MobileProfileRepository.SimulatedTermination() } }
+    try? await operation(doomed)
+    #expect(reached, "\(point) was never reached", sourceLocation: sourceLocation)
 }
 
 private func isReady(
-    _ restoration: MobileProfileRepository
-        .Restoration,
+    _ restoration: MobileProfileRepository.Restoration,
 ) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
     if case let .ready(profiles, _, pending, _) = restoration { return (profiles, pending) }
     return nil
@@ -200,16 +210,13 @@ private func isReady(
 private struct MobileProfileRepositoryTests {
     // MARK: Termination after each durable step
 
-    @Test(arguments: points)
-    func `terminated edit of existing profile reconciles to one complete revision`(
-        _ point: MobileProfileRepository
-            .SavePoint,
-    ) async throws {
+    @Test(arguments: firstSavePoints + [.retired])
+    func `terminated edit of existing profile reconciles to one complete revision`(_ point: SavePoint) async throws {
         let rig = Rig()
         let unrelated = try await rig.create("Unrelated")
         let previous = try await rig.create("Edited")
         #expect(rig.keychain.count == 4)
-        _ = try? await rig.save("Edited again", previous: previous, via: rig.launch(crash: terminate(at: point)))
+        await terminate(rig, at: point) { _ = try await rig.save("Edited again", previous: previous, via: $0) }
         // Fresh composition on the same stores, twice: idempotent.
         let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
@@ -225,33 +232,28 @@ private struct MobileProfileRepositoryTests {
         try await rig.expectAgreement(items: 4)
     }
 
-    @Test(arguments: points)
-    func `terminated first save leaves a complete profile or none`(_ point: MobileProfileRepository.SavePoint) async throws {
+    @Test(arguments: firstSavePoints)
+    func `terminated first save leaves a complete profile or none`(_ point: SavePoint) async throws {
         let rig = Rig()
         let unrelated = try await rig.create("Unrelated")
-        let parsed = try fixture("Fresh")
-        _ = try? await rig.launch(crash: terminate(at: point)).save(
-            parsed.profile, secrets: parsed.secrets, previous: nil, manager: rig.manager.adapter,
-        )
+        await terminate(rig, at: point) { _ = try await rig.save("Fresh", via: $0) }
         let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         let forward = ![.intentWritten, .keysStored].contains(point)
-        #expect(ready.profiles.contains { $0.id == parsed.profile.id } == forward)
+        #expect(ready.profiles.contains { $0.name == "Fresh" } == forward)
         #expect(ready.profiles.contains(unrelated))
         try await rig.expectAgreement(items: forward ? 4 : 2)
     }
 
-    @Test(arguments: [MobileProfileRepository.SavePoint.intentWritten, .documentSaved, .installed])
-    func `terminated on-demand-only edit keeps the keys and agrees with the manager`(
-        _ point: MobileProfileRepository
-            .SavePoint,
-    ) async throws {
+    @Test(arguments: [SavePoint.intentWritten, .documentSaved, .installed, .committed])
+    func `terminated on-demand-only edit keeps the keys and agrees with the manager`(_ point: SavePoint) async throws {
         let rig = Rig()
         let previous = try await rig.create()
-        let doomed = rig.launch(crash: terminate(at: point))
         var edited = previous
         edited.onDemand = .cellularOnly
-        _ = try? await doomed.saveKeepingKeys(edited, previous: previous, manager: rig.manager.adapter)
+        await terminate(rig, at: point) {
+            _ = try await $0.saveKeepingKeys(edited, previous: previous, manager: rig.manager.adapter)
+        }
         let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         let survivor = try #require(ready.profiles.first)
@@ -278,15 +280,17 @@ private struct MobileProfileRepositoryTests {
         try await rig.expectAgreement(items: 2)
     }
 
-    @Test
-    func `termination while deleting finishes the deletion and spares other profiles`() async throws {
+    @Test(arguments: [SavePoint.deletionIntentWritten, .retired])
+    func `termination while deleting finishes the deletion and spares other profiles`(_ point: SavePoint) async throws {
         let rig = Rig()
         let kept = try await rig.create("Kept")
         let doomed = try await rig.create("Doomed")
-        _ = try? await rig.launch(crash: terminate(at: .deletionIntentWritten)).delete(doomed, manager: rig.manager.adapter)
-        #expect(rig.keychain.count == 4)
+        await terminate(rig, at: point) { try await $0.delete(doomed, manager: rig.manager.adapter) }
+        // The items go before the document, so that a deletion cut short is still known by it.
+        #expect(rig.keychain.count == (point == .retired ? 2 : 4))
+        #expect(try await rig.stored().count == 2)
         let ready = try #require(await isReady(rig.restoreTwice()))
-        #expect(ready.profiles == [kept])
+        #expect(ready.profiles == [kept] && ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
     }
 
@@ -415,7 +419,7 @@ private struct MobileProfileRepositoryTests {
     func `a newer revision is never overwritten and its items are never deleted`() async throws {
         let rig = Rig()
         let previous = try await rig.create()
-        _ = try? await rig.save("Edited", previous: previous, via: rig.launch(crash: terminate(at: .documentSaved)))
+        await terminate(rig, at: .documentSaved) { _ = try await rig.save("Edited", previous: previous, via: $0) }
         // Another writer moved the document on, keeping the interrupted save's items.
         var newer = try #require(try await rig.stored().first)
         newer.name = "Newer"
@@ -432,7 +436,7 @@ private struct MobileProfileRepositoryTests {
     func `a locked keychain at launch reports unavailable and deletes nothing`() async throws {
         let rig = Rig()
         let previous = try await rig.create()
-        _ = try? await rig.save("Edited", previous: previous, via: rig.launch(crash: terminate(at: .keysStored)))
+        await terminate(rig, at: .keysStored) { _ = try await rig.save("Edited", previous: previous, via: $0) }
         rig.keychain.setLocked(true)
         let locked = await rig.launch().restore(manager: rig.manager.adapter)
         guard case .unavailable(.keychainUnavailable) = locked else {
@@ -522,7 +526,7 @@ private extension MobileProfileRepositoryTests {
         #expect(saves.compactMap { $0["profileID"] as? String } == [previous.id.uuidString], "the failed edit stays journalled")
         let installs = rig.manager.installs
         if crash {
-            _ = try? await rig.launch(crash: terminate(at: .deletionIntentWritten)).delete(previous, manager: rig.manager.adapter)
+            await terminate(rig, at: .deletionIntentWritten) { try await $0.delete(previous, manager: rig.manager.adapter) }
         } else {
             try await rig.launch().delete(previous, manager: rig.manager.adapter)
         }
