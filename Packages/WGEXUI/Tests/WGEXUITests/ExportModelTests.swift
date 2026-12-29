@@ -83,10 +83,11 @@ private struct ExportModelTests {
         #expect(model.fidelity == .originalWithEdits)
         model.request(.file); model.confirm()
         let text = try model.confirmedFileText().bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
-        // Every line of the imported file stays except the MTU line, which says what the form says now.
-        let kept = Set(imported.split(separator: "\n").filter { !$0.lowercased().hasPrefix("mtu") })
-        #expect(kept.isSubset(of: Set(text.split(separator: "\n"))))
-        #expect(text.contains("MTU = 1400"))
+        // The imported file stays as it was except the MTU line, which says what the form says now.
+        #expect(imported.components(separatedBy: "MTU = 1380\n").count == 2)
+        let edited = imported.replacingOccurrences(of: "MTU = 1380\n", with: "MTU = 1400\n")
+        let matches = text == edited // a Boolean, so that a failure prints no configuration
+        #expect(matches)
     }
 
     @Test(arguments: [ExportModel.Purpose.file, .qr])
