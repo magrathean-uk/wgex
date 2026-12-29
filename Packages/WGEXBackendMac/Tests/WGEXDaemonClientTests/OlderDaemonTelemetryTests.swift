@@ -5,8 +5,9 @@ import WGEXCore
 import WGEXDaemonClient
 import WGEXDaemonProtocol
 
-/// A protocol-8 daemon from before M03-T01: its request vocabulary has no `statusTelemetry`, so the envelope does not decode
-/// and its `receive` answers `malformedMessage`, as `DaemonDispatcher.receive` does for any undecodable envelope.
+/// A service of the same protocol version that refuses `statusTelemetry`: this fixture answers it with `malformedMessage`,
+/// as `DaemonDispatcher.receive` does for an envelope it cannot decode. (Historically, a protocol-8 build from before
+/// M03-T01.)
 private actor PreTelemetryTransport: XPCTransport {
     private let base: InMemoryXPCTransport
     private(set) var requests: [Request] = []
@@ -51,8 +52,9 @@ private struct OlderDaemonService: ServiceControlling {
     func openApproval() {}
 }
 
-/// M03-T01 review round 1, item 3: protocol 8 keeps one exact version (ADR-030 section 8), so a newer CLI meets an older
-/// daemon that cannot read the telemetry request; it falls back once to the ordinary status, the extra fields unavailable.
+/// M03-T01 review round 1, item 3: a service that passes the exact-version check and still refuses the telemetry request is
+/// asked for the ordinary status from then on, the extra fields unavailable. A service of another protocol version does not
+/// get this far.
 @Suite(.timeLimit(.minutes(1)))
 private struct OlderDaemonTelemetryTests {
     private func rig() -> (PreTelemetryTransport, DaemonClient, WGEXCLICore) {
@@ -78,7 +80,7 @@ private struct OlderDaemonTelemetryTests {
         #expect(fields["phase"] as? String == "idle")
         #expect(fields["sequence"] as? UInt64 == 1)
         #expect(fields["journalPolicy"] is NSNull)
-        // An older daemon keeps no startup record (DEC-018).
+        // The ordinary status carries no startup record (DEC-018).
         #expect(fields["startup"] is NSNull)
         #if WGEX_LAB_BUILD
             #expect(fields["ownerPFToken"] is NSNull)
