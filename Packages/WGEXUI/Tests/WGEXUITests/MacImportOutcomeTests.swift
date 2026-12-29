@@ -116,14 +116,14 @@
 
         // MARK: #39 failure, retry, and states
 
-        private func twoFailingApp(root: URL, failing: [UUID]) throws -> (MacAppModel, [ImportReviewModel]) {
+        private func twoFailingApp(root: URL) throws -> (MacAppModel, [ImportReviewModel]) {
             let persistence = MacPersistence(container: root, simulated: true)
             let secrets = InMemorySecretStore()
             let service = FakeServiceController(initial: .enabled)
             let shell = MacShellModel(
                 dependencies: MacShellDependencies(backend: FakeTunnelBackend(), service: service, simulated: true), status: .idle,
             )
-            let failing = FailLog(ids: failing)
+            let failing = FailLog()
             let repository = MacProfileRepository(container: root, store: persistence.store, secrets: secrets, installProfile: { profile in
                 if failing.ids.contains(profile.id) {
                     failing.ids.removeAll { $0 == profile.id }
@@ -146,14 +146,13 @@
         }
 
         @MainActor private final class FailLog {
-            var ids: [UUID]
-            init(ids: [UUID]) { self.ids = ids }
+            var ids: [UUID] = []
         }
 
         @Test func `a failure on the last item keeps its reason, the added list and a retry`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
-            let (model, reviews) = try twoFailingApp(root: root, failing: [])
+            let (model, reviews) = try twoFailingApp(root: root)
             #expect(reviews[1].saveState == .idle)
             await model.confirmAllImports()?.value
             // One review remains (so the sheet shows the single review) and says why, and what was already added.
@@ -166,16 +165,18 @@
             let before = try await model.profileStore.list()
             // Retry through the single review's own path saves only the failed one.
             let review = reviews[1]
-            review.confirm { profile, secrets in
-                _ = try model.confirmImport(profile, secrets: secrets, connect: false, replacing: nil)
-            }
+            var retry: Task<Void, Never>?
+            #expect(review.confirm { profile, secrets in
+                retry = try model.confirmImport(profile, secrets: secrets, connect: false, replacing: nil)
+            })
             #expect(review.saveState == .saving, "a save in progress is its own state")
             #expect(!review.canImport, "and cannot be submitted again")
-            for _ in 0 ..< 200 where model.importSaving { try await Task.sleep(for: .milliseconds(10)) }
+            try await #require(retry).value
+            #expect(!model.importSaving)
             let after = try await model.profileStore.list()
             #expect(after.count == before.count + 1)
             #expect(review.saveState == .saved)
-            #expect(Set(model.importSession.addedNames).count == 2)
+            #expect(model.importSession.addedNames == ["Alpha", "Bravo"])
         }
 
         // MARK: #53 reuse and invalidation
