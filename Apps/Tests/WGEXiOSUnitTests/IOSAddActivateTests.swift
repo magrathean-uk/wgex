@@ -54,7 +54,7 @@
             try await TunnelListSupport.until { model.isTunnelOn(home) }
             try queueReview(model, name: "Office", connect: true)
             let request = try #require(model.switchRequest)
-            #expect(request == IOSSwitchRequest(runningName: "Home", incomingName: "Office"))
+            #expect(request == IOSSwitchRequest(runningName: "Home", incomingName: "Office", runningID: home))
             #expect(model.profiles.count == 1)
             model.cancelSwitch()
             #expect(model.switchRequest == nil)
@@ -199,6 +199,134 @@
             await model.deleteProfiles(ids: [home])
             #expect(model.profiles.map(\.id) == [office])
             #expect(model.selectedProfileID == office)
+            await TunnelListSupport.finish(model, runner)
+        }
+    }
+
+    /// #198: the running tunnel changes after the person was asked to turn one off.
+    @MainActor
+    private extension IOSAddActivateTests {
+        /// The system reports `id` as on, as after a start in Settings or by on-demand.
+        private func reportRunning(_ id: UUID, _ model: AppModel, _ fake: FakeTunnelBackend) async throws {
+            var status = TunnelStatus.idle
+            status.phase = .active(Generation(rawValue: 9))
+            status.protection = .protected
+            status.activeProfileID = id
+            fake.publish(status)
+            try await TunnelListSupport.until { model.isTunnelOn(id) }
+        }
+
+        private func names(_ model: AppModel, _ name: String) -> Int {
+            model.profiles.count { $0.name == name }
+        }
+
+        @Test(arguments: [false, true])
+        func `another tunnel that came up before the confirmation is asked about by name`(agrees: Bool) async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home", "Work"])
+            let home = model.profiles[0].id, work = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            try queueReview(model, name: "Office", connect: true)
+            #expect(model.switchRequest == IOSSwitchRequest(runningName: "Home", incomingName: "Office", runningID: home))
+            try await reportRunning(work, model, fake)
+            await model.confirmSwitch()
+            // The agreement was about Home: nothing is saved, stopped or started for it.
+            #expect(model.switchRequest == IOSSwitchRequest(runningName: "Work", incomingName: "Office", runningID: work))
+            #expect(names(model, "Office") == 0 && !model.isBusy)
+            #expect(calls(fake) == [.start(home, transport: nil)])
+            if agrees {
+                await model.confirmSwitch()
+                let office = try #require(model.profiles.first { $0.name == "Office" }).id
+                #expect(names(model, "Office") == 1)
+                #expect(calls(fake) == [.start(home, transport: nil), .stop(work), .start(office, transport: nil)])
+            } else {
+                model.cancelSwitch()
+                #expect(names(model, "Office") == 0)
+                #expect(try await model.store.list().contains { $0.name == "Office" } == false)
+                #expect(model.isTunnelOn(work))
+                #expect(calls(fake) == [.start(home, transport: nil)])
+            }
+            #expect(model.switchRequest == nil)
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test(arguments: [false, true], [false, true])
+        func `another tunnel that came up during the save is asked about before the switch`(homeRan: Bool, agrees: Bool) async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home", "Work"])
+            let home = model.profiles[0].id, work = model.profiles[1].id
+            if homeRan {
+                await model.setTunnel(home, on: true)
+                try await TunnelListSupport.until { model.isTunnelOn(home) }
+            }
+            let before = calls(fake)
+            let gate = InstallGate(fake: fake)
+            model.installProfile = { try await gate.install($0) }
+            try queueReview(model, name: "Office", connect: true)
+            #expect((model.switchRequest != nil) == homeRan)
+            let confirmation = homeRan ? Task { await model.confirmSwitch() } : nil
+            try await TunnelListSupport.eventually { await gate.waiting == 1 }
+            try await reportRunning(work, model, fake)
+            await gate.release()
+            await confirmation?.value
+            try await TunnelListSupport.until { model.switchRequest != nil && !model.isBusy }
+            // Office is saved, so only its start is left to agree to.
+            #expect(model.switchRequest == IOSSwitchRequest(
+                runningName: "Work", incomingName: "Office", savesIncoming: false, runningID: work,
+            ))
+            #expect(model.importOutcome?.start == .notStarted(connection: "“Work” is still connected."), "nothing is starting yet")
+            let office = try #require(model.profiles.first { $0.name == "Office" }).id
+            #expect(calls(fake) == before)
+            if agrees {
+                await model.confirmSwitch()
+                #expect(calls(fake) == before + [.stop(work), .start(office, transport: nil)])
+                #expect(model.importOutcome?.previousName == "Work")
+            } else {
+                model.cancelSwitch()
+                #expect(calls(fake) == before)
+                #expect(model.isTunnelOn(work))
+                #expect(model.importOutcome?.start == .notStarted(connection: "“Work” is still connected."))
+            }
+            #expect(names(model, "Office") == 1)
+            #expect(try await model.store.list().count { $0.name == "Office" } == 1)
+            #expect(model.switchRequest == nil)
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        /// The alert is shown again only for a question that differs from the one just answered.
+        @Test
+        func `a running tunnel with the same name is a question of its own`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home", "Home"])
+            let first = model.profiles[0].id, second = model.profiles[1].id
+            await model.setTunnel(first, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(first) }
+            try queueReview(model, name: "Office", connect: true)
+            let asked = try #require(model.switchRequest)
+            try await reportRunning(second, model, fake)
+            await model.confirmSwitch()
+            let again = try #require(model.switchRequest)
+            #expect(again != asked && again.title == asked.title && again.message == asked.message)
+            model.cancelSwitch()
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test(arguments: [false, true])
+        func `a saved tunnel turned on in Settings while the question is open is followed, not declined`(agrees: Bool) async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Work"])
+            let work = model.profiles[0].id
+            let gate = InstallGate(fake: fake)
+            model.installProfile = { try await gate.install($0) }
+            try queueReview(model, name: "Office", connect: true)
+            try await TunnelListSupport.eventually { await gate.waiting == 1 }
+            try await reportRunning(work, model, fake)
+            await gate.release()
+            try await TunnelListSupport.until { model.switchRequest != nil && !model.isBusy }
+            let office = try #require(model.profiles.first { $0.name == "Office" }).id
+            try await reportRunning(office, model, fake)
+            if agrees { await model.confirmSwitch() } else { model.cancelSwitch() }
+            #expect(model.importOutcome?.start == .connecting)
+            #expect(model.importOutcome?.isUp == true)
+            #expect(model.switchRequest == nil)
+            #expect(calls(fake).isEmpty)
             await TunnelListSupport.finish(model, runner)
         }
     }

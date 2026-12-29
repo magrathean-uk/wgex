@@ -121,9 +121,8 @@ internal final class AppModel: IOSAppState {
     internal var editor: ProfileEditorModel?
     /// Add and Activate while another tunnel runs: named for confirmation before anything is saved or stopped.
     internal var switchRequest: IOSSwitchRequest?
-    @ObservationIgnored internal var stagedSwitch: ProfileEditorModel?
-    /// The review the staged switch was prepared from, so its save is reported on that review.
-    @ObservationIgnored internal var stagedSwitchReview: ImportReviewModel?
+    /// What `switchRequest` asks about, and the tunnel it names (AppModel+ImportCommit.swift).
+    @ObservationIgnored internal var stagedSwitch: StagedSwitch?
     /// The saved and started results of the last Add and Activate, shown until dismissed.
     internal var importOutcome: IOSImportOutcome?
     /// Files that arrived while an import was being saved (AppModel+ImportCommit.swift).

@@ -14,6 +14,8 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case noReply(quiet: Bool)
         /// The start did not happen; `connection` says why, when that is known, and what is connected now.
         case failed(connection: String)
+        /// Another tunnel came up during the save, and the person did not agree to turn it off; `connection` as above.
+        case notStarted(connection: String)
     }
 
     public let profileID: UUID
@@ -55,7 +57,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
     public var isAwaited: Bool {
         switch start {
         case .connecting, .noReply: true
-        case .starting, .started, .failed: false
+        case .starting, .started, .failed, .notStarted: false
         }
     }
 
@@ -103,6 +105,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case .noReply(quiet: true): "“\(name)” is on, no reply yet. \(PlatformStrings.noReplyQuietNote)"
         case .noReply(quiet: false): "“\(name)” is on, but the server has not answered."
         case let .failed(connection): "“\(name)” could not be started. It is saved and stays in the list. \(connection)"
+        case let .notStarted(connection): "“\(name)” was not started. It stays in the list. \(connection)"
         }
     }
 
@@ -132,9 +135,12 @@ public struct IOSSwitchRequest: Equatable, Sendable {
     public let incomingName: String
     /// False for a tunnel that is in the list already: it is only started.
     public let savesIncoming: Bool
+    /// The running tunnel the question is about: two tunnels can have the same name, and each is a question of its own.
+    public let runningID: UUID?
 
-    public init(runningName: String, incomingName: String, savesIncoming: Bool = true) {
+    public init(runningName: String, incomingName: String, savesIncoming: Bool = true, runningID: UUID? = nil) {
         self.runningName = runningName; self.incomingName = incomingName; self.savesIncoming = savesIncoming
+        self.runningID = runningID
     }
 
     public var title: String {
