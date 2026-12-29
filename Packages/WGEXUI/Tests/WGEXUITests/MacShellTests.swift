@@ -245,6 +245,33 @@
         }
 
         @Test
+        func `startup persists exclusive options and boot requires secure install`() async throws {
+            let root = Self.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            let model = shell(service: FakeServiceController(initial: .enabled), operations: MacShellOperations(
+                saveStartup: { profile, option in
+                    var updated = profile; updated.macOptions = option.profileOptions
+                    try await store.save(updated)
+                }, secureInstall: { .verified }, refreshDaemon: { true },
+            ))
+            await model.saveStartup(.boot)
+            #expect(model.startupOption == .off)
+            #expect(model.operationMessage?.contains("secure install") == true)
+            await model.refreshService(); await model.verifySecureInstall()
+            for option in [MacStartupOption.login, .boot, .off] {
+                await model.saveStartup(option)
+                let profile = try #require(model.selectedProfile)
+                let persisted = try await store.load(profile.id)
+                #expect(MacStartupOption(options: persisted.macOptions) == option)
+                #expect(!(persisted.macOptions.startBeforeLogin && persisted.macOptions.autoConnectAtLogin))
+                #expect(model.startupOption == option)
+            }
+        }
+    }
+
+    private extension MacShellTests {
+        @Test
         func `a settings edit keeps a value the service reported before it was sent`() async {
             var proposals: [MacGlobalSettings] = []
             let model = shell(operations: MacShellOperations(setGlobalSettings: { proposals.append($0); return $0 }))
@@ -276,33 +303,6 @@
             #expect(saved == [second.id])
         }
 
-        @Test
-        func `startup persists exclusive options and boot requires secure install`() async throws {
-            let root = Self.scratch()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let store = ProfileStore(container: root)
-            let model = shell(service: FakeServiceController(initial: .enabled), operations: MacShellOperations(
-                saveStartup: { profile, option in
-                    var updated = profile; updated.macOptions = option.profileOptions
-                    try await store.save(updated)
-                }, secureInstall: { .verified }, refreshDaemon: { true },
-            ))
-            await model.saveStartup(.boot)
-            #expect(model.startupOption == .off)
-            #expect(model.operationMessage?.contains("secure install") == true)
-            await model.refreshService(); await model.verifySecureInstall()
-            for option in [MacStartupOption.login, .boot, .off] {
-                await model.saveStartup(option)
-                let profile = try #require(model.selectedProfile)
-                let persisted = try await store.load(profile.id)
-                #expect(MacStartupOption(options: persisted.macOptions) == option)
-                #expect(!(persisted.macOptions.startBeforeLogin && persisted.macOptions.autoConnectAtLogin))
-                #expect(model.startupOption == option)
-            }
-        }
-    }
-
-    private extension MacShellTests {
         /// Kill switch off on a hotel network: nothing is blocked, yet apps get no name resolution while the tunnel is not up.
         @Test(arguments: [
             TunnelPhase.preparing(generation),

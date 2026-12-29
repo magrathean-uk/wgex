@@ -22,7 +22,7 @@
         /// The title, plus the report's age when only an old report is left.
         public let toolTip: String
         /// The state behind the mark and word, for the menu's rows: read once, so they cannot disagree with the verdict.
-        internal let state: MacTunnelState
+        package let state: MacTunnelState
 
         public init(model: MacShellModel) {
             let presentation = model.presentation

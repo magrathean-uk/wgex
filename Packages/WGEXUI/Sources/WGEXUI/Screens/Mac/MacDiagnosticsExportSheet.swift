@@ -44,9 +44,9 @@
                         export.abandon()
                         dismiss()
                     }
-                        .wgexControl(.settings, "closeDiagnosticsSheet", label: export.closeTitle)
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(export.isWriting)
+                    .wgexControl(.settings, "closeDiagnosticsSheet", label: export.closeTitle)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(export.isWriting)
                     Button(MacStrings.exportEllipsis) { export.start() }
                         .wgexControl(.settings, "exportDiagnostics", label: MacStrings.exportDiagnostics)
                         .buttonStyle(.macPrimary)

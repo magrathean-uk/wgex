@@ -7,7 +7,8 @@
     import WGEXCore
 
     /// Log (SPEC 8.4, E6): fills its page. Events lists every held event, oldest first; Raw shows the background service
-    /// log, read only while Raw is shown in a window that can be seen. The tab switch, Save Log… and Export Diagnostics… sit on the title line.
+    /// log, read only while Raw is shown in a window that can be seen. The tab switch, Save Log… and Export Diagnostics…
+    /// sit on the title line.
     package struct MacLogPage: View {
         private let model: MacShellModel
         @Environment(\.wgexSurfaceVisible) private var surfaceVisible

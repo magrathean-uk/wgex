@@ -327,13 +327,6 @@
             #endif
         }
 
-        #if DEBUG || WGEX_LAB_BUILD
-            /// The harness's example configuration; nil when the bundle holds none, as in the project's own targets.
-            internal static var exampleFixtureURL: URL? {
-                Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf")
-            }
-        #endif
-
         /// Fixed test material only; no arbitrary configuration String is accepted by the harness.
         public func loadFixture(name: String) async {
             #if DEBUG || WGEX_LAB_BUILD
@@ -461,4 +454,12 @@
         }
     }
 
+    #if DEBUG || WGEX_LAB_BUILD
+        public extension MacAppModel {
+            /// The harness's example configuration; nil when the bundle holds none, as in the project's own targets.
+            static var exampleFixtureURL: URL? {
+                Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf")
+            }
+        }
+    #endif
 #endif
