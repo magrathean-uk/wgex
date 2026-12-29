@@ -494,7 +494,12 @@ func (a *Adapter) change(ctx context.Context, typ uint16, body []byte, flags uin
 func (a *Adapter) dump(ctx context.Context, typ uint16, f byte) ([][]byte, error) {
 	b := make([]byte, 12)
 	b[0] = f
-	return a.request(ctx, typ, unix.NLM_F_DUMP, b)
+	rows, err := a.request(ctx, typ, unix.NLM_F_DUMP, b)
+	// A kernel without IPv6 answers so. It has no IPv6 routes or rules to list; every other failure stays one.
+	if f == unix.AF_INET6 && errors.Is(err, unix.EAFNOSUPPORT) {
+		return nil, nil
+	}
+	return rows, err
 }
 func request(ctx context.Context, typ, flags uint16, body []byte) ([][]byte, error) {
 	if err := ctx.Err(); err != nil {

@@ -162,6 +162,44 @@ func TestFailedDumpDuringRemovalKeepsTheLedger(t *testing.T) {
 	}
 }
 
+func TestAKernelWithoutIPv6HasNoIPv6Rows(t *testing.T) {
+	ctx := context.Background()
+	for name, test := range map[string]struct {
+		family byte
+		code   int32
+		want   error
+	}{
+		"no IPv6":            {unix.AF_INET6, -int32(unix.EAFNOSUPPORT), nil},
+		"another failure":    {unix.AF_INET6, -int32(unix.ENOMEM), unix.ENOMEM},
+		"the same over IPv4": {unix.AF_INET, -int32(unix.EAFNOSUPPORT), unix.EAFNOSUPPORT},
+	} {
+		in := fixture()
+		l := &memoryLedger{in: in, table: 42900, priority: 12900, exists: true}
+		a, err := New(l, 42900, 12900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.request = func(_ context.Context, _, _ uint16, body []byte) ([][]byte, error) {
+			end := done(0)
+			if body[0] == test.family {
+				end = done(test.code)
+			}
+			var got reply
+			if _, err := got.take([]syscall.NetlinkMessage{end}); err != nil {
+				return nil, err
+			}
+			return got.rows, nil
+		}
+		if err := a.empty(ctx); !errors.Is(err, test.want) {
+			t.Errorf("%s: empty: %v, want %v", name, err, test.want)
+		}
+		// A reservation made while the kernel still had IPv6 can be released.
+		if err := a.Remove(ctx, in.Resource); !errors.Is(err, test.want) || l.exists != (test.want != nil) {
+			t.Errorf("%s: remove: %v, ledger kept: %v", name, err, l.exists)
+		}
+	}
+}
+
 func TestRouteKernel(t *testing.T) {
 	if os.Getenv("WGEX_ROUTE_PRIVILEGED") != "1" {
 		t.Skip("privileged container only")
