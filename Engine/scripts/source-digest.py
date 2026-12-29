@@ -150,9 +150,11 @@ def verify(root, binary, test_support, toolchain=None):
             raise ValueError("XCFramework archive checksum differs")
         if digest.encode() not in archive.read_bytes():
             raise ValueError("XCFramework build info lacks the source digest")
+        headers = xcf / identifier / library["HeadersPath"]
+        refuse_link(headers, identifier, "headers directory")
         for name in TEST_HEADERS if test_support else HEADERS:
             source = root / "Engine/go" / name
-            packaged = xcf / identifier / library["HeadersPath"] / source.name
+            packaged = headers / source.name
             refuse_link(packaged, identifier, source.name)
             if not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
                 raise ValueError(f"XCFramework {identifier}/{source.name} is missing or differs from Engine/go/{name}")

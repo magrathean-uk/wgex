@@ -3234,6 +3234,12 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
                 with self.subTest(xcframework=name, platform=platform, fault="no Headers directory"):
                     headers.rename(self.work / "headers-aside")
                     refused(f"XCFramework {platform}-arm64/wgex.h is missing or differs")
+                    # Another directory of the same XCFramework with the right files is still not this slice's own.
+                    shutil.copytree(self.work / "headers-aside", xcf / "other-headers")
+                    headers.symlink_to("../other-headers", target_is_directory=True)
+                    refused(f"symlinked engine artefact {name}/{platform}-arm64 (the headers directory is a link")
+                    headers.unlink()
+                    shutil.rmtree(xcf / "other-headers")
                     (self.work / "headers-aside").rename(headers)
                 for file in files:
                     packaged = headers / file
