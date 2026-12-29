@@ -67,7 +67,7 @@ class CatalogueTests(unittest.TestCase):
 
 
 class StatusReducerTests(unittest.TestCase):
-    ID = "00000000-0000-4000-8000-000000000109"
+    ID = "00000000-0000-4000-8000-0000ABCDEF09"  # letters, so that the armed (lower case) and requested spellings differ
 
     STARTED = "Tue Nov 10 07:00:00 2026"
 
