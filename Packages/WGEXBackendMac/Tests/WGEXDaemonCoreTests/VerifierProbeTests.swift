@@ -63,7 +63,7 @@ private struct VerifierProbeTests {
     }
 
     @Test
-    func `probe one transient journal write error fences later mutations`() throws {
+    func `probe one transient journal write error leaves the next mutation to commit`() throws {
         let harness = try ControllerHarness(), fail = Mutex(false)
         let directory = try StateDirectory(root: harness.root, observingWrites: { _ in
             if fail.withLock({ $0 }) {
@@ -72,11 +72,13 @@ private struct VerifierProbeTests {
         })
         let journal = try DaemonJournal(directory: directory)
         let generation = try journal.allocate(intent: nil)
+        let before = journal.snapshot().pfPolicy
         fail.withLock { $0 = true }
-        #expect(throws: (any Error).self) { try journal.mutate(generation: generation) { $0.pfPolicy = .lockdown } }
+        #expect(throws: HostTestError.self) { try journal.mutate(generation: generation) { $0.pfPolicy = .lockdown } }
+        #expect(journal.snapshot().pfPolicy == before)
         fail.withLock { $0 = false }
-        var later: any Error?
-        do { try journal.mutate(generation: generation) { $0.pfPolicy = .error } } catch { later = error }
-        #expect(later == nil, "mutation after the transient error: \(String(describing: later))")
+        try journal.mutate(generation: generation) { $0.pfPolicy = .error }
+        #expect(journal.snapshot().pfPolicy == .error)
+        #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().pfPolicy == .error)
     }
 }
