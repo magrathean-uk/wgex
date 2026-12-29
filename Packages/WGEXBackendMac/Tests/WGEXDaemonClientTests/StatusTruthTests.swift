@@ -110,14 +110,14 @@ private struct StatusTruthTests {
         let transport = ScriptedStatusTransport()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         _ = try await client.connect()
+        // Connecting already subscribes and reads the status: only what is sent after the loss counts.
+        let setup = await transport.requests.count
         await transport.emit(.subscriptionLost)
-        for _ in 0 ..< 1000 {
-            if await transport.requests.count >= 5 {
-                break
-            }
-            await Task.yield()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await transport.requests.count < setup + 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await transport.requests.suffix(2) == [.subscribeEvents(includeLogs: false), .status])
+        #expect(await Array(transport.requests.dropFirst(setup)) == [.subscribeEvents(includeLogs: false), .status])
         await client.disconnect()
     }
 
