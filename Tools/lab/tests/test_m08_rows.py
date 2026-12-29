@@ -477,6 +477,20 @@ class KillSwitchEvidenceTests(unittest.TestCase):
                     self.assertEqual(rows.checks, [])
                     self.assertEqual(M.outcome(rows.checks, caught.exception)[0], "notMeasured")
 
+    def test_a_missing_switch_never_hides_a_check_that_already_failed(self):
+        off = dict(protection="protected", killSwitchActive=False)
+        for interface, result in (("utun5", "failed"), ("en0", "notMeasured")):
+            with self.subTest(interface=interface):
+                rows = WindowRows(off)
+                rows.route = lambda dst, interface=interface: interface if dst == M.EXCLUDED_DST else "utun5"
+                rows.routes("", excluded=True)
+                with self.assertRaises(M.Precondition) as caught:
+                    rows.traffic("main", [], {})
+                record = M.verdict("EXCL-ADDR", 1, rows.checks, caught.exception, {}, {}, {})
+                self.assertEqual((record["result"], record["rowCompleted"], record["expectationsMet"]), (result, False, False))
+                self.assertIn("killSwitchActive true", record["firstCause"])
+                self.assertEqual("excludedRoute" in record["firstCause"], result == "failed")
+
     def test_a_switch_that_is_not_on_after_the_window_fails_the_end_check(self):
         for document in self.NOT_ON:
             with self.subTest(document=document):
