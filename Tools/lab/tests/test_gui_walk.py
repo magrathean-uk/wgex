@@ -204,7 +204,8 @@ class BestReadTests(unittest.TestCase):
         ranked = sorted([NO_WINDOW, "", TRUNCATED_WALK, ERRORS_WALK, COMPLETE_ERRORS_WALK, COMPLETE_WALK], key=LIVE.dump_rank)
         self.assertEqual(ranked[2:], [TRUNCATED_WALK, ERRORS_WALK, COMPLETE_ERRORS_WALK, COMPLETE_WALK])
         self.assertEqual({LIVE.dump_rank(NO_WINDOW), LIVE.dump_rank("")}, {(0, 0, 0, 0)})
-        self.assertGreater(LIVE.dump_rank(COMPLETE_ERRORS_WALK), LIVE.dump_rank(ERRORS_WALK), "more element lines beat fewer errors")
+        short_clean = TRUNCATED + "ax-walk: elements=5 truncated=0 errors=0\n"
+        self.assertGreater(LIVE.dump_rank(COMPLETE_ERRORS_WALK), LIVE.dump_rank(short_clean), "more element lines beat fewer errors")
         runner, live = element.session(TRUNCATED_WALK, NO_WINDOW)
         self.assertEqual(live.read_dump("1", check=False), TRUNCATED_WALK, "a failed re-read never replaces a readable one")
         self.assertEqual(len(element.gui(runner, "dump")), 2, "and it ends the retries")
