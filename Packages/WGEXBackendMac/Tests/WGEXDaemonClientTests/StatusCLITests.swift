@@ -106,9 +106,16 @@ private struct StatusCLITests {
 
     @Test
     func `stop and cutover status keep the uninstall field`() async throws {
-        let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: false, pendingStep: nil))
+        let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: true, pendingStep: nil))
         let cutover = await cli.run(["cutover", "status", "--json"])
-        #expect(try jsonFields(cutover)["uninstall"] is [String: Any])
+        let down = await cli.run(["down", "--json"])
+        #expect(down.exitCode == 0)
+        #expect(try jsonFields(down)["result"] as? String == "stopped")
+        for result in [cutover, down] {
+            let uninstall = try #require(jsonFields(result)["uninstall"] as? [String: Any])
+            #expect(uninstall["completed"] as? Bool == true)
+            #expect(uninstall["purgeState"] as? Bool == true)
+        }
         await client.disconnect()
     }
 }
