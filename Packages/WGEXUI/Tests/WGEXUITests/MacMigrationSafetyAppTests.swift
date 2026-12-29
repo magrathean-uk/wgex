@@ -321,18 +321,24 @@
 
         // MARK: N5
 
-        @Test func `the watch task does not keep the app model alive`() async {
+        @Test func `the watch task does not keep the app model alive`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             weak var weakApp: MacAppModel?
+            // Kept past the model, which never cancels it: the check is made while the task still observes.
+            var watcher: Task<Void, Never>?
             do {
                 let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
                 weakApp = app
                 app.startMigrationWatching()
+                watcher = app.migrationTask
                 await Task.yield()
             }
             for _ in 0 ..< 200 where weakApp != nil { await Task.yield() }
             #expect(weakApp == nil)
+            let observing = try #require(watcher)
+            observing.cancel()
+            await observing.value
         }
     }
 #endif

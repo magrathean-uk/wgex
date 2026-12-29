@@ -50,11 +50,22 @@
             #expect(model.returnWarning != nil)
         }
 
-        @Test func `the watcher looks on app start and when the menu opens, once each and never by itself`() async {
-            let shell = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true))
+        @Test func `the watcher looks on app start and when the menu opens, once each and never by itself`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
+            let shell = app.shell
             var looks = 0
             shell.migration.scan = { looks += 1; return .unavailable }
-            await shell.migration.refreshWatch() // what the app does at start
+            app.startMigrationWatching()
+            app.startMigrationWatching()
+            defer { app.stopObserving() }
+            for _ in 0 ..< 500 where looks == 0 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            for _ in 0 ..< 50 {
+                await Task.yield()
+            }
             #expect(looks == 1)
             await shell.menuOpened()
             #expect(looks == 2)
