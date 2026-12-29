@@ -2337,6 +2337,30 @@ private let package = Package(
         self.assertIn("WGEXProfileStore/WGEXProfileStore: File.swift imports WGEXPolicy, which the target does not list", result.stderr)
         self.assertNotIn("WGEXProfileStoreTests", result.stderr)
 
+    def test_package_deps_reads_imports_with_an_access_level_like_plain_ones(self):
+        """An access level, alone or after attributes, changes neither verdict: a declared dependency passes, and an
+        undeclared own module and SwiftUI fail."""
+        levels = ("public", "package", "internal", "fileprivate", "private")
+        prefixes = [f"{level} " for level in levels] + ["@preconcurrency internal ", "@_spi(Store) @preconcurrency public "]
+        packages = self.package_deps_fixture("")
+        source = packages / "WGEXProfileStore/Sources/WGEXProfileStore/File.swift"
+
+        def check(line):
+            source.write_text(line + "\n")
+            return self.run_package_deps(packages)
+
+        undeclared, swiftui = check("import WGEXPolicy"), check("import SwiftUI")
+        self.assertIn("File.swift imports WGEXPolicy, which the target does not list", undeclared.stderr)
+        self.assertIn("imports SwiftUI (File.swift); only WGEXUI and WGEXUITesting may", swiftui.stderr)
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                accepted = check(f"{prefix}import WGEXCore")
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                for line, plain in ((f"{prefix}import WGEXPolicy", undeclared), (f"{prefix}import struct WGEXPolicy.Rule", undeclared),
+                                    (f"{prefix}import SwiftUI", swiftui)):
+                    result = check(line)
+                    self.assertEqual((result.returncode, result.stderr), (1, plain.stderr), line)
+
     def test_public_prose_check_fails_closed_under_posix_mode(self):
         """M1-10x item 5 (M1-10w FIX1-VERIFY NEW-2): called directly with POSIXLY_CORRECT=1 (bash 3.2 then has no process
         substitution) a denylisted term still fails the check; it is never rc 0 behind a syntax error."""
