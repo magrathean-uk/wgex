@@ -134,12 +134,21 @@ def read_plist(path):
         return plistlib.load(handle)
 
 
+def accessed_api_entries(manifest):
+    """The dictionaries of NSPrivacyAccessedAPITypes, and whether the value is an array of nothing else."""
+    declared = manifest.get("NSPrivacyAccessedAPITypes", []) if isinstance(manifest, dict) else None
+    entries = [entry for entry in declared if isinstance(entry, dict)] if isinstance(declared, list) else []
+    return entries, isinstance(declared, list) and len(entries) == len(declared)
+
+
 def check_manifest_content(path):
     """A manifest must say: no tracking, no tracking domains, no collected data, and only known API reasons."""
     try:
         manifest = read_plist(path)
     except (OSError, plistlib.InvalidFileException, ValueError) as error:
         return [f"manifest: {path} is not a readable property list: {error}"]
+    if not isinstance(manifest, dict):
+        return [f"manifest: {path} is not a dictionary"]
     errors = []
     if manifest.get("NSPrivacyTracking") is not False:
         errors.append(f"manifest: {path} must set NSPrivacyTracking to false")
@@ -147,12 +156,16 @@ def check_manifest_content(path):
         errors.append(f"manifest: {path} must list no NSPrivacyTrackingDomains")
     if manifest.get("NSPrivacyCollectedDataTypes") != []:
         errors.append(f"manifest: {path} must list no NSPrivacyCollectedDataTypes (the app collects no data)")
-    for entry in manifest.get("NSPrivacyAccessedAPITypes", []):
+    entries, well_formed = accessed_api_entries(manifest)
+    if not well_formed:
+        errors.append(f"manifest: {path} must declare NSPrivacyAccessedAPITypes as an array of dictionaries")
+    for entry in entries:
         category = entry.get("NSPrivacyAccessedAPIType")
-        reasons = entry.get("NSPrivacyAccessedAPITypeReasons") or []
-        if category not in API_REASONS:
+        reasons = entry.get("NSPrivacyAccessedAPITypeReasons")
+        if not isinstance(category, str) or category not in API_REASONS:
             errors.append(f"manifest: {path} declares an unknown API category {category}")
-        elif not reasons or not set(reasons) <= API_REASONS[category]:
+        elif not isinstance(reasons, list) or not reasons or not all(isinstance(reason, str) and reason in API_REASONS[category]
+                                                                     for reason in reasons):
             errors.append(f"manifest: {path} gives {category} reasons {reasons} that are not valid for it")
     return errors
 
@@ -175,7 +188,7 @@ def check_user_defaults(root):
     if not used:
         return []
     try:
-        entries = read_plist(Path(root) / APP_MANIFEST).get("NSPrivacyAccessedAPITypes", [])
+        entries, _ = accessed_api_entries(read_plist(Path(root) / APP_MANIFEST))
     except (OSError, plistlib.InvalidFileException, ValueError):
         return []  # check_sources reports a missing or unreadable manifest.
     if any(entry.get("NSPrivacyAccessedAPIType") == _CATEGORY + "UserDefaults" for entry in entries):

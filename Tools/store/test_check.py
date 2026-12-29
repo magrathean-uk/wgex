@@ -186,6 +186,36 @@ class StoreCheckTests(unittest.TestCase):
         self.assertIn("NSPrivacyTracking", err)
         self.assertIn("not valid for it", err)
 
+    def test_privacy_reasons_and_api_entries_of_the_wrong_type_fail(self):
+        category = "NSPrivacyAccessedAPICategoryFileTimestamp"
+        entry = {"NSPrivacyAccessedAPIType": category, "NSPrivacyAccessedAPITypeReasons": ["C617.1"]}
+        bad_values = (
+            [dict(entry, NSPrivacyAccessedAPITypeReasons={"C617.1": True})],
+            [dict(entry, NSPrivacyAccessedAPITypeReasons=["C617.1", {}])],
+            [dict(entry, NSPrivacyAccessedAPIType=[category])],
+            [entry, "text"],
+            {category: entry},
+        )
+        for value in bad_values:
+            with self.subTest(value=value):
+                tree = self.make_tree()
+                # The user-defaults scan reads the app manifest too, and must leave the report to the manifest check.
+                (tree / "Apps/WGEXiOS").mkdir(parents=True, exist_ok=True)
+                (tree / "Apps/WGEXiOS/Marker.swift").write_text("let store = UserDefaults.standard\n", encoding="utf-8")
+                app = make_app(tree / "Products")
+                for path in (app / "Info.plist", app / "PlugIns/WGEXTunnel.appex/Info.plist"):
+                    write_plist(path, {check.EXPORT_KEY: True})
+                self.assertEqual(self.archive(app), (0, ""))
+                bad = dict(GOOD_MANIFEST, NSPrivacyAccessedAPITypes=value)
+                write_plist(tree / check.APP_MANIFEST, bad)
+                write_plist(app / check.MANIFESTS[0][1], bad)
+                code, _, err = run(tree)
+                self.assertEqual(code, 1)
+                self.assertIn(f"manifest: {tree / check.APP_MANIFEST}", err)
+                code, err = self.archive(app)
+                self.assertEqual(code, 1)
+                self.assertIn(f"manifest: {app / check.MANIFESTS[0][1]}", err)
+
     def test_undeclared_user_defaults_fail_and_declared_ones_pass(self):
         for source in ("Apps/WGEXiOS/Marker.swift", "Packages/WGEXUI/Sources/WGEXUI/Marker.swift"):
             with self.subTest(source=source):
