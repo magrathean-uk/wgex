@@ -136,6 +136,32 @@ func TestRunWithFixedClientKey(t *testing.T) {
 	}
 }
 
+func TestRepeatedFixedClientIsRefused(t *testing.T) {
+	t.Parallel()
+	first := filepath.Join(fixtureKeys, "client1.pub")
+	body, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "copy.pub")
+	if err := os.WriteFile(copied, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, second := range []string{first, copied} {
+		var stdout, stderr bytes.Buffer
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		code := run(ctx, []string{"--listen", "127.0.0.1:0", "--client-key-file", first, "--client-key-file", second}, &stdout, &stderr)
+		cancel()
+		events := stdout.String()
+		if code == 0 || !strings.Contains(events, "number 1 and number 2 hold the same public key") {
+			t.Fatalf("repeated fixed client: exit %d: %s%s", code, events, stderr.String())
+		}
+		if strings.Contains(events, `"started"`) || strings.Contains(events, `"client"`) {
+			t.Fatalf("a started or client event came before the refusal:\n%s", events)
+		}
+	}
+}
+
 func TestFixedClientsComeBeforeGeneratedPeers(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
