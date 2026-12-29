@@ -78,6 +78,20 @@ package final class ModelStack: Sendable {
     }
 }
 
+package extension NetworkPortHarness {
+    /// Records the model's utun7 as this harness's tunnel, with the canary route over its en0 and `router`.
+    func journalCanary(model: DarwinRouteKernelModel, router: String) throws -> OwnedCanaryRoute {
+        guard let physical = model.identity(named: "en0") else { throw HostTestError.injected }
+        let canary = try OwnedCanaryRoute(identity: physical, router: router)
+        try journal.mutate(generation: generation) {
+            $0.resources[0].identity = model.identity(named: "utun7")
+            $0.resources[0].canaryRoute = canary
+            $0.resources[0].routes.append(canary.route)
+        }
+        return canary
+    }
+}
+
 /// The host policy fake whose evaluation canary is a datagram bound to en0 (index 4) and sent to 192.0.2.1 through the
 /// route model. Like SystemCanaryProbe under PolicyEnforcer, a send without a route fails the evaluation with
 /// pfCanaryFailed and leaves the loaded policy unmeasured (M1-19 D15).
