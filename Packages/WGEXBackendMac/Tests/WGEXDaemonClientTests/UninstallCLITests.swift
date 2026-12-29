@@ -28,7 +28,6 @@ private final class Counter: @unchecked Sendable {
 }
 
 private struct Rig {
-    let service: ClientService
     let transport: RecordingClientTransport
     let client: DaemonClient
     let cli: WGEXCLICore
@@ -36,9 +35,9 @@ private struct Rig {
     let questions = Counter()
 
     init(interactive: Bool = true, answer: Bool = true, grantFails: Bool = false) {
-        let (service, _, transport, client) = clientFixture()
+        let (_, _, transport, client) = clientFixture()
         let grants = grants, questions = questions
-        self.service = service; self.transport = transport; self.client = client
+        self.transport = transport; self.client = client
         cli = WGEXCLICore(
             client: client, service: UninstallCLIService(),
             grant: {

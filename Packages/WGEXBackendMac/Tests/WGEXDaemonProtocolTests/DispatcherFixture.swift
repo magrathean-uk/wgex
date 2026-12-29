@@ -8,7 +8,6 @@ package actor DispatcherService: DaemonService {
     package let otherProfile = UUID()
     package var calls: [Request] = []
     package var contexts: [DaemonRequestContext] = []
-    package var receivedSecrets = false
     package var active: UUID?
     package var waitForMutation = false
     private var waitedKind = RequestKind.startIntent
@@ -65,9 +64,6 @@ package actor DispatcherService: DaemonService {
     package func handle(_ request: Request, context: DaemonRequestContext, secrets: consuming SecretBundle?) async -> Reply {
         calls.append(request)
         contexts.append(context)
-        if let secrets {
-            receivedSecrets = secrets.wireByteCount >= 37
-        }
         if waitForMutation, request.kind == waitedKind {
             await withCheckedContinuation { waiting = $0 }
         }
