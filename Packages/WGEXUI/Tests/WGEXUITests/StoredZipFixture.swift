@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 
 #if os(macOS)
     import Foundation
 
     /// Writes the archives of the Mac import suites.
-    enum StoredZipFixture {
+    internal enum StoredZipFixture {
         /// A stored (uncompressed) archive of `(name, payload)` entries.
-        static func data(_ entries: [(String, [UInt8])]) -> Data {
+        internal static func data(_ entries: [(String, [UInt8])]) -> Data {
             var local = Data(), central = Data()
             func u16(_ value: Int, _ data: inout Data) {
                 data.append(UInt8(truncatingIfNeeded: value)); data.append(UInt8(truncatingIfNeeded: value >> 8))

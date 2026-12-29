@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 
 import Darwin
 import Foundation
 import Testing
 
 /// Where design pictures may go: anywhere but the repository. Both picture suites create their directory through this.
-enum DesignShotDirectory {
-    struct Refused: Error {}
+internal enum DesignShotDirectory {
+    internal struct Refused: Error {}
 
     private static let checkout = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// Creates `path` unless it is `repository` or lies in it, also through a link. Nothing is created when it is refused.
-    static func create(_ path: String, outside repository: URL = checkout) throws -> URL {
+    internal static func create(_ path: String, outside repository: URL = checkout) throws -> URL {
         let directory = URL(filePath: path, directoryHint: .isDirectory)
         // ".." would make the walk up the path mean something else than the file system does.
         guard !directory.pathComponents.contains("..") else { throw Refused() }

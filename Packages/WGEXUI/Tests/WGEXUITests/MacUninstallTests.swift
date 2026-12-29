@@ -209,16 +209,6 @@
         }
 
         @Test
-        func `a cancelled wait for a write that never comes returns and lets a late writer through`() async {
-            let gate = PreferenceGate()
-            let wait = Task { await gate.waitForWrite() }
-            await Task.yield()
-            wait.cancel()
-            await wait.value
-            await gate.enter()
-        }
-
-        @Test
         func `the box cannot change once the daemon step has succeeded`() async throws {
             let rig = try await UninstallRig.make(daemonServiceFailures: 1)
             #expect(rig.uninstall.canChoosePurge)

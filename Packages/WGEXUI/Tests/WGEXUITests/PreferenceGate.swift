@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 
 #if os(macOS)
+    import Testing
+
     /// Holds the first preference write before it reaches `MacPersistence`, so a test can remove the app data under it.
     /// A cancelled wait for that write returns, and lets whatever is held or arrives later go through.
-    @MainActor final class PreferenceGate {
+    @MainActor internal final class PreferenceGate {
         private var held: CheckedContinuation<Void, Never>?
         private var arrival: CheckedContinuation<Void, Never>?
         private var arrived = false
         private var abandoned = false
 
-        func enter() async {
+        internal func enter() async {
             guard !arrived, !abandoned else { return }
             arrived = true
             arrival?.resume()
@@ -17,7 +20,7 @@
             await withCheckedContinuation { held = $0 }
         }
 
-        func waitForWrite() async {
+        internal func waitForWrite() async {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
                     if arrived {
@@ -34,7 +37,7 @@
             }
         }
 
-        func release() {
+        internal func release() {
             held?.resume()
             held = nil
         }
@@ -44,6 +47,18 @@
             arrival?.resume()
             arrival = nil
             release()
+        }
+    }
+
+    @MainActor @Suite(.timeLimit(.minutes(1)))
+    private struct PreferenceGateTests {
+        @Test func `a cancelled wait for a write that never comes returns and lets a late writer through`() async {
+            let gate = PreferenceGate()
+            let wait = Task { await gate.waitForWrite() }
+            await Task.yield()
+            wait.cancel()
+            await wait.value
+            await gate.enter()
         }
     }
 #endif

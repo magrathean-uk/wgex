@@ -69,7 +69,7 @@ private struct TunnelExportFlowTests {
     }
 
     @Test(arguments: [false, true])
-    func `a read that ends after its request was replaced changes nothing`(_ oldFails: Bool) async throws {
+    func `a read that ends after its request was replaced changes nothing`(_ oldFails: Bool) async {
         let reads = Reads()
         let flow = TunnelExportFlow(load: {
             try await withCheckedThrowingContinuation { reads.pending.append($0) }
