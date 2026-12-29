@@ -20,7 +20,7 @@ public actor NEManagerClient: TunnelBackend {
     private let restartConfirmationTimeout: Duration
     internal let sleep: @Sendable (Duration) async throws -> Void
     internal nonisolated let hub = StatusHub()
-    private var records: [VPNManagerRecord]?
+    internal var records: [VPNManagerRecord]?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var intent: UInt64 = 0
@@ -44,12 +44,12 @@ public actor NEManagerClient: TunnelBackend {
     internal var attempts: [UUID: UInt64] = [:]
     private var observer: Task<Void, Never>?
     /// The manager this client is restarting: its new session already has its generation.
-    private var restarting: UUID?
+    internal var restarting: UUID?
     /// What each running tunnel last took, kept from the moment a changed profile is saved over it until the change is
     /// applied or the tunnel goes down, so a retried install re-applies a change that failed instead of skipping it.
-    private var unapplied: [UUID: VPNManagerRecord] = [:]
+    internal var unapplied: [UUID: VPNManagerRecord] = [:]
     /// Tunnels that were coming up when a change a reload can bring was saved: it is applied as soon as they are connected.
-    private var awaitingConnection: Set<UUID> = []
+    internal var awaitingConnection: Set<UUID> = []
     /// Advanced by every start, stop and remove as it arrives. An install belongs to the operation current when it
     /// arrived; a later start, stop or remove supersedes it.
     private var operation: UInt64 = 0
@@ -315,20 +315,7 @@ public actor NEManagerClient: TunnelBackend {
                 }
                 guard revision == intent else { throw TunnelError.cancelled }
             }
-            let read = find(id)?.status ?? known?.status
-            if let read, !Self.isUp(read) {
-                // Already down: no change will be notified, so nothing is shown as stopping. A report that still has it up
-                // takes what was just read.
-                if let published, published.manager == id, Self.isUp(published.status) {
-                    statuses[id] = read
-                    report(read, of: id)
-                }
-            } else if profileIDs[id] != nil,
-                      focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected)
-            {
-                // Stopping a profile that is not up never takes the report from the tunnel that is.
-                focus = id; publish(.disconnecting, for: id)
-            }
+            showStopping(id, known: known)
             try await stopReported(id, last: known?.status)
             // The stop is confirmed, with or without a notification that says so.
             await settle(id, assumed: .disconnecting, unread: .disconnected)
@@ -342,7 +329,7 @@ public actor NEManagerClient: TunnelBackend {
     }
 }
 
-private extension NEManagerClient {
+internal extension NEManagerClient {
     /// A stop that was refused or not confirmed leaves the tunnel as the system has it, not at "disconnecting".
     func stopReported(_ id: UUID, last: VPNStatus?) async throws {
         do { try await system.stop(id) }
@@ -352,17 +339,6 @@ private extension NEManagerClient {
             }
             throw error
         }
-    }
-
-    /// Ends a status this client assumed for its own operation when no notification has ended it: reads the system and
-    /// reports what it says, or `unread` when it cannot be read. A newer status, heard meanwhile, stands.
-    func settle(_ id: UUID, assumed: VPNStatus, unread: VPNStatus?) async {
-        guard published?.manager == id, published?.status == assumed else { return }
-        try? await reload()
-        guard let status = find(id)?.status ?? unread, status != assumed,
-              published?.manager == id, published?.status == assumed else { return }
-        statuses[id] = status
-        report(status, of: id)
     }
 
     func apply(_ desired: VPNManagerRecord, over old: VPNManagerRecord, operation: UInt64) async throws {
@@ -401,24 +377,7 @@ private extension NEManagerClient {
         try await system.stop(record.id)
         // Down now: whatever runs next reads the saved profile, whether or not this start completes.
         unapplied[record.id] = nil
-        guard focus == record.id, published?.manager == record.id else {
-            return try await confirmStart(record, operation: operation)
-        }
-        // The session is over, whether or not the status stream shows it: its measurements and late answers are retired.
-        restarting = record.id
-        defer { restarting = nil }
-        generation = generation.next()
-        publish(.connecting, for: record.id)
-        do { try await confirmStart(record, operation: operation) }
-        catch {
-            await settle(record.id, assumed: .connecting, unread: nil)
-            throw error
-        }
-        // The system has been seen connected; the stream may not have said so yet, or may never.
-        if published?.manager == record.id, published?.status == .connecting {
-            statuses[record.id] = .connected
-            report(.connected, of: record.id)
-        }
+        try await confirmSession(record, operation: operation)
     }
 
     /// Ends any restart confirmation still waiting, as interrupted, and opens a new operation.
@@ -528,7 +487,7 @@ private extension NEManagerClient {
     }
 
     /// Moves the report to the manager that holds it now (`receive`).
-    private func report(_ status: VPNStatus, of id: UUID) {
+    func report(_ status: VPNStatus, of id: UUID) {
         if VPNManagerRecord.isLive(status) {
             // An established session only ever reasserts: one seen coming up again is a new one.
             let continuing = published.map {
@@ -580,24 +539,6 @@ private extension NEManagerClient {
             profileIDs[record.id] = record.configuration.profileID
         }
         retire(allBut: Set(loaded.map(\.id)))
-    }
-
-    /// A manager that a successful load no longer lists is gone: nothing more of it is reported or waited for, and the report
-    /// moves to another manager that is up, or says idle.
-    private func retire(allBut present: Set<UUID>) {
-        for id in profileIDs.keys.filter({ !present.contains($0) }) {
-            profileIDs[id] = nil; statuses[id] = nil; unapplied[id] = nil
-            awaitingConnection.remove(id)
-            attempts[id, default: 0] &+= 1
-        }
-        guard let gone = focus, !present.contains(gone) else { return }
-        focus = nil; published = nil; providerReport = nil
-        if let next = Self.preferred(records ?? []) {
-            generation = generation.next(); focus = next.id
-            publish(next.status, for: next.id)
-        } else {
-            hub.publish(composed(.disconnected))
-        }
     }
 
     func find(_ id: UUID) -> VPNManagerRecord? {
