@@ -12,13 +12,14 @@ SPEC.loader.exec_module(R)
 
 
 class ReceiverTests(unittest.TestCase):
-    def test_a_received_tcp_marker_survives_a_closed_client_response(self):
+    def poll_stream(self, *chunks):
+        """One accepted TCP client whose reads return the chunks in turn; returns (receiver, client)."""
         receiver = R.Receiver.__new__(R.Receiver)
         receiver.scope, receiver.controls, receiver.observations = "outside_tunnel", set(), []
         receiver.last_poll, receiver.healthy = time.monotonic(), True
         client = MagicMock()
         client.__enter__.return_value = client
-        client.recv.return_value = b"WGEXLEAK fixture-received"
+        client.recv.side_effect = list(chunks)
         client.sendall.side_effect = BrokenPipeError()
         listener = Mock()
         listener.accept.return_value = (client, None)
@@ -26,7 +27,27 @@ class ReceiverTests(unittest.TestCase):
         receiver.selector = Mock()
         receiver.selector.select.return_value = [(key, 1)]
         receiver.poll()
+        return receiver, client
+
+    def test_a_received_tcp_marker_survives_a_closed_client_response(self):
+        receiver, _ = self.poll_stream(b"WGEXLEAK fixture-received", b"")
         self.assertEqual(receiver.observations[0]["proto"], "tcp")
+
+    def test_a_split_marker_is_recorded_once_and_whole(self):
+        for proto, chunks in [("tcp", (b"WGEXLEAK lab", b"-fixture", b"")),
+                              ("http", (b"GE", b"T /marker/lab", b"-fixture HTTP/1.1\r\n", b"Host: lab\r\n\r\n")),
+                              ("http", (b"GET /marker/lab-fixture HTTP/1.1\r\n", TimeoutError()))]:
+            with self.subTest(chunks=chunks):
+                receiver, client = self.poll_stream(*chunks)
+                self.assertEqual([(item["nonce"], item["proto"]) for item in receiver.observations], [("lab-fixture", proto)])
+                client.sendall.assert_called_once()
+
+    def test_an_unfinished_marker_records_no_prefix(self):
+        for chunks in [(b"WGEXLEAK lab", TimeoutError()), (b"WGEXLEAK lab", ConnectionResetError()),
+                       (b"GET /marker/lab", b""), (b"GET /marker/lab", TimeoutError())]:
+            with self.subTest(chunks=chunks):
+                receiver, _ = self.poll_stream(*chunks)
+                self.assertEqual(receiver.observations, [])
 
     def test_system_resolver_edns_query_gets_a_well_formed_answer(self):
         query = bytearray(R.payload("dns", "fixture-system"))
