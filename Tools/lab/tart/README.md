@@ -292,7 +292,7 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 | Export and restore | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m07/m07-rows.py M07-EXPORT-RESTORE --report-root $OUT` | `result: passed`; `archiveEntries archiveKeys archiveNames tunnelsRemoved restoredAll restoredCount restoredConnects peerHandshake keysNotInLogs` met | SSH, Grant, peer, relay, Console | 13 |
 | On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok`; `OD-SIGNIN-EXTEND` always fails `cannot be made` (no product seam) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
 | Pending list | `just lab ondemand pending` | every row that cannot run unattended, with its reason | | 10 |
-| Killed save | `just lab lifecycle midsave edit\|create\|draft --out $OUT/mid-KIND` | per relaunch `revisionComplete pendingRepair noKeyMaterialInJournal keysLoad` ok; then `daemonAcceptsTunnel labProfileConnects handshake pskConnects pskHandshake` ok; a `create` that rolled back to no tunnel prints neither `keysLoad` nor `daemonAcceptsTunnel` | SSH, Grant, service running, `wgex-lab-default` and `wgex-lab-psk` saved | 2 |
+| Killed save | `just lab lifecycle midsave edit\|create\|draft --out $OUT/mid-KIND` | per relaunch `revisionComplete pendingRepair noKeyMaterialInJournal keysLoad` ok; then `daemonAcceptsTunnel labProfileConnects handshake pskConnects pskHandshake` ok | SSH, Grant, service running, `wgex-lab-default` and `wgex-lab-psk` saved | 2 |
 | Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` | every check of the phase `ok`; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall | 6 |
 | Upgrade matrix | `bash Tools/lab/update/build.sh` once, then `just lab lifecycle upgrade downgrade\|old-app-new-service\|new-app-old-service\|killed-handoff\|pending-approval\|decline-retry --out $OUT/DIR` | `unchanged@end registrations connects handshake` ok plus the scenario's checks (`downgradeRefused` needs the daemon's refusal line) | SSH, Grant (`decline-retry`: none), a second bundle, the owner for `pending-approval` and `decline-retry` | 7 |
 | Update row | `just lab verdict M5.3-07` | `PASS`, including `profilesAndKeysUnchanged oneBackgroundItem handshakeAfterHandoff` | SSH, Grant, a second bundle | 7 |
@@ -301,7 +301,8 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 
 The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
 `Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). The pass lines above are what the offline tests check the parsers
-against; none of these procedures has run in a guest yet.
+against; none of these procedures has run in a guest yet. A `midsave create` that rolled back to no tunnel has none to test,
+so it prints neither `keysLoad` nor `daemonAcceptsTunnel`.
 
 ## Legacy SSH route
 
