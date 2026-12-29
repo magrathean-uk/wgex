@@ -593,8 +593,8 @@ class DisarmAndAbort(Base):
                 self.assertIn("NOT-DISARMED", text)
                 self.assertNotIn("armed-empty", text)
 
-    def abort(self, reply_rc, docs):
-        return Fake([([CLI, "cutover", "abort", "--json"], (reply_rc, js(docs[0]), "")), status_rule(*docs)])
+    def abort(self, reply_rc, docs, reply=None):
+        return Fake([([CLI, "cutover", "abort", "--json"], (reply_rc, js(reply or docs[0]), "")), status_rule(*docs)])
 
     def test_abort_accepts_completed_rollback_reasons_and_no_trial(self):
         # Round 4 item 3: timeout and startFailed rollbacks are already complete; abort returns without a new reason.
@@ -607,6 +607,18 @@ class DisarmAndAbort(Base):
         self.assertIn("no trial exists", text)
         failures = status(cutover={"state": "rolledBack", "reason": "aborted"}, cutoverRollbackFailures=["removeDNS"])
         self.passes(["abort"], self.abort(0, [failures]))
+
+    def test_abort_is_judged_on_the_status_read_after_it_not_on_its_reply(self):
+        done = status(cutover={"state": "rolledBack", "reason": "aborted"})
+        busy = status(cutover={"state": "rolledBack", "reason": "aborted"}, operationInFlight=True)
+        for after, rc in ((done, 0), (busy, 1)):
+            with self.subTest(rc=rc):
+                fake = self.abort(0, [after], reply=done)
+                code, text, _ = self.check(["abort"], fake)
+                self.assertEqual(code, rc, text)
+                self.assertEqual([argv[1:] for argv, _ in fake.timeouts], [["cutover", "abort", "--json"], ["status", "--json"]])
+                if rc:
+                    self.assertIn("an operation is still in flight", text)
 
     def test_abort_failures(self):
         rolled = {"state": "rolledBack", "reason": "aborted"}

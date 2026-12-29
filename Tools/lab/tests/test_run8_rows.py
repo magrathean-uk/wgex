@@ -652,7 +652,8 @@ class CatalogueTests(unittest.TestCase):
         for action in ["lockdown-state", "boot-intent", "boot-observe", "anchor-rules", "kill-app-process",
                        "en0-loss", "en0-cycle", "en0-observe", "en0-collect"]:
             self.assertRegex(script, rf"(?m)^  {action}\)")
-        block = script[script.index("  lockdown-state)"):script.index("  boot-intent)")]
+        start = script.index("  lockdown-state)")
+        block = script[start:script.index("\n    ;;\n", start)]  # its own arm only: allow-lan-state repeats both lines
         self.assertIn("trap 'rm -f \"$replayed\"' EXIT", block)
         self.assertIn("umask 077", block)
         self.assertIn("printf 'lockdown=%s\\n'", block)

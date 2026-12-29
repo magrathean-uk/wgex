@@ -254,6 +254,7 @@ class RoundThreeTests(unittest.TestCase):
         base = P.rule_text("utun4", "192.168.64.1").splitlines()
         for name in ("v1", "v2"):
             lines = P.rule_text("utun4", "192.168.64.1", reply=P.REPLY_TO[name]).splitlines()
+            self.assertEqual(len(lines), len(base))
             changed = [(a, b) for a, b in zip(base, lines) if a != b]
             self.assertEqual(len(changed), 3)
             for old, new in changed:

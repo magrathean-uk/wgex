@@ -76,9 +76,21 @@ class SmokeLaunchTests(unittest.TestCase):
         self.assertIn("usage:", result.stdout)
 
     def test_without_the_seam_the_guest_guard_refuses_a_host(self):
-        result = self.run_script("1", driver=False)
-        self.assertNotEqual(result.returncode, 0)
+        # A supported Mac that is not a VM, whatever runs the test: the two facts the guard reads are stubbed, and so is every
+        # command that would touch the desktop (guard.sh appends the system directories after these).
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        stubs = dict(sw_vers="echo 26.1", sysctl="echo 0")
+        stubs.update({name: f'echo {name} >>"$STUB_DIR/calls"; exit 1' for name in ("open", "osascript", "pkill")})
+        for name, body in stubs.items():
+            (bin_dir / name).write_text("#!/bin/bash\n" + body + "\n")
+            (bin_dir / name).chmod(0o755)
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(self.dir), "STUB_DIR": str(self.dir)}
+        result = subprocess.run(["/bin/bash", str(SCRIPT), "1"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, "guest: macOS 26 or 27 VM required\n")
         self.assertEqual(result.stdout, "")
+        self.assertEqual(self.calls(), [])
 
     def test_every_launch_runs_each_step_in_order_and_passes(self):
         result = self.run_script("3", "--timeout", "5")
@@ -101,8 +113,9 @@ class SmokeLaunchTests(unittest.TestCase):
         result = self.run_script("3", fail="wait-status-item", fail_from=2)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.summary(result), ("FAIL", (3, 3, 1, 2, 0)))
-        self.assertEqual(self.calls().count("quit"), 3)
-        self.assertNotIn("walk-sidebar", self.calls()[self.calls().index("wait-status-item") + 5:][:4])
+        ok = ["launch", "wait-window", "wait-status-item", "walk-sidebar", "quit"]
+        bad = ["launch", "wait-window", "wait-status-item", "quit"]
+        self.assertEqual(self.calls(), ["running", "crash-reports"] + ok + bad * 2 + ["crash-reports"])
 
     def test_three_failed_launches_in_a_row_stop_the_run(self):
         result = self.run_script("10", fail="launch")

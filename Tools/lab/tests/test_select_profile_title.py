@@ -20,7 +20,6 @@ def window(title):
 def session(*dumps):
     runner, live = element.session(*dumps)
     live.guest_action = lambda action, *args, **kw: ID.encode() if action == "profile-id" else b""
-    live.pause = lambda seconds: None
     return runner, live
 
 

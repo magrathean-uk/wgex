@@ -101,7 +101,8 @@ class RelayManagerTests(unittest.TestCase):
             self.assertEqual(later.endpoint, "127.0.0.1:51820")
             self.assertEqual(later.stop(), "relay stopped")
             self.assertEqual(runner.killed, [456])
-            self.assertFalse((state / "relay.peer").exists() or (state / "relay.pid").exists())
+            self.assertFalse((state / "relay.pid").exists())
+            self.assertEqual((state / "relay.peer").read_text(), "127.0.0.1:51820\n")
 
     def test_a_relay_for_another_peer_is_replaced_not_adopted_and_a_stranger_is_never_stopped(self):
         manager = replay.module("replace_manager", "relay-manager.py")
@@ -121,18 +122,32 @@ class RelayManagerTests(unittest.TestCase):
             self.assertEqual(runner.killed, [456, 456])
             self.assertEqual(list(runner.processes), [789])
 
-    def test_a_restart_without_an_address_keeps_the_peer_and_an_address_given_wins(self):
+    def test_an_adopting_start_without_an_address_keeps_the_peer_and_an_address_given_wins(self):
         manager = replay.module("restart_manager", "relay-manager.py")
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
             state = Path(directory)
             runner = RelayInventory(replay.ROOT / "Tools/lab/tart/host/udp-relay.py", state / "control.json")
             runner.processes.clear()
             manager.RelayManager(replay.ROOT, state, runner, endpoint="127.0.0.1:51820").start()
-            # The verdict driver stops the relay for a fault row and starts it again; it never passes an address.
             again = manager.RelayManager(replay.ROOT, state, runner)
             again.start()
+            self.assertEqual(len(runner.started), 1)
             self.assertEqual((state / "relay.peer").read_text(), "127.0.0.1:51820\n")
             self.assertEqual(manager.RelayManager(replay.ROOT, state, runner, endpoint="192.168.64.3:51820").endpoint, "192.168.64.3:51820")
+
+    def test_a_stop_and_start_without_an_address_launches_again_at_the_same_peer(self):
+        manager = replay.module("fault_row_manager", "relay-manager.py")
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+            state = Path(directory)
+            runner = RelayInventory(replay.ROOT / "Tools/lab/tart/host/udp-relay.py", state / "control.json")
+            runner.processes.clear()
+            manager.RelayManager(replay.ROOT, state, runner, endpoint="127.0.0.1:51820").start()
+            # The verdict driver stops the relay for a fault row and starts it again; it never passes an address.
+            manager.RelayManager(replay.ROOT, state, runner).stop()
+            manager.RelayManager(replay.ROOT, state, runner).start()
+            self.assertEqual(runner.killed, [456])
+            self.assertEqual(len(runner.started), 2)
+            self.assertIn("127.0.0.1:51820", runner.started[1])
 
     def test_a_planted_or_damaged_peer_file_is_never_trusted(self):
         manager = replay.module("damaged_manager", "relay-manager.py")

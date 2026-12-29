@@ -89,10 +89,12 @@ class ReaderTests(unittest.TestCase):
             if isinstance(self.history, Exception):
                 raise self.history
             return self.history
-        if args[0] == "diff":
-            return self.diff
-        if args[0] == "ls-files":
-            return self.untracked
+        if args[0] in ("diff", "ls-files"):
+            # Like Git, report only what lies at or under one of the paths after "--".
+            selected = args[args.index("--") + 1:]
+            changed = self.diff if args[0] == "diff" else self.untracked
+            return "\n".join(path for path in changed.splitlines()
+                             if any(path == root or path.startswith(root + "/") for root in selected))
         raise AssertionError(args)
 
     def read(self, path, *args, **kwargs):
@@ -426,14 +428,14 @@ class ProducerTests(unittest.TestCase):
         self.assertNotIn("WGEX_UNRELATED_SECRET", value["targets"]["WGEXMac"])
 
     def test_effective_inputs_are_portable_between_hosts_and_worktrees(self):
-        def capture(home, root, derived):
+        def capture(home, root, derived, extra=""):
             settings = inputs()["targets"]["WGEXMac"]
             settings.update(CODE_SIGN_IDENTITY="-", HOME=home, SRCROOT=root, PROJECT_DIR=root,
                             BUILD_DIR=derived + "/Build/Products", OBJROOT=derived + "/Build/Intermediates.noindex",
                             DEVELOPER_DIR=home + "/Xcode.app/Contents/Developer",
                             SDKROOT=home + "/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
                             OTHER_LDFLAGS=f'-L"{derived}/Build/Products/Lab" -L"{derived}/Build/Intermediates.noindex/cache"',
-                            OTHER_SWIFT_FLAGS=f'-I"{root}/Packages" -I"{home}/Library/include" -I"{derived}/SDKStatCaches.noindex"')
+                            OTHER_SWIFT_FLAGS=f'-I"{root}/Packages" -I"{home}/Library/include" -I"{derived}/SDKStatCaches.noindex"' + extra)
             payload = json.dumps([dict(target=target, buildSettings=settings) for target in C.BUILD_TARGETS])
             with patch.object(C, "command", return_value=payload), patch.dict(os.environ, WGEX_LAB_BUNDLE_VERSION=""):
                 return C.effective_inputs(Path(root))
@@ -443,8 +445,8 @@ class ProducerTests(unittest.TestCase):
         flags = first["targets"]["WGEXMac"]
         self.assertEqual(flags["OTHER_LDFLAGS"], '-L"<build>/Lab" -L"<intermediates>/cache"')
         self.assertEqual(flags["OTHER_SWIFT_FLAGS"], '-I"<source>/Packages" -I"<home>/Library/include" -I"<derived-data>/SDKStatCaches.noindex"')
-        changed = capture("/Users/two", "/Volumes/External/work/second", "/build/custom-derived-data")
-        changed["targets"]["WGEXMac"]["OTHER_SWIFT_FLAGS"] += " -D EXTRA"
+        changed = capture("/Users/two", "/Volumes/External/work/second", "/build/custom-derived-data", " -D EXTRA")
+        self.assertEqual(changed["targets"]["WGEXMac"]["OTHER_SWIFT_FLAGS"], flags["OTHER_SWIFT_FLAGS"] + " -D EXTRA")
         self.assertNotEqual(first, changed)
 
     def test_inspect_build_uses_receipt_override_without_callers_environment(self):

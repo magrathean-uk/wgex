@@ -2,7 +2,9 @@
 """The judges of the peer-loss and restart-up commands. A run that did not really cut the path, or whose figures are
 blank, must fail instead of producing numbers (L3, L5, L7, L9). Never a VM: guest output is replayed text."""
 import importlib.util
+import itertools
 from pathlib import Path
+import re
 import unittest
 
 spec = importlib.util.spec_from_file_location("measure", Path(__file__).resolve().parents[1] / "measure.py")
@@ -10,11 +12,15 @@ M = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(M)
 
 EP, PORT, IFACE = "192.0.2.10", "51820", "en0"
+# What pfctl reads back, written out here: the input must not come from the function the verifier compares it with.
+OUT_RULE = "block drop out quick on en0 inet proto udp from any to 192.0.2.10 port = 51820"
+IN_RULE = "block drop in quick on en0 inet proto udp from 192.0.2.10 port = 51820 to any"
+READ_BACK = {"out": [OUT_RULE], "in": [IN_RULE], "both": [OUT_RULE, IN_RULE]}
 MAIN = 'scrub-anchor "com.apple/*" all fragment reassemble\nanchor "com.apple/*" all\ndummynet-anchor "com.apple/*" all'
 
 
 def captured(direction="both", info="Status: Enabled for 0 days", main=MAIN, children=("000.wgex-lab", "wgex"), rules=None):
-    loaded = rules if rules is not None else M.expected_rules(direction, EP, PORT, IFACE)
+    loaded = rules if rules is not None else READ_BACK[direction]
     return "\n".join(["== info", info, "== main-rules", main, "== anchors-after", *["  com.apple/" + c for c in children],
                       "== lab-rules", *["@%d %s" % (i, r) for i, r in enumerate(loaded)]])
 
@@ -34,7 +40,7 @@ class InjectionInForceTests(unittest.TestCase):
         self.assertTrue(any(p.startswith("rule not read back") for p in missing), missing)
 
     def test_wrong_direction_is_not_accepted_as_the_requested_one(self):
-        out_only = M.expected_rules("out", EP, PORT, IFACE)
+        out_only = READ_BACK["out"]
         self.assertTrue(verify("both", rules=out_only))
         self.assertTrue(verify("in", rules=out_only))
 
@@ -212,8 +218,10 @@ class RestartTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_every_combination_appears_once(self):
         plan = M.plan()
-        self.assertEqual(len(plan), 24)
-        self.assertEqual(len(set(plan)), 24)
+        command = re.compile(r"just lab peerloss run --profile (\S+) --kill-switch (\S+) --traffic (\S+) --block (\S+)")
+        parsed = [command.fullmatch(line).groups() for line in plan]
+        every = itertools.product(("split", "full"), ("off", "on"), ("idle", "traffic"), ("out", "in", "both"))
+        self.assertEqual(sorted(parsed), sorted(every))
         self.assertEqual([("--kill-switch off" in line) for line in plan[:12]], [True] * 12, "grouped by the saved kill switch")
 
 

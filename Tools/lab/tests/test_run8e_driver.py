@@ -250,6 +250,7 @@ class PressTimingTests(unittest.TestCase):
         offset = result["clockMeasurement"]["offsetSeconds"]
         opened = [item["openClickedAt"] for item in observation(result)["scenarios"]]
         self.assertEqual(len(opened), 3)
+        self.assertEqual(len(presses), len(opened), "zip would skip the stamps of a press the ledger does not hold")
         for stamp, press in zip(opened, presses):
             self.assertAlmostEqual(stamp, press["start"] + offset, delta=0.05)
 
@@ -291,12 +292,15 @@ class EvidenceBeforeCleanupTests(unittest.TestCase):
     def test_captures_and_receivers_are_collected_before_the_fixture_cleanup(self):
         runner, _ = replay.LiveReplayTests().run_recorded("M5.1-04")
         lines = [" ".join(argv) for argv in runner.commands]
-        stop = next(i for i, c in enumerate(lines) if "stop-capture.sh" in c)
-        peer_stop = next(i for i, c in enumerate(lines) if c.endswith("/peer.stop"))
-        cleanup = [i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop") or "peer-fault.sh cleanup" in c]
-        self.assertTrue(cleanup)
-        self.assertLess(max(stop, peer_stop), cleanup[-1])
-        self.assertLess(stop, next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop")))
+        # The command that runs the script, not the earlier upload that only names it.
+        stop = next(i for i, argv in enumerate(runner.commands) if argv[-1].startswith("bash ") and argv[-1].endswith("/stop-capture.sh"))
+        copies = [i for i, c in enumerate(lines) if "sudo -n cat " in c and c.endswith(".pcap")]
+        peer_read = next(i for i, c in enumerate(lines) if "sudo -n cat " in c and c.endswith("/peer.json"))
+        # The peer fault's own cleanup runs during preparation, so only the guest fixture cleanup marks the end.
+        cleanup = next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop"))
+        self.assertTrue(copies)
+        self.assertLess(stop, min(copies))
+        self.assertLess(max(*copies, peer_read), cleanup)
 
     def test_a_failed_cleanup_step_is_a_ledger_warning_not_a_gap(self):
         runner = FailingStepRunner(lambda arg: "verdict-actions.sh diagnostics-stop" in arg)
