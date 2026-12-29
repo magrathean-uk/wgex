@@ -23,6 +23,9 @@ public struct SecretBundle: ~Copyable, Sendable {
         package let privateKeyOffset: Int
         package let peers: [PeerEntry]
         package let carriers: [CarrierEntry]
+        /// Where each identifier stands in the lists above.
+        package let peerPositions: [PublicKey: Int]
+        package let carrierPositions: [TransportID: Int]
     }
 
     private let storage: SecretBytes
@@ -55,13 +58,15 @@ public struct SecretBundle: ~Copyable, Sendable {
 
     /// Copies the preshared key for `peer` out, if present.
     public func presharedKey(for peer: PublicKey) throws(SecretsWireError) -> SecretBytes? {
-        guard let entry = index.peers.first(where: { $0.publicKey == peer }) else { return nil }
+        guard let position = index.peerPositions[peer] else { return nil }
+        let entry = index.peers[position]
         return try copy(offset: entry.keyOffset, length: SecretsWireLayout.keyLength)
     }
 
     /// Copies the credential for `transport` out, if present.
     public func carrierCredential(for transport: TransportID) throws(SecretsWireError) -> SecretBytes? {
-        guard let entry = index.carriers.first(where: { $0.id == transport }) else { return nil }
+        guard let position = index.carrierPositions[transport] else { return nil }
+        let entry = index.carriers[position]
         return try copy(offset: entry.offset, length: entry.length)
     }
 

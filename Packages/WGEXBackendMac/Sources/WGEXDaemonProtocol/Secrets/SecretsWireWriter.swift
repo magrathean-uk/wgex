@@ -9,9 +9,9 @@ import WGEXCore
 public struct SecretsWireWriter: ~Copyable {
     private var buffer: SecretBytes
     private var length = 0
-    private var peerKeys: [PublicKey] = []
+    private var peerKeys: Set<PublicKey> = []
     private var carrierCountOffset: Int?
-    private var carrierIDs: [TransportID] = []
+    private var carrierIDs: Set<TransportID> = []
 
     /// Starts a layout with the interface private key.
     public init(privateKey: borrowing SecretBytes) throws(SecretsWireError) {
@@ -39,7 +39,7 @@ public struct SecretsWireWriter: ~Copyable {
         guard peerKeys.count < Int(UInt16.max) else { throw .tooManyEntries }
         try appendBytes(Array(peer.rawValue))
         try appendSecret(key)
-        peerKeys.append(peer)
+        peerKeys.insert(peer)
         patchUInt16(UInt16(peerKeys.count), at: 1 + SecretsWireLayout.keyLength)
     }
 
@@ -59,7 +59,7 @@ public struct SecretsWireWriter: ~Copyable {
         ])
         try appendBytes([UInt8(credential.count >> 8), UInt8(credential.count & 0xFF)])
         try appendSecret(credential)
-        carrierIDs.append(transport)
+        carrierIDs.insert(transport)
         if let offset = carrierCountOffset {
             patchUInt16(UInt16(carrierIDs.count), at: offset)
         }
