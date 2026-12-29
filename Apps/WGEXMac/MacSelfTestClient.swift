@@ -40,12 +40,6 @@
             return MacSelfTestClient { id, seconds in try await client.firstConnectWithSelfTest(id, deadlineSeconds: seconds) }
         }
 
-        /// First connect with self-test: starts `profileID` as a cutover trial, runs the test bound to that trial, confirms the
-        /// trial on a pass, and on a failure lets the daemon's abort run. This is what the migration onboarding calls.
-        func runSelfTest(profileID: UUID, deadlineSeconds: Int = 120) async -> MacSelfTestOutcome {
-            await selfTestClient.firstConnect(profileID, deadlineSeconds: deadlineSeconds)
-        }
-
         private func refreshShellStatus() async {
             try? await shell.daemonHooks.refreshStatus?()
         }

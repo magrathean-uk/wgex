@@ -27,13 +27,7 @@
         public nonisolated(unsafe) static var accounting: ZipArchiveReader.Accounting?
 
         /// Streams configuration entries to `visit` one at a time; the caller parses and wipes each payload in place.
-        /// Returns how many entries were files other than tunnels, which the scan skipped.
-        @discardableResult
-        public static func scan(_ data: Data, visit: (String, inout [UInt8]) throws -> Void) throws -> Int {
-            try ZipArchiveReader.scan(data, accounting: accounting, visit: visit)
-        }
-
-        /// `scan`, returning the archive path of each skipped file so the review can name it.
+        /// Returns the archive path of each file other than a tunnel, which the scan skipped, so the review can name it.
         public static func scanNamingSkipped(_ data: Data, visit: (String, inout [UInt8]) throws -> Void) throws -> [String] {
             try ZipArchiveReader.scanNamingSkipped(data, accounting: accounting, visit: visit)
         }
