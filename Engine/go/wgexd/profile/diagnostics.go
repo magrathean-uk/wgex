@@ -202,9 +202,16 @@ var DefaultLimits = Limits{256 * 1024, 4096, 1024, 4096, 64, 128}
 
 // NewLimits validates tightened limits.
 func NewLimits(bytes, lines, peers, allowedIPs, dns, nameCharacters int) (Limits, error) {
-	in := func(v, hi int) bool { return v >= 1 && v <= hi }
-	if !in(bytes, 256*1024) || !in(lines, 4096) || !in(peers, 1024) || !in(allowedIPs, 4096) || !in(dns, 64) || !in(nameCharacters, 128) {
+	l := Limits{bytes, lines, peers, allowedIPs, dns, nameCharacters}
+	if !l.valid() {
 		return Limits{}, ErrInvalidLimits
 	}
-	return Limits{bytes, lines, peers, allowedIPs, dns, nameCharacters}, nil
+	return l, nil
+}
+
+// valid reports that every limit is at least one and within its canonical cap.
+func (l Limits) valid() bool {
+	in := func(v, hi int) bool { return v >= 1 && v <= hi }
+	return in(l.MaximumBytes, 256*1024) && in(l.MaximumLines, 4096) && in(l.MaximumPeers, 1024) &&
+		in(l.MaximumAllowedIPs, 4096) && in(l.MaximumDNS, 64) && in(l.MaximumNameCharacters, 128)
 }
