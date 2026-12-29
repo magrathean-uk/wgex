@@ -80,8 +80,14 @@
             let stored = try await rig.app.profileStore.load(original.id)
             #expect(stored.secrets != original.secrets)
             #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
+            #expect(rig.startups.saved.map(\.0) == (armed ? [] : [original.id]))
             #expect(rig.startups.saved.map(\.1) == (armed ? [] : [.boot]))
             #expect(!rig.backend.calls.contains(.start(original.id, transport: nil)))
+            if armed {
+                // The service has to hold the replacement before it arms it.
+                #expect(rig.startups.arms.first?.1.contains(.install(original.id)) == true)
+                #expect(rig.backend.installedProfiles == [stored])
+            }
         }
 
         @Test(arguments: [true, false])
@@ -104,7 +110,12 @@
             #expect(stored.secrets != original.secrets)
             #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
             #expect(rig.startups.saved.map(\.0) == (armed ? [] : [original.id]))
+            #expect(rig.startups.saved.map(\.1) == (armed ? [] : [.boot]))
             #expect(!rig.backend.calls.contains(where: MacActiveEditRig.tunnelCalls))
+            if armed {
+                #expect(rig.startups.arms.first?.1.contains(.install(original.id)) == true)
+                #expect(rig.backend.installedProfiles.first { $0.id == original.id } == stored)
+            }
         }
 
         // MARK: Retirement after the commit
