@@ -385,7 +385,7 @@ class UpgradeRuleTests(unittest.TestCase):
         self.assertEqual(L.downgrade_refused(quick_exit)[0]["status"], "FAIL")
         serving = L.parse_fields("build=7\nfloor=8\nrefusedLines=1\nanswer=ok\n")
         self.assertEqual(L.downgrade_refused(serving)[0]["status"], "FAIL")
-        same = L.parse_fields("build=8\nfloor=8\nrefusedLines=0\nanswer=none\n")
+        same = L.parse_fields("build=8\nfloor=8\nrefusedLines=1\nanswer=none\n")
         self.assertEqual(L.downgrade_refused(same)[0]["status"], "FAIL")
         with self.assertRaises(L.Unreadable):
             L.downgrade_refused(L.parse_fields("build=7\nfloor=8\nrefusedLines=1\n"))
