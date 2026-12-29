@@ -276,6 +276,8 @@ private extension IOSImportTests {
         let text = try IOSImportFixtures.fixture().text
         model.importFile(IOSImportFixtures.zip([("a.conf", Array(text.utf8)), ("b.conf", Array(text.utf8))]), name: "x", isArchive: true)
         #expect(model.pendingReviewCount == 2)
+        // One entry at a time was measured; without the measurement the zeros below say nothing.
+        #expect(accounting.peak == text.utf8.count)
         #expect(accounting.unwiped == 0)
         #expect(accounting.retained == 0)
         #expect(accounting.live == 0)
