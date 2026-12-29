@@ -61,6 +61,8 @@ private struct PortNATTeardownMediumTests {
         await T.check(rig, controller, translated: true, "retry while the reference reads fail")
         await Self.healed(rig, controller, "reference reads healed")
         #expect(await !rig.system.pfEnabled, "the reference is released last")
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
     }
 
     /// Item 2: a journal from before M08-T19c holds no mark for a failed stop's teardown (no intent, the resources and the

@@ -64,6 +64,20 @@ private struct PortNATDoubleFaultTests {
         await T.tick(rig, controller)
         #expect(await T.check(rig, controller, translated: true, "release write fault healed"))
         #expect(await !rig.system.pfEnabled)
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
+    }
+
+    /// The end state cannot show the order, so the check of the rows that release must see it in the calls.
+    @Test
+    func `a blocking commit between a release and the reacquisition is caught though the end state is right`() async throws {
+        let system = PFNATSystem(), text = PFNATSystem.finalDrop + "\n"
+        for arguments in [["-E"], L.commit, ["-X", "99"], L.commit, ["-E"], L.commit] {
+            _ = try await system.run(arguments: arguments, input: Data(arguments == L.commit ? text.utf8 : "".utf8), deadline: 1)
+        }
+        let loaded = await system.loaded, enabled = await system.pfEnabled, held = await system.referenceHeld
+        #expect(L.isBlocking(loaded) && enabled && held)
+        #expect(await system.blockingCommitsWithoutReference == [3])
     }
 
     /// Finding 2: the stop's DNS removal fails twice, so its retry waits in the longer backoff; a tick before it is due
@@ -419,6 +433,8 @@ private struct PortNATTeardownGateTests {
         await T.tick(rig, controller)
         #expect(await T.check(rig, controller, translated: true, "release read-back fault healed"))
         #expect(await !rig.system.pfEnabled)
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
     }
 
     /// Finding R1-6 (low): the restart after a failed disconnect cannot clear the clean-shutdown marker. The first

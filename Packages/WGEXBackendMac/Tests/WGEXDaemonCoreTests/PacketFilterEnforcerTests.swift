@@ -581,7 +581,7 @@ private struct PacketFilterLifecycleTests {
         await recording.setFailRelease()
         await #expect(throws: DaemonFailure.portSystem(code: 3)) { try await enforcer.apply(.disconnected) }
         #expect(journal.readToken() == "99")
-        // M08-T19: the release comes before the empty load, so the anchor keeps the blocking text.
+        // M08-T19 R2: the release follows the empty load, so its failure makes the fail-closed path load the blocking text again.
         #expect(await enforcer.current() == .error)
         #expect(await !recording.loaded.isEmpty)
         #expect(await enforcer.verificationStatus == .unknown)

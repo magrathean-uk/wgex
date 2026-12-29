@@ -16,6 +16,8 @@ package actor PFNATSystem: PacketFilterSystem {
     package private(set) var violations: [String] = []
     /// What the anchor held right after each entry of `calls`.
     package private(set) var anchorAfter: [String] = []
+    /// Whether pf was enabled and the daemon's reference listed right after each entry of `calls`.
+    package private(set) var ownedAfter: [Bool] = []
     private var natAnchor = true
     private var dropNAT = false
     private var fault: Fault?
@@ -202,7 +204,7 @@ package actor PFNATSystem: PacketFilterSystem {
 
     package func run(arguments: [String], input: Data, deadline _: TimeInterval) throws -> PFCommandResult {
         calls.append(arguments)
-        defer { checkInvariant(arguments); anchorAfter.append(loaded) }
+        defer { checkInvariant(arguments); anchorAfter.append(loaded); ownedAfter.append(enabled && referenced) }
         if arguments.contains("-f"), String(decoding: input, as: UTF8.self).contains("nat on"), let journalProbe {
             journalAtNATLoads.append(journalProbe())
         }

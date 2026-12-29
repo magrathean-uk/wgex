@@ -10,7 +10,7 @@ import WGEXEngineInterface
 /// pfctl that keeps the anchor's nat and filter rulesets apart and checks the fail-closed invariant after every command.
 /// Every transition that changes the nat section kills the tunnel address states after its load; the sources are
 /// journalled before a load can install them and killed on recovery right after the blocking replacement; a disconnect
-/// empties the anchor only after the NAT clean-up and the release have both succeeded.
+/// releases its reference only after the empty anchor is read back and the NAT clean-up is verified.
 @Suite(.timeLimit(.minutes(1)))
 private struct PortNATLifecycleTests {
     typealias L = PortNATFixture
