@@ -202,8 +202,7 @@
             rig.uninstall.removeProfilesAndSettings = true
             await rig.uninstall.run()
             #expect(rig.uninstall.phase != .finished)
-            #expect(rig.persistence.writesSuspended)
-            #expect(resumed == 0)
+            #expect(rig.persistence.writesSuspended && resumed == 0)
             rig.uninstall.serviceRegistered()
             #expect(!rig.persistence.writesSuspended)
             #expect(resumed == 1)

@@ -57,9 +57,6 @@
         /// False from the moment an uninstall removes the app's data until WGEX is set up again. The folder lies in that data, and
         /// looking for requests creates it when it is absent, so nothing is watched or served then.
         internal var allowed: @MainActor () -> Bool = { true }
-        internal var isWatching: Bool {
-            source != nil
-        }
 
         internal init(model: MacAppModel, spool: CLIAppSpool = .standard) {
             self.model = model; self.spool = spool
@@ -89,12 +86,6 @@
             source.cancel()
             self.source = nil
             start()
-        }
-
-        /// WGEX is set up again after an uninstall that removed or was to remove the app's data: serves what is waiting.
-        internal func resume() {
-            start()
-            wake()
         }
 
         internal func stop() {
@@ -345,6 +336,18 @@
                 with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
                 subtype: 0, data1: 0, data2: 0,
             ) { NSApp.postEvent(wake, atStart: true) }
+        }
+    }
+
+    internal extension MacCLIRequestServer {
+        var isWatching: Bool {
+            source != nil
+        }
+
+        /// WGEX is set up again after an uninstall that removed or was to remove the app's data: serves what is waiting.
+        func resume() {
+            start()
+            wake()
         }
     }
 
