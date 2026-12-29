@@ -349,9 +349,12 @@ def write_report(directory, result, run):
     directory.mkdir(parents=True, exist_ok=True)
     if not result["liveAcceptance"]:
         result["attempt"] = run.next_attempt(directory)
+    # Bounded before any file is opened: a verdict over the limit must not leave an empty numbered file that counts as an attempt.
+    payload = bounded(result)
+    if not result["liveAcceptance"]:
         with (directory / f"verdict-{result['attempt']}.json").open("xb") as handle:
-            handle.write(bounded(result))
-    (directory / "verdict.json").write_bytes(bounded(result))
+            handle.write(payload)
+    (directory / "verdict.json").write_bytes(payload)
     (directory / "README.md").write_text(readme(result))
     return directory / "verdict.json"
 

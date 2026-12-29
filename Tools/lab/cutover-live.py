@@ -178,12 +178,11 @@ def write_report(directory, result):
     """verdict.json plus README.md; a run that is not accepted is also kept as verdict-<n>.json (exclusive create)."""
     directory.mkdir(parents=True, exist_ok=True)
     keep_superseded(directory)
+    if not result["liveAcceptance"]:
+        result["attempt"] = RUN.next_attempt(directory)
     payload = bounded(result)
     if not result["liveAcceptance"]:
-        attempt = RUN.next_attempt(directory)
-        result["attempt"] = attempt
-        payload = bounded(result)
-        with (directory / f"verdict-{attempt}.json").open("xb") as handle:
+        with (directory / f"verdict-{result['attempt']}.json").open("xb") as handle:
             handle.write(payload)
     (directory / "verdict.json").write_bytes(payload)
     (directory / "README.md").write_text(readme(result))

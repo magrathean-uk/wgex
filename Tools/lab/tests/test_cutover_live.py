@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "Tools/lab/cutover-rehearsal.sh"
@@ -133,6 +134,20 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(names, ["README.md", "verdict-1.json", "verdict-2.json", "verdict-superseded-1.json", "verdict.json"])
         self.assertEqual(json.loads((self.directory / "verdict.json").read_text())["attempt"], 2)
         self.assertIn("Not verified:", (self.directory / "README.md").read_text())
+
+    def test_each_report_is_bounded_once_and_a_failure_keeps_the_same_bytes_twice(self):
+        for accepted in (False, True):
+            with self.subTest(accepted=accepted), mock.patch.object(LIVE, "bounded", wraps=LIVE.bounded) as bounded:
+                LIVE.write_report(self.directory, result(accepted))
+                self.assertEqual(bounded.call_count, 1)
+                if not accepted:
+                    self.assertEqual((self.directory / "verdict-1.json").read_bytes(), (self.directory / "verdict.json").read_bytes())
+        self.assertEqual((self.directory / "verdict.json").read_bytes(), LIVE.bounded(result()))
+
+    def test_a_verdict_over_the_limit_leaves_no_numbered_file(self):
+        with self.assertRaises(ValueError):
+            LIVE.write_report(self.directory, dict(result(False), other="x" * LIVE.REPORT_LIMIT))
+        self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_reports_stay_under_50_kb(self):
         value = result()
