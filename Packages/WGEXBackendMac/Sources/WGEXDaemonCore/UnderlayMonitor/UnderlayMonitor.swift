@@ -27,6 +27,11 @@ public struct UnderlayMonitorModel: Sendable {
         current = event; return true
     }
 
+    /// The smallest MTU observed on the primary interfaces, 1500 only when none was: a jumbo link is not cut down to it.
+    package static func underlayMTU(observed: [UInt16]) -> UInt16 {
+        observed.min() ?? 1500
+    }
+
     public static func mtu(override: UInt16?, underlay: UInt16, carrier: Bool) -> UInt16 {
         // Reject impossibly small MTUs in the device adapter rather than silently exceeding the underlay.
         min(override ?? 1500, underlay > 80 ? underlay - 80 : 0, carrier ? 1420 : 1500, 1500)
