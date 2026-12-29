@@ -287,6 +287,13 @@ private struct PortNATRecoveryTests {
         let system = PFNATSystem(), journal = PFMemoryJournal(token: tokenJournalled ? "99" : nil)
         journal.seedRecovery(sources: [L.source], emptyPending: tokenJournalled ? nil : true)
         await system.seedState(L.natState)
+        // Without a journalled token the disconnect already released the reference, which disabled pf.
+        if !tokenJournalled {
+            await system.dropReference()
+            await system.disable()
+        }
+        let held = await system.referenceHeld, enabled = await system.pfEnabled
+        #expect(held == tokenJournalled && enabled == tokenJournalled)
         let enforcer = try await L.enforcer(system, journal: journal)
         // The controller's startup protection.
         try await enforcer.apply(.error)
@@ -298,12 +305,19 @@ private struct PortNATRecoveryTests {
         #expect(await !L.namesSource(system.stateLines))
         #expect(journal.readState().natSources == [L.source], "the startup protection keeps the record")
         #expect(await system.violations == [])
+        // A released reference is taken anew; a journalled one is kept.
+        #expect(calls.contains(["-E"]) != tokenJournalled)
+        let protected = await system.referenceHeld, evaluating = await system.pfEnabled
+        #expect(protected && evaluating)
         // The reconciliation's disconnect then ends on the verified empty anchor, and only then is the record cleared.
         try await enforcer.apply(.disconnected)
         #expect(await system.loaded.isEmpty)
         #expect(await enforcer.verification() == .unprotected)
         let state = journal.readState()
         #expect(state.token == nil && state.natSources == nil && state.emptyPending == nil)
+        #expect(await system.calls.contains(["-X", "99"]))
+        let stillHeld = await system.referenceHeld, stillEnabled = await system.pfEnabled
+        #expect(!stillHeld && !stillEnabled)
     }
 
     /// A pending disconnect alone (the reference already released) also recovers: blocking, then the empty anchor.
@@ -311,12 +325,19 @@ private struct PortNATRecoveryTests {
     func `a restart after a disconnect released its reference finishes it from the blocking text`() async throws {
         let system = PFNATSystem(), journal = PFMemoryJournal()
         journal.seedRecovery(sources: nil, emptyPending: true)
+        await system.dropReference()
+        await system.disable()
+        let held = await system.referenceHeld, enabled = await system.pfEnabled
+        #expect(!held && !enabled)
         let enforcer = try await L.enforcer(system, journal: journal)
         try await enforcer.apply(.disconnected)
         let calls = await system.calls, anchors = await system.anchorAfter
         let commits = calls.indices.filter { calls[$0] == L.commit }
         #expect(commits.count == 2)
         #expect(L.isBlocking(anchors[commits[0]]) && anchors[commits[1]].isEmpty)
+        #expect(!calls.contains { $0.first == "-X" }, "there is no owned reference to release")
+        let stillHeld = await system.referenceHeld, stillEnabled = await system.pfEnabled
+        #expect(!stillHeld && !stillEnabled)
         #expect(await enforcer.verification() == .unprotected)
         #expect(journal.readState().emptyPending == nil)
     }
