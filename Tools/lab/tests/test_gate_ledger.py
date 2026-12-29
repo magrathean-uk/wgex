@@ -154,6 +154,51 @@ class LedgerTests(unittest.TestCase):
         problems = G.verify_problems(self.data())
         self.assertTrue(any(p.startswith("binaries changed during the gate: WGEX.app/Contents/MacOS/WGEX") for p in problems), problems)
 
+    def helpers(self, first, second):
+        """Two files named helper in different folders."""
+        paths = []
+        for folder, content in (("one", first), ("two", second)):
+            (self.tmp / folder).mkdir(exist_ok=True)
+            (self.tmp / folder / "helper").write_bytes(content)
+            paths.append(str(self.tmp / folder / "helper"))
+        return paths
+
+    def binaries(self, label, *paths):
+        return self.run_main("binaries", "--ledger", str(self.ledger), "--label", label, *paths)
+
+    def test_two_files_of_one_name_are_refused_in_either_order(self):
+        self.begin()
+        before = self.ledger.read_bytes()
+        for contents in ((b"one", b"two"), (b"same", b"same")):
+            paths = self.helpers(*contents)
+            for order in (paths, paths[::-1]):
+                with self.subTest(contents=contents, order=order):
+                    code, _, err = self.binaries("initial", *order)
+                    self.assertEqual(code, 1)
+                    self.assertIn("more than one given file is named helper", err)
+                    self.assertEqual(self.ledger.read_bytes(), before)
+        # The folders keep the two files apart, as the refusal advises.
+        self.assertEqual(self.binaries("initial", str(self.tmp / "one"), str(self.tmp / "two"))[0], 0)
+        self.assertEqual(sorted(self.data()["binaries"]["initial"]), ["one/helper", "two/helper"])
+
+    def test_a_second_capture_adds_new_names_but_never_replaces_one(self):
+        self.begin()
+        first, second = self.helpers(b"one", b"two")
+        other = self.tmp / "wgex"
+        other.write_bytes(b"cli")
+        self.assertEqual(self.binaries("initial", first)[0], 0)
+        before = self.ledger.read_bytes()
+        for paths in ((second,), (first,), (str(other), second)):
+            with self.subTest(paths=paths):
+                code, _, err = self.binaries("initial", *paths)
+                self.assertEqual(code, 1)
+                self.assertIn("already recorded as initial: helper", err)
+                self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertEqual(self.binaries("initial", str(other))[0], 0)
+        self.assertEqual(sorted(self.data()["binaries"]["initial"]), ["helper", "wgex"])
+        self.assertEqual(self.binaries("final", first, str(other))[0], 0)  # the other label keeps its own names
+        self.assertEqual(self.data()["binaries"]["final"], self.data()["binaries"]["initial"])
+
     def finished(self, **changes):
         """A ledger that satisfies every rule; changes override fields."""
         value = dict(schemaVersion=1, evidenceClass="lab", guestOS="27", candidate=SHA, began="2026-12-20T10:00:00+00:00",

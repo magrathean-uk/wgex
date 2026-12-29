@@ -5,7 +5,8 @@
     gate-ledger.py begin  --ledger F --candidate SHA --class lab|signed-test|release --guest-os 26|27
     gate-ledger.py step   --ledger F --name N -- COMMAND...   run COMMAND, keep its exit (even non-zero) and log
     gate-ledger.py omit   --ledger F --name N --reason TEXT   a step skipped (offline, unavailable); never silent
-    gate-ledger.py binaries --ledger F --label initial|final PATH...   SHA-256 of every file under PATH
+    gate-ledger.py binaries --ledger F --label initial|final PATH...   SHA-256 of every file under PATH;
+                                a name is recorded once per label, so two files of one name are refused
     gate-ledger.py tests  --ledger F --name N --log FILE      executed hosted tests (names and counts) from a test log
     gate-ledger.py verify --ledger F [--qualification --initial F0] [--require-tests N ...]
 
@@ -141,22 +142,32 @@ def omit(args):
 
 
 def tree_digests(paths):
-    found = {}
+    """({name: digest}, [names that more than one file has]); a name is relative to the parent of its own PATH."""
+    found, repeated = {}, set()
     for path in map(Path, paths):
         files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file() and not p.is_symlink())
         for item in files:
-            found[str(item.relative_to(path.parent))] = hashlib.sha256(item.read_bytes()).hexdigest()[:DIGEST]
-    return found
+            name = str(item.relative_to(path.parent))
+            if name in found:
+                repeated.add(name)
+            found[name] = hashlib.sha256(item.read_bytes()).hexdigest()[:DIGEST]
+    return found, sorted(repeated)
 
 
 def binaries(args):
     ledger = load(args.ledger)
     if guard(ledger):
         return refuse(guard(ledger))
-    found = tree_digests(args.paths)
+    found, repeated = tree_digests(args.paths)
     if not found:
         return refuse(["no files under the given paths"])
-    ledger["binaries"].setdefault(args.label, {}).update(found)
+    if repeated:
+        return refuse(["more than one given file is named %s; give the folders that hold them instead" % ", ".join(repeated)])
+    recorded = ledger["binaries"].setdefault(args.label, {})
+    overlap = sorted(found.keys() & recorded.keys())
+    if overlap:
+        return refuse(["already recorded as %s: %s" % (args.label, ", ".join(overlap))])
+    recorded.update(found)
     save(args.ledger, ledger)
     print("ledger: %d digest(s) recorded as %s" % (len(found), args.label))
     return 0
