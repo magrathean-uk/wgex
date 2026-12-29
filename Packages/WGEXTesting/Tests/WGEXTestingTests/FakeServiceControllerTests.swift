@@ -24,4 +24,15 @@ private struct FakeServiceControllerTests {
         controller.faults.arm("register", error: ServiceError.hostGuard)
         await #expect(throws: ServiceError.hostGuard) { try await controller.register() }
     }
+
+    @Test
+    func `a reader is counted until it ends`() async {
+        let controller = FakeServiceController()
+        #expect(controller.subscriberCount == 0)
+        let reader = Task { for await _ in controller.state {} }
+        while controller.subscriberCount == 0 { await Task.yield() }
+        reader.cancel()
+        await reader.value
+        #expect(controller.subscriberCount == 0)
+    }
 }

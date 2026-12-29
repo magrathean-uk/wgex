@@ -37,7 +37,14 @@ import WGEXUI
                 }.formStyle(.grouped)
             }
             .frame(minWidth: 600, minHeight: 640)
-            .task { await model.start() }
+            .task {
+                // Cancelled before it began: the sheet has closed already, and nothing would end what starts now.
+                guard !Task.isCancelled else { return }
+                await model.start()
+            }
+            // The observers hold the shell and outlive the task above. They end with the sheet, also when it closes while the
+            // model is still loading.
+            .onDisappear { model.stopObserving() }
         }
 
         private func publish() {

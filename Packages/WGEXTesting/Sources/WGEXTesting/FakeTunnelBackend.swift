@@ -156,6 +156,11 @@ public final class FakeTunnelBackend: TunnelBackend {
         return stream
     }
 
+    /// Streams from ``statusUpdates()`` that are still being read.
+    public var subscriberCount: Int {
+        state.withLock { $0.continuations.count }
+    }
+
     /// The configured sample, or an empty one.
     public func statistics() async throws(TunnelError) -> TunnelStatistics {
         try record(.statistics, point: "statistics")

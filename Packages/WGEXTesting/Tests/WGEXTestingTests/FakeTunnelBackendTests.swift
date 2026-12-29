@@ -25,6 +25,17 @@ private struct FakeTunnelBackendTests {
     }
 
     @Test
+    func `a reader is counted until it ends`() async {
+        let backend = FakeTunnelBackend()
+        #expect(backend.subscriberCount == 0)
+        let reader = Task { for await _ in backend.statusUpdates() {} }
+        while backend.subscriberCount == 0 { await Task.yield() }
+        reader.cancel()
+        await reader.value
+        #expect(backend.subscriberCount == 0)
+    }
+
+    @Test
     func `scripted delays follow the fake clock`() async throws {
         let clock = FakeClock()
         let backend = FakeTunnelBackend(clock: clock)
