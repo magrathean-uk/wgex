@@ -53,15 +53,23 @@
             #expect(shell.preferences.migration.setupStep == "killSwitch")
         }
 
-        @Test func `Continue Anyway is not asked while a look is running or on another step`() {
+        @Test func `Continue Anyway is not asked while a look is running or on another step`() async {
             let other = running(on: .bringTunnels)
             other.askToContinueAnyway()
             #expect(!other.migration.confirmingContinueAnyway)
             let looking = running(on: .turnOffWireGuard)
-            looking.migration.confirmingContinueAnyway = false
-            looking.goBackFromTurnOff()
+            looking.migration.scan = { [weak looking] in
+                // Asked from inside the look, so that the step is right and only the running look stands in the way.
+                if let looking {
+                    #expect(looking.onboardingStep == .turnOffWireGuard && looking.migration.turnOffState == .checking)
+                    looking.askToContinueAnyway()
+                    #expect(!looking.migration.confirmingContinueAnyway)
+                }
+                return MigrationTestScan.scan(.tunnelActive, active: ["home"])
+            }
+            await looking.migration.checkWireGuard()
             looking.askToContinueAnyway()
-            #expect(!looking.migration.confirmingContinueAnyway)
+            #expect(looking.migration.confirmingContinueAnyway, "the finished look permits the question")
         }
 
         // MARK: Stop Migration and Finish Later
