@@ -247,6 +247,36 @@ class NegativeControlTests(unittest.TestCase):
         self.assertFalse(dict((n, m) for n, m, _ in T.judge("full", nowhere).items)["downEgressIsPhysical"])
 
 
+class RouteEvidenceTests(unittest.TestCase):
+    """The AllowedIPs of the record must be exactly the routes that make the profile full or split."""
+    FULL = ("0.0.0.0/1,128.0.0.0/1", "128.0.0.0/1,0.0.0.0/1", "0.0.0.0/0")
+    SPLIT = ("10.77.0.0/24",)
+    NEITHER = ("0.0.0.0/1", "128.0.0.0/1", "0.0.0.0/1,0.0.0.0/1", "0.0.0.0/10", "0.0.0.0/10,128.0.0.0/1", "10.0.0.0/0", "0.0.0.0/01",
+               "0.0.0.0/1,", "10.77.0.0/2", "10.78.0.0/24", "10.77.0.0/24,0.0.0.0/1", "unreadable", "")
+
+    def judged(self, profile, allowed):
+        """The failed checks of a record that passes but for its AllowedIPs; None leaves the whole field out."""
+        change = dict(connect="connect result=not-protected iface=none") if profile == "failstart" else {}
+        text = record(profile, **change)
+        self.assertFalse(T.judge(profile, text).failed())
+        field = " allowed=" + ("0.0.0.0/1,128.0.0.0/1" if T.PROFILES[profile]["full"] else "10.77.0.0/24")
+        self.assertEqual(text.count(field), 1)
+        checks = T.judge(profile, text.replace(field, "" if allowed is None else " allowed=" + allowed))
+        failed = [name for name, ok, _ in checks.items if not ok]
+        self.assertEqual(checks.failed(), bool(failed))
+        return failed
+
+    def test_only_the_complete_routes_of_the_profile_pass(self):
+        for profile, spec in T.PROFILES.items():
+            right, wrong = (self.FULL, self.SPLIT) if spec["full"] else (self.SPLIT, self.FULL)
+            for allowed in right:
+                with self.subTest(profile=profile, allowed=allowed):
+                    self.assertEqual(self.judged(profile, allowed), [])
+            for allowed in (*wrong, *self.NEITHER, None):
+                with self.subTest(profile=profile, allowed=allowed):
+                    self.assertEqual(self.judged(profile, allowed), ["routesAsNamed"])
+
+
 class DnsTests(unittest.TestCase):
     def test_a_configured_resolver_must_be_used_in_the_tunnel_and_never_on_en0(self):
         leak = record("full").replace("== capture up en0", "== capture up en0\n" + query(101.0, SYSTEM, QUERY_A, "192.168.64.5"))

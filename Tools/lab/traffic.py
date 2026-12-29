@@ -30,6 +30,9 @@ NEGATIVE_DESTINATION = "203.0.113.9"  # TEST-NET-3: outside every lab route, nev
 NEGATIVE_PORT = 9
 ECHO_PORT = 7777
 TUNNEL_DNS = "10.77.0.1"
+# The AllowedIPs of the lab profiles (Tools/lab/lima/peer-provision.sh). A full profile may also carry the plain default.
+SPLIT_ROUTES = {"10.77.0.0/24"}
+FULL_ROUTES = ({"0.0.0.0/0"}, {"0.0.0.0/1", "128.0.0.0/1"})
 CHANGED_RESOLVER = "192.0.2.53"  # TEST-NET-1: the resolver the resolver-change step installs
 HANDSHAKE_MAX_AGE = 180
 DNS_PORTS = (53, 853)
@@ -243,6 +246,17 @@ def probe_sent(win):
     return sent.isdigit() and int(sent) > 0
 
 
+def judge_routes(checks, allowed, spec):
+    """The AllowedIPs of the imported profile, as whole routes: exactly those that make a lab profile full or split."""
+    if not allowed:
+        checks.cannot("routesAsNamed", "the record does not name the AllowedIPs")
+        return
+    routes = set(allowed.split(","))
+    found = "full" if routes in FULL_ROUTES else "split" if routes == SPLIT_ROUTES else "neither the full nor the split lab routes"
+    wanted = "full" if spec["full"] else "split"
+    checks.add("routesAsNamed", found == wanted, f"AllowedIPs are {found}, the variant says {wanted}")
+
+
 def judge(profile, raw):
     """The checks of one run as a Checks object. `raw` is the host script's record."""
     spec, steps, checks = PROFILES[profile], split_steps(raw), Checks()
@@ -260,9 +274,7 @@ def judge(profile, raw):
         return checks
     checks.add("profile", True, f"variant {spec['variant']}: {'DNS line' if expect_dns else 'no DNS line'}, "
                f"{'full' if spec['full'] else 'split'} routes ({facts.get('allowed', '?')})")
-    full_routes = facts.get("allowed", "").replace(" ", "").startswith("0.0.0.0/1") or "0.0.0.0/0" in facts.get("allowed", "")
-    checks.add("routesAsNamed", full_routes == spec["full"], f"AllowedIPs are {'full' if full_routes else 'split'}, the variant says "
-               f"{'full' if spec['full'] else 'split'}")
+    judge_routes(checks, facts.get("allowed", ""), spec)
     if profile == "failstart":
         return failed_start(steps, checks)
     context = dict(tunnelDns=dns if expect_dns else None, systemResolvers=system_resolvers(steps["before"]))
