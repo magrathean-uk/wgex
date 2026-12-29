@@ -4993,34 +4993,49 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
             self.assertEqual(len({line.split()[0] for line in log.read_text().splitlines()}), 1)
 
     def test_xcodebuild_retention_never_prunes_a_live_log_or_this_runs_own(self):
-        """M1-23 fix 3: retention runs before this run's log exists, skips logs whose pid is alive or that are under
-        an hour old (a future mtime counts), and this run's own log is created 0600 whatever the umask."""
+        """M1-23 fix 3: retention runs before this run's log exists, skips logs whose pid is alive (however old) or that
+        are under an hour old (a future mtime counts), and this run's own log is created 0600 whatever the umask."""
         library = self.filter_library()
         sync = self.work / "overlap-sync"
         sync.mkdir()
         environment = os.environ | {"PATH": "/usr/bin:/bin", "WGEX_BUILD_ROOT": str(self.work / "builds"), "SYNC": str(sync)}
-        script = (f'source "{library}"; {{ echo "line-$TAG"; : >"$SYNC/ready-$TAG"; '
-                  'while [[ ! -e "$SYNC/go" ]]; do sleep 0.05; done; echo "tail-$TAG"; echo "** TEST FAILED **"; } '
+        script = (f'source "{library}"; {{ echo "line-$TAG"; '
+                  'while [[ -d "$SYNC" && ! -e "$SYNC/go" ]]; do sleep 0.05; done; echo "tail-$TAG"; echo "** TEST FAILED **"; } '
                   '| xcodebuild_filter shared; xcodebuild_finish shared 65 0')
-        children = {}
+        children, opened = {}, {}
         try:
-            for tag in "ABCD":  # each run starts only after the previous one has its log open, so all four overlap
+            # Each run starts only after the previous one has written to its log, so all four overlap and nothing touches
+            # an mtime set below. The log is found by the shell's pid, which names it.
+            for tag in "ABCD":
+                if tag == "D":
+                    # B and C are the newest two. A and a dead run are equally old, past the hour of grace, so only the
+                    # live pid can keep A's log when D's retention runs.
+                    dead = opened["A"].with_name("xcodebuild-shared-4000001.log")
+                    dead.write_text("dead\n")
+                    two_hours_ago = time.time() - 7200
+                    for log in (opened["A"], dead):
+                        os.utime(log, (two_hours_ago, two_hours_ago))
                 children[tag] = subprocess.Popen(["bash", "-c", script], env=environment | {"TAG": tag}, text=True,
                                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 for _ in range(400):
-                    if (sync / f"ready-{tag}").exists():
+                    log = next((self.work / "builds").glob(f"*/logs/xcodebuild-shared-{children[tag].pid}.log"), None)
+                    if log and log.read_text() == f"line-{tag}\n":
+                        opened[tag] = log
                         break
                     time.sleep(0.05)
                 else:
-                    self.fail(f"run {tag} never opened its log")
+                    self.fail(f"run {tag} never wrote to its log")
+            overlapping = self.kept_logs("shared")
             (sync / "go").write_text("")
             finished = {tag: child.communicate(timeout=120) for tag, child in children.items()}
         finally:
             for child in children.values():
                 if child.poll() is None:
                     child.kill()
+        self.assertEqual(overlapping, sorted(opened.values()))  # A's old live log is kept, the old dead one is pruned
         for tag, (stdout, stderr) in finished.items():
             with self.subTest(run=tag):
+                self.assertEqual(opened[tag].read_text(), f"line-{tag}\ntail-{tag}\n** TEST FAILED **\n")
                 self.assertEqual(children[tag].returncode, 65, stderr)
                 self.assertNotIn("no env-free log was kept", stdout)
                 self.assertIn("xcodebuild summary (shared):", stdout)
