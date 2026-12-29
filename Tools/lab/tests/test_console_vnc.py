@@ -238,6 +238,11 @@ class FakeClient:
         self.closed = True
 
 
+class ValidatingClient(FakeClient):
+    """Types through the real `type_text`, so the real character check runs; each key is recorded by `tap`."""
+    type_text = rfb.Client.type_text
+
+
 class ConsoleMainTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
@@ -249,10 +254,10 @@ class ConsoleMainTests(unittest.TestCase):
         sleeps.start()
         self.addCleanup(sleeps.stop)
 
-    def run_main(self, *argv):
+    def run_main(self, *argv, factory=FakeClient):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = console.main(list(argv), factory=FakeClient)
+            code = console.main(list(argv), factory=factory)
         self.assertNotIn(SECRET, out.getvalue())
         return code, out.getvalue().strip()
 
@@ -274,6 +279,23 @@ class ConsoleMainTests(unittest.TestCase):
         self.assertEqual((code, line), (0, "console=approve result=typed"))
         typed = [event for event in FakeClient.instances[0].events if event[0] != "refresh"]
         self.assertEqual(typed, [("type", SECRET), ("tap", "Return")])
+
+    def test_an_unsupported_character_fails_by_name_types_none_of_the_text_and_the_driver_keeps_the_reason(self):
+        # The unsupported character comes in the middle: the ones before it must not go out either.
+        login = private(self.dir, "unsupported.txt", "user: admin\npassword: Xy34#678\n")
+        reason = "text has a character that is not layout-safe; none of it was typed"
+        for action, keys in (("login", [("tap", "Escape")]), ("approve", [])):
+            with self.subTest(action=action):
+                FakeClient.instances = []
+                code, line = self.run_main(action, "--vnc-file", self.vnc, "--login-file", login, factory=ValidatingClient)
+                self.assertEqual((code, line), (1, f"console={action} result=failed reason={reason}"))
+                client = FakeClient.instances[0]
+                self.assertEqual([event for event in client.events if event[0] != "refresh"], keys)
+                self.assertTrue(client.closed)
+                driver = LIVE.ConsoleDriver(self.vnc, popen=lambda argv, **kw: FakeProcess(out=line.encode() + b"\n", code=code))
+                driver.start(action, 0, 1)
+                item = driver.finish()
+                self.assertEqual((item["result"], item["reason"], item["exitCode"]), ("failed", reason, 1))
 
     def test_nothing_is_typed_after_the_deadline_or_for_another_user(self):
         code, line = self.run_main("login", "--vnc-file", self.vnc, "--login-file", self.login, "--deadline", str(time.time() - 1))

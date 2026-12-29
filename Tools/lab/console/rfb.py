@@ -219,7 +219,12 @@ class Client:
         time.sleep(self.key_delay)
 
     def type_text(self, text):
-        for keysym, shift in keystrokes(text):
+        """Types the whole text, or raises before the first key; the message never says which character was refused."""
+        try:
+            strokes = keystrokes(text)
+        except ValueError as error:
+            raise RFBError("text has a character that is not layout-safe; none of it was typed") from error
+        for keysym, shift in strokes:
             self.tap(keysym, shift)
 
     def pointer(self, x, y, buttons=0):
