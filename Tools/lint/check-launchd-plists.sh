@@ -25,16 +25,46 @@ checked=0
 for f in ${plists[@]+"${plists[@]}"}; do
   case "$f" in *.plist | *.plist.*) ;; *) continue ;; esac
   checked=$((checked + 1))
-  # Binary plists are converted; XML and .plist.in templates are read as text.
-  if grep -q '^bplist' < <(head -c 6 "$f"); then
-    text="$(plutil -convert xml1 -o - "$f")"
-  else
-    text="$(cat "$f")"
-  fi
-  if grep -qE '<key>[[:space:]]*EnvironmentVariables[[:space:]]*</key>' <<<"$text"; then
-    echo "EnvironmentVariables key in launchd plist: $(rel "$f")" >&2
-    found=1
-  fi
+  # Keys are read with a parser, so that the layout of the XML does not matter. A template's placeholders are plain
+  # text to the XML parser. A file that does not parse is refused.
+  rc=0
+  python3 -I -c '
+import plistlib, sys
+from xml.etree import ElementTree
+
+with open(sys.argv[1], "rb") as handle:
+    data = handle.read()
+
+
+def keys(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from keys(item)
+
+
+try:
+    if data.startswith(b"bplist"):
+        names = list(keys(plistlib.loads(data)))
+    else:
+        names = [element.text or "" for element in ElementTree.fromstring(data).iter("key")]
+except Exception:
+    sys.exit(4)
+sys.exit(3 if any(name.strip() == "EnvironmentVariables" for name in names) else 0)' "$f" || rc=$?
+  case "$rc" in
+    0) ;;
+    3)
+      echo "EnvironmentVariables key in launchd plist: $(rel "$f")" >&2
+      found=1
+      ;;
+    *)
+      echo "unreadable launchd plist: $(rel "$f")" >&2
+      found=1
+      ;;
+  esac
 done
 
 if ((found)); then

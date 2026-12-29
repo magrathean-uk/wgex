@@ -78,6 +78,11 @@ expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: 
   "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
+# The same key with its opening tag over two lines.
+mkdir -p "$OUT/splitkey"
+printf '<plist version="1.0"><dict><key\n>EnvironmentVariables</key><dict/></dict></plist>\n' >"$OUT/splitkey/split.plist"
+expect_caught launchd-plist-split-tag "$OUT/splitkey/split.plist" 'EnvironmentVariables key' \
+  "$L/check-launchd-plists.sh" "$OUT/splitkey/split.plist"
 # Each planted package fault by its own line: the summary alone also appears when no manifest evaluates.
 if bash "$T/package-deps/run.sh" "$LINT_ROOT" "$OUT" >"$OUT/package-deps.log" 2>&1; then
   printf 'ok    %-22s every planted fault reported, a failing swift noticed\n' package-deps
