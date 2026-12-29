@@ -91,6 +91,16 @@
             }
         }
 
+        @Test func `the manifest is found behind a large entry, and its absence reads as complete`() {
+            let name = Array("log.txt".utf8), size = 1 << 20
+            let header: [UInt8] = [0x50, 0x4B, 0x03, 0x04] + Array(repeating: 0, count: 14)
+            let sizes: [UInt8] = [0, 0, 0x10, 0, 0, 0, 0x10, 0, UInt8(name.count), 0, 0, 0]
+            let entry = Data(header + sizes + name) + Data(repeating: 0x61, count: size)
+            #expect(MacDiagnosticsFile.isPartial(entry + Self.archive(manifest: #"{"partial":true}"#)))
+            #expect(!MacDiagnosticsFile.isPartial(entry + Self.archive(manifest: #"{"partial":false}"#)))
+            #expect(!MacDiagnosticsFile.isPartial(entry))
+        }
+
         @Test func `reveal in Finder shows the saved file, and only once the file is on disk`() async throws {
             let folder = try Self.folder()
             defer { try? FileManager.default.removeItem(at: folder) }

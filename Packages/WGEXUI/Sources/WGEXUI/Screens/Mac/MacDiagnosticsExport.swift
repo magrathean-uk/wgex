@@ -109,9 +109,12 @@
             isWriting = true
             defer { isWriting = false }
             do {
-                try await Task.detached { try write(archive, url) }.value
+                let partial = try await Task.detached {
+                    try write(archive, url)
+                    return MacDiagnosticsFile.isPartial(archive)
+                }.value
                 savedURL = url
-                savedWithMissingDetails = MacDiagnosticsFile.isPartial(archive)
+                savedWithMissingDetails = partial
                 phase = .saved
             } catch {
                 phase = .failed(MacStrings.theDiagnosticsCouldNotBeSaved)
@@ -166,24 +169,25 @@
         /// Reads `partial` from the archive's own manifest (a stored ZIP, so the entry is plain JSON). An archive that cannot
         /// be read this way is reported as complete only when it has no readable manifest to say otherwise.
         public static func isPartial(_ archive: Data) -> Bool {
-            let bytes = [UInt8](archive)
-            func read(_ offset: Int, _ count: Int) -> Int? {
-                guard offset >= 0, offset + count <= bytes.count else { return nil }
-                return (0 ..< count).reduce(0) { $0 | Int(bytes[offset + $1]) << ($1 * 8) }
-            }
-            var cursor = 0
-            while read(cursor, 4) == 0x0403_4B50, let size = read(cursor + 18, 4), let nameCount = read(cursor + 26, 2),
-                  let extra = read(cursor + 28, 2)
-            {
-                let start = cursor + 30 + nameCount + extra
-                guard start + size <= bytes.count else { return false }
-                if String(decoding: bytes[cursor + 30 ..< cursor + 30 + nameCount], as: UTF8.self) == "manifest.json" {
-                    let object = try? JSONSerialization.jsonObject(with: Data(bytes[start ..< start + size]))
-                    return (object as? [String: Any])?["partial"] as? Bool ?? false
+            archive.withUnsafeBytes { bytes in
+                func read(_ offset: Int, _ count: Int) -> Int? {
+                    guard offset >= 0, offset + count <= bytes.count else { return nil }
+                    return (0 ..< count).reduce(0) { $0 | Int(bytes[offset + $1]) << ($1 * 8) }
                 }
-                cursor = start + size
+                var cursor = 0
+                while read(cursor, 4) == 0x0403_4B50, let size = read(cursor + 18, 4), let nameCount = read(cursor + 26, 2),
+                      let extra = read(cursor + 28, 2)
+                {
+                    let start = cursor + 30 + nameCount + extra
+                    guard start + size <= bytes.count else { return false }
+                    if bytes[cursor + 30 ..< cursor + 30 + nameCount].elementsEqual("manifest.json".utf8) {
+                        let object = try? JSONSerialization.jsonObject(with: Data(bytes[start ..< start + size]))
+                        return (object as? [String: Any])?["partial"] as? Bool ?? false
+                    }
+                    cursor = start + size
+                }
+                return false
             }
-            return false
         }
 
         /// Default save-panel name with a UTC stamp.
