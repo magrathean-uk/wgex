@@ -63,9 +63,9 @@ lab_init() {
   [[ "$LAB_DEADLINE" =~ ^[1-9][0-9]*$ && "$LAB_DEADLINE" -le 900 ]] || lab_die 'SSH deadline must be 1..900 seconds'
   lab_harness
 }
-# Scaled harness bounds for host-side and SSH steps (M1-10i): base x WGEX_LAB_HARNESS_SCALE (1..8, default 4).
-# Keepalive keeps its 5 s interval; the count scales, so an unanswered session is dropped after 5 x count seconds.
-lab_harness() {
+# Scaled harness bounds for host-side and SSH steps (M1-10i): base x WGEX_LAB_HARNESS_SCALE (1..8, default 4). The measurement
+# commands, which reach the guest through the agent and set up no SSH, call this alone.
+lab_bounds() {
   LAB_HARNESS_SCALE="${WGEX_LAB_HARNESS_SCALE:-$HARNESS_SCALE_DEFAULT}"
   [[ "$LAB_HARNESS_SCALE" =~ ^[1-8]$ ]] || lab_die 'WGEX_LAB_HARNESS_SCALE must be an integer 1..8'
   LAB_CONNECT_PROBE=$((HARNESS_CONNECT_PROBE * LAB_HARNESS_SCALE))
@@ -73,6 +73,11 @@ lab_harness() {
   LAB_WAIT_READY=$((HARNESS_WAIT_READY * LAB_HARNESS_SCALE))
   # shellcheck disable=SC2034 # consumed by Tools/lab/profile.sh
   LAB_PEER_SHELL=$((HARNESS_PEER_SHELL * LAB_HARNESS_SCALE))
+}
+# The bounds and the SSH options. Keepalive keeps its 5 s interval; the count scales, so an unanswered session is dropped after
+# 5 x count seconds.
+lab_harness() {
+  lab_bounds
   LAB_SSH=(-F /dev/null -o IdentityAgent=none -i "$LAB_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=$((HARNESS_SSH_CONNECT_TIMEOUT * LAB_HARNESS_SCALE)) -o ServerAliveInterval=5 -o ServerAliveCountMax=$((HARNESS_SSH_ALIVE_COUNT * LAB_HARNESS_SCALE)) -o NumberOfPasswordPrompts=0 -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UserKnownHostsFile="$LAB_KNOWN_HOSTS" -o StrictHostKeyChecking=yes)
 }
 lab_print() {
