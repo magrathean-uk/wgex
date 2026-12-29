@@ -3694,6 +3694,63 @@ build_slice() {
         self.assertEqual(reused.returncode, 0, reused.stderr)
         self.assertIn("using existing five-slice XCFramework", reused.stdout)
 
+    def test_engine_writers_scan_the_sources_once_for_a_reuse_and_afresh_under_the_lock_for_a_build(self):
+        """A reuse needs only the scan of its own check. The digest of a build is taken after the wait for the lock, so an edit
+        made meanwhile is in it, and the archive and its provenance name the same one."""
+        root, env = self.engine_verifiable_writer_tree()
+        binary = root / "Packages/WGEXEngine/Binary"
+        binary.mkdir(parents=True)
+        scans, builds = self.work / "scans.log", self.work / "builds.log"
+        git = self.work / "bin/git"
+        git.write_text(f'#!/bin/bash\n[[ " $* " != *" ls-files "* ]] || echo scan >>"{scans}"\nexec "{shutil.which("git")}" "$@"\n')
+        git.chmod(0o755)
+        env = env | {"WGEX_TEST_EVENTS": str(builds)}
+
+        def lines(path):
+            return len(path.read_text().splitlines()) if path.exists() else 0
+
+        source = root / "Engine/go/bridge/main.go"
+        for writer, manifest, again in (("build-xcframework.sh", "provenance.json", "--force"),
+                                        ("build-test-support.sh", "provenance-test.json", "--clean")):
+            verify = ["--verify", str(binary)] + (["--test-support"] if manifest == "provenance-test.json" else [])
+            with self.subTest(writer=writer):
+                built = self.run_engine_writer(root, env, writer)
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                before = lines(scans), lines(builds)
+                reused = self.run_engine_writer(root, env, writer)
+                self.assertEqual(reused.returncode, 0, reused.stderr)
+                self.assertIn("using existing", reused.stdout)
+                self.assertEqual((lines(scans), lines(builds)), (before[0] + 1, before[1]))
+
+                holder = self.hold_file_lock(root / self.ENGINE_LOCK)
+                output = self.work / f"output-{writer}"
+                try:
+                    with open(output, "w") as handle:
+                        waiting = subprocess.Popen(["bash", str(root / "Engine/scripts" / writer), again], env=env,
+                                                   stdout=handle, stderr=subprocess.STDOUT)
+                    deadline = time.monotonic() + 60
+                    while "waiting for the engine build" not in output.read_text():
+                        self.assertLess(time.monotonic(), deadline, output.read_text())
+                        time.sleep(0.05)
+                    source.write_text(f"edited while {writer} waited\n")
+                finally:
+                    holder.kill()
+                    holder.wait()
+                self.assertEqual(waiting.wait(timeout=120), 0, output.read_text())
+                digest = self.digest(root).stdout.strip()
+                self.assertEqual(json.loads((binary / manifest).read_text())["source_sha256"], digest)
+                checked = self.digest(root, *verify)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+
+        # A checkout that cannot be read still stops either writer, before it empties or builds anything.
+        shutil.rmtree(root / ".git")
+        before = lines(builds), sorted(path.name for path in binary.iterdir())
+        for writer in ("build-xcframework.sh", "build-test-support.sh"):
+            refused = self.run_engine_writer(root, env, writer)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("source discovery failed", refused.stderr)
+        self.assertEqual((lines(builds), sorted(path.name for path in binary.iterdir())), before)
+
     def engine_lock_is_free(self, root):
         """True when no process holds the engine build lock (a missing lock file is free; an old directory lock is not)."""
         lock = root / self.ENGINE_LOCK
