@@ -13,6 +13,7 @@ spec.loader.exec_module(T)
 ADDRESS, DNS, TUN = "10.77.0.2", "10.77.0.1", "utun5"
 SYSTEM = "192.168.64.1"
 RESOLVER_SET = "resolver set to the lab's changed resolver"
+IDLE = "disconnect result=idle"
 TOKEN, QUERY_A, QUERY_B = "tok-up-1", "a-1.wgex-lab.test", "b-1.wgex-lab.test"
 ROUTES = """Routing tables
 
@@ -67,7 +68,7 @@ def record(profile="split", **change):
     peer_probe = [packet(100.0, ADDRESS, 4000, *neg)] if full else []
     steps = dict(
         facts=f"facts address={ADDRESS} dns={DNS if dns else 'none'} allowed={allowed}",
-        killswitch="killswitch value=true",
+        killswitch=f"killswitch value=true\n{IDLE}",
         before=snapshot(),
         down="\n".join([
             "== capture down en0", packet(50.0, "192.168.64.5", 4000, *neg),
@@ -98,7 +99,7 @@ def failed_start_record():
     """A passing record of the failstart profile."""
     return "".join(f"@@ {n}\n{t}\n" for n, t in dict(
         facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
-        connect="connect result=not-protected iface=none", after=snapshot()).items())
+        connect=f"connect result=not-protected iface=none\n{IDLE}", after=snapshot()).items())
 
 
 def verdicts(profile, **change):
@@ -150,6 +151,12 @@ class ObserverFailureTests(unittest.TestCase):
         }.items():
             with self.subTest(step=step):
                 self.assertEqual({name for name, ok in self.fail_in(step).items() if not ok}, set(names))
+
+    def test_a_disconnect_without_an_idle_acknowledgement_fails_the_tunnel_down_control(self):
+        for line in ("", "disconnect result=", "FAIL command failed: guest"):
+            with self.subTest(line=line):
+                result = met("split", record("split").replace(IDLE, line))
+                self.assertEqual({name for name, ok in result.items() if not ok}, {"downPayloadFails", "downFarEndSilent", "downEgressIsPhysical"})
 
     def test_a_missing_capture_is_not_an_empty_one(self):
         for window, name in (("up", "dnsNotOnPhysical"), ("resolver", "resolverChangeNotOnPhysical")):
@@ -256,7 +263,7 @@ class RouteEvidenceTests(unittest.TestCase):
 
     def judged(self, profile, allowed):
         """The failed checks of a record that passes but for its AllowedIPs; None leaves the whole field out."""
-        change = dict(connect="connect result=not-protected iface=none") if profile == "failstart" else {}
+        change = dict(connect=f"connect result=not-protected iface=none\n{IDLE}") if profile == "failstart" else {}
         text = record(profile, **change)
         self.assertFalse(T.judge(profile, text).failed())
         field = " allowed=" + ("0.0.0.0/1,128.0.0.0/1" if T.PROFILES[profile]["full"] else "10.77.0.0/24")

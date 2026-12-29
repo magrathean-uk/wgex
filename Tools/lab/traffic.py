@@ -240,6 +240,11 @@ def seen_on(guest, iface, destination, port, protocol="udp"):
     return [p for p in guest.get(iface, []) if p["dst"] == destination and p["dport"] == port and p["proto"] == protocol]
 
 
+def reached_idle(step):
+    """Whether the guest acknowledged in this step that the tunnel was idle after `down`; silence is no acknowledgement."""
+    return fields(step, "disconnect").get("result") == "idle"
+
+
 def probe_sent(win):
     """Whether the guest says that at least one datagram of the outside probe was sent in this window."""
     sent = fields(win["text"], "udp-probe").get("sent", "")
@@ -287,8 +292,10 @@ def judge(profile, raw):
     if not re.fullmatch(r"utun\d+", iface):
         checks.cannot("tunnelInterface", "the tunnel interface is not named in the record")
         return checks
-    # The echo server of every window is started in the killswitch step.
+    # The echo server of every window is started in the killswitch step, and the tunnel is taken down there.
     checks.reading(steps, "killswitch", "down", captures=("en0", "wg0"))
+    if not reached_idle(steps["killswitch"]):
+        checks.blocked = checks.blocked or "the record does not show that the tunnel was idle before the tunnel-down control"
     judge_down(checks, window(steps["down"]), spec, address)
     up = window(steps["up"])
     checks.reading(steps, "counters-0", "counters-1")
@@ -433,6 +440,8 @@ def failed_start(steps, checks):
     checks.reading(steps, "before", "connect", "after")
     if connect.get("result") == "refused":
         checks.blocked = checks.blocked or "the connect command was refused, so no start was attempted"
+    if not reached_idle(steps["connect"]):
+        checks.blocked = checks.blocked or "the record does not show that the tunnel was idle after the failed start"
     checks.add("startFailed", connect.get("result") == "not-protected",
                f"connect result {connect.get('result', 'missing')} (the tunnel must not reach protected with a wrong key)")
     judge_restoration(checks, steps, "RestoredAfterFailedStart")
