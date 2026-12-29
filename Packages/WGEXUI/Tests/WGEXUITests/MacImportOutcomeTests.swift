@@ -223,14 +223,30 @@
             #expect(model.importSession.progress == nil && model.importSession.task == nil)
         }
 
-        @Test func `cancel during preparation leaves nothing behind`() async throws {
+        @Test func `an import cancelled during preparation leaves nothing in the one that replaces it`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            let task = try model.startImport(files(20, in: root))
-            model.cancelImport()
-            await task.value
-            #expect(model.importReviews.isEmpty && !model.importing && model.importSession.progress == nil)
+            let urls = try files(3, in: root)
+            let folder = root.appendingPathComponent("folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: urls[0], to: folder.appendingPathComponent("inside.conf"))
+            var replacement: Task<Void, Never>?
+            // Called between two reads, with the first file reviewed and the folder's file still queued.
+            model.folderListed = { [weak model] in
+                guard let model else { return }
+                model.folderListed = nil
+                #expect(model.importReviews.map(\.name) == ["tunnel0"])
+                #expect(model.importSession.queue.count == 1)
+                model.cancelImport()
+                replacement = model.startImport([urls[1], urls[2]])
+            }
+            await model.startImport([urls[0], folder]).value
+            try await #require(replacement).value
+            #expect(model.importReviews.map(\.name) == ["tunnel1", "tunnel2"])
+            #expect(model.importSession.sources.map(\.url) == [urls[1], urls[2]])
+            #expect(model.importSession.skipped.isEmpty && model.importSession.queue.isEmpty)
+            #expect(model.importSession.progress == nil && model.importSession.task == nil)
         }
 
         @Test func `preparation reports progress and finishes with every file`() async throws {

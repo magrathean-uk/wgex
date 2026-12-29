@@ -166,6 +166,33 @@
         }
 
         @Test
+        func `cancelling after the first file was read leaves nothing and saves nothing`() async throws {
+            let rig = try MacRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let directory = rig.root.appendingPathComponent("in")
+            let folder = directory.appendingPathComponent("folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let first = directory.appendingPathComponent("T1.conf")
+            try Data(RoundTripKit.config(seed: 1).utf8).write(to: first)
+            try Data(RoundTripKit.config(seed: 2).utf8).write(to: folder.appendingPathComponent("T2.conf"))
+            let app = rig.app
+            var cancelled = false
+            app.folderListed = { [weak app] in
+                guard let app else { return }
+                app.folderListed = nil
+                #expect(app.importReviews.count == 1 && app.importSession.queue.count == 1)
+                app.cancelImport()
+                cancelled = true
+            }
+            await app.startImport([first, folder]).value
+            #expect(cancelled)
+            #expect(app.importReviews.isEmpty && app.importSession.sources.isEmpty && app.importSession.queue.isEmpty)
+            #expect(app.importSession.progress == nil && app.importSession.task == nil)
+            #expect(app.shell.profiles.isEmpty)
+            #expect(try await app.profileStore.list().isEmpty)
+        }
+
+        @Test
         func `a configuration with no peer and no address is added as a tunnel to finish`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
