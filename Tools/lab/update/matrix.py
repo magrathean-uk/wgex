@@ -362,7 +362,8 @@ def decline_retry(m):
     m.report.note(f"OWNER STEP 2: approve the administrator dialog at the guest console (up to {m.args.owner_wait} s)")
     outcome = m.lab.owner_dialog(60, m.args.owner_wait)
     if outcome != "answered":
-        m.report.add(L.needs_owner("retry", "the retry's dialog was not answered: approve it, then rerun with --after-approval"))
+        step = "was not seen to close: approve it if it is still up" if outcome == "waiting" else "was not answered: approve it"
+        m.report.add(L.needs_owner("retry", f"the retry's dialog {step}, then rerun with --after-approval"))
         return
     m.report.add(L.check("handoffCompleted@retry", bool(m.daemon_is("next")), "the newer daemon did not take over after the retry"))
 

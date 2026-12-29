@@ -419,6 +419,19 @@ class OwnerDialogTests(unittest.TestCase):
         self.assertEqual(seen["noFinalScreen"], "ok")
         self.assertNotIn("administratorDialog", seen)
 
+    def test_the_retry_says_when_its_dialog_was_not_seen_to_close(self):
+        for outcome, text in (("waiting", "was not seen to close: approve it if it is still up"), ("never", "was not answered: approve it")):
+            with self.subTest(outcome=outcome):
+                m = mock.MagicMock(report=L.Report(None, io.StringIO()), builds={"base": 7})
+                m.args.after_approval = False
+                m.pid.return_value = "41"
+                m.lab.fields.return_value = {"floor": "7"}
+                m.lab.owner_dialog.side_effect = ["answered", outcome]
+                with mock.patch.object(MATRIX.time, "sleep"):
+                    MATRIX.decline_retry(m)
+                self.assertEqual(m.report.code(), 3)
+                self.assertIn(f"the retry's dialog {text}, then rerun with --after-approval", L.line(m.report.items[-1]))
+
 
 class EvidenceTests(unittest.TestCase):
     def test_header_failure_writes_no_evidence(self):
