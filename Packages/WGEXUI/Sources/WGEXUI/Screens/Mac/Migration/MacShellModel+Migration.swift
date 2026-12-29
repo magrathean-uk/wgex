@@ -399,7 +399,9 @@
 
         /// The rows of the test as they stand now; nil while no test runs.
         var firstConnectRows: [FirstConnectProgress.Row]? {
-            migration.firstConnect?.rows(lastHandshake: status.health.lastHandshake)
+            guard let run = migration.firstConnect else { return nil }
+            // Another tunnel's handshake says nothing about the one under test.
+            return run.rows(lastHandshake: activeProfileID == run.profileID ? status.health.lastHandshake : nil)
         }
 
         // MARK: The old setup
