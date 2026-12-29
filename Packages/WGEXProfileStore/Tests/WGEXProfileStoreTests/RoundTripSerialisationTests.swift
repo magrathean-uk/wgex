@@ -31,6 +31,11 @@ package struct RoundTripSerialisationTests {
         return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
     }
 
+    package static func export(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) throws -> String {
+        let text = try serialiseWgQuick(profile, secrets: secrets)
+        return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+    }
+
     /// The settings a round trip must keep: everything but the identity, timestamps and the retained original.
     fileprivate struct Settings: Equatable {
         fileprivate var interface: InterfaceConfiguration
@@ -83,9 +88,12 @@ package struct RoundTripSerialisationTests {
         try await ProfileStore(container: root, admitsIncomplete: true).save(profile)
         let loaded = try await ProfileStore(container: root, admitsIncomplete: true).list()
         #expect(loaded == [profile])
-        let reread = try Self.parse(Self.export(first))
-        #expect(try Settings(#require(loaded.first)) == Settings(reread.profile))
-        #expect(try Self.export(reread) == exported)
+        // What is exported is the document the fresh store read, not the first parse again.
+        let stored = try #require(loaded.first)
+        let reexported = try Self.export(stored, secrets: first.secrets)
+        #expect(reexported == exported)
+        let reread = try Self.parse(reexported)
+        #expect(Settings(stored) == Settings(reread.profile))
     }
 
     @Test(arguments: fixtureNames)
