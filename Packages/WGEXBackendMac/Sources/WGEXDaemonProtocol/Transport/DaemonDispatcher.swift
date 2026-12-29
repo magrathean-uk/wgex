@@ -97,7 +97,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
     public func receive(connectionID: UUID, envelope: Data, secrets: Data?) async -> Data {
         let transient = secrets ?? Data()
         defer { SecretsWireLayout.wipeReceived(transient) }
-        let reply: Reply
+        var reply: Reply
         do {
             reply = try await dispatch(connectionID, envelope: envelope, secrets: transient)
         } catch let error as DaemonFailure {
@@ -106,6 +106,14 @@ public actor DaemonDispatcher: XPCDaemonTransport {
             reply = .error(error)
         } catch {
             reply = .error(.malformedMessage)
+        }
+        // The current sample always answers; the startup record gives way rather than push the reply past the cap.
+        if case var .statusTelemetry(telemetry) = reply, telemetry.startup != nil {
+            if let encoded = try? WireCodec.encode(reply), encoded.count <= Self.maximumPayloadSize {
+                return encoded
+            }
+            telemetry.startup = nil
+            reply = .statusTelemetry(telemetry)
         }
         do {
             let encoded = try WireCodec.encode(reply)
