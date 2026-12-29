@@ -59,6 +59,11 @@ static wgex_create_params *wgex_harness_params(wgex_harness *h, int32_t kind, in
 	return p;
 }
 
+static void wgex_harness_params_free(wgex_create_params *p) {
+	free((void *)p->transport_json);
+	free(p);
+}
+
 static wgex_process_params *wgex_harness_process(int64_t limit, int32_t gc, int32_t profile) {
 	wgex_process_params *p = calloc(1, sizeof(wgex_process_params));
 	p->memory_limit_bytes = limit;
@@ -90,11 +95,11 @@ func NewHarness(destroyFromEvent bool) *Harness {
 }
 
 // Params builds a wgex_create_params bound to the harness callbacks. Free
-// the result with FreeC; transport may be "".
+// the result with FreeParams; transport may be "".
 func (h *Harness) Params(kind, fd, mtu int32, transport string) unsafe.Pointer {
 	var tj *C.char
 	if transport != "" {
-		tj = C.CString(transport) // leaked deliberately: tests only
+		tj = C.CString(transport)
 	}
 	return unsafe.Pointer(C.wgex_harness_params(h.h, C.int32_t(kind), C.int32_t(fd), C.int32_t(mtu), tj))
 }
@@ -115,5 +120,8 @@ func ProcessParamsC(limit int64, gc, profile int32) unsafe.Pointer {
 	return unsafe.Pointer(C.wgex_harness_process(C.int64_t(limit), C.int32_t(gc), C.int32_t(profile)))
 }
 
-// FreeC frees C memory from the builders.
+// FreeParams frees what Params built, with its transport string.
+func FreeParams(p unsafe.Pointer) { C.wgex_harness_params_free((*C.wgex_create_params)(p)) }
+
+// FreeC frees C memory from the other builders.
 func FreeC(p unsafe.Pointer) { C.free(p) }

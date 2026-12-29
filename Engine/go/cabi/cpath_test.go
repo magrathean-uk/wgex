@@ -5,6 +5,7 @@
 package cabi
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -33,7 +34,7 @@ func TestCParamsPacketFDAndCallbacks(t *testing.T) {
 	defer unix.Close(fds[1])
 	hn := NewHarness(false)
 	p := hn.Params(int32(engine.TunPacketFD), int32(fds[0]), 1420, `{"kind":"udp"}`)
-	defer FreeC(p)
+	defer FreeParams(p)
 	h := Create(p)
 	if h <= 0 {
 		t.Fatalf("create = %d", h)
@@ -83,7 +84,7 @@ func TestCParamsValidation(t *testing.T) {
 				Destroy(h)
 			}
 		}
-		FreeC(cp)
+		FreeParams(cp)
 	}
 	if h := Create(nil); h != int64(engine.EINVAL) {
 		t.Errorf("create(NULL) = %d", h)
@@ -106,7 +107,7 @@ func TestCDestroyFromInsideCallback(t *testing.T) {
 	defer unix.Close(fds[1])
 	hn := NewHarness(true)
 	p := hn.Params(int32(engine.TunPacketFD), int32(fds[0]), 1420, "")
-	defer FreeC(p)
+	defer FreeParams(p)
 	h := Create(p)
 	if h <= 0 {
 		t.Fatal(h)
@@ -137,6 +138,35 @@ func TestCDestroyFromInsideCallback(t *testing.T) {
 	hn.Free()
 }
 
+// cPathCycle creates, configures and destroys one engine. On every return the
+// engine is destroyed before its descriptors close and the harness is freed.
+func cPathCycle(t *testing.T, hn *Harness, up bool) (err error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fds[0])
+	defer unix.Close(fds[1])
+	p := hn.Params(int32(engine.TunPacketFD), int32(fds[0]), 1420, "")
+	h := Create(p)
+	FreeParams(p)
+	if h <= 0 {
+		return fmt.Errorf("create %d", h)
+	}
+	defer func() {
+		if c := Destroy(h); c != 0 && err == nil {
+			err = fmt.Errorf("destroy %d", c)
+		}
+	}()
+	if c := SetConfig(h, configDoc(t)); c != 0 {
+		return fmt.Errorf("set_config %d", c)
+	}
+	if up && Up(h) != 0 {
+		return errors.New("up")
+	}
+	return nil
+}
+
 // RT-10 over the C path with packet-descriptor tuns: descriptors and
 // goroutines return to the baseline.
 func TestCConcurrentLifecycle(t *testing.T) {
@@ -151,32 +181,10 @@ func TestCConcurrentLifecycle(t *testing.T) {
 			hn := NewHarness(false)
 			defer hn.Free()
 			for i := w; i < cycles; i += workers {
-				fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
-				if err != nil {
+				if err := cPathCycle(t, hn, i%2 == 0); err != nil {
 					errs <- err
 					return
 				}
-				p := hn.Params(int32(engine.TunPacketFD), int32(fds[0]), 1420, "")
-				h := Create(p)
-				FreeC(p)
-				if h <= 0 {
-					errs <- fmt.Errorf("create %d", h)
-					return
-				}
-				if c := SetConfig(h, configDoc(t)); c != 0 {
-					errs <- fmt.Errorf("set_config %d", c)
-					return
-				}
-				if i%2 == 0 && Up(h) != 0 {
-					errs <- fmt.Errorf("up")
-					return
-				}
-				if c := Destroy(h); c != 0 {
-					errs <- fmt.Errorf("destroy %d", c)
-					return
-				}
-				unix.Close(fds[0])
-				unix.Close(fds[1])
 			}
 		}()
 	}
