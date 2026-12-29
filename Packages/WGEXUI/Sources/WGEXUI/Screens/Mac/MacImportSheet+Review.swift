@@ -169,7 +169,7 @@
                 valueRow(ImportCopy.rowDestination, value: summary.destination)
                     .wgexAX(.importReview, "destination", label: ImportCopy.rowDestination)
                 Divider().padding(.leading, 12)
-                valueRow(MacStrings.server, value: server(review.profile))
+                valueRow(MacStrings.server, value: MacImportSelection.endpoint(review))
                     .wgexAX(.importReview, "endpoint", label: MacStrings.server)
                 Divider().padding(.leading, 12)
                 valueRow(ImportCopy.rowPeers, value: summary.servers)
