@@ -195,7 +195,9 @@ private struct OnDemandRevocationTests {
             try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: other.id)
             reinstalled.withLock { $0 = true }
         }
-        try? await Task.sleep(for: .milliseconds(300)) // Room for a reinstall that does not wait to finish first.
+        try await waitForCondition { await rig.harness.registry.installsAwaitingPurge(of: other.id) == 1 }
+        #expect(await rig.harness.registry.purgeDeletionsRunning(of: other.id) == 1)
+        #expect(try await rig.harness.registry.ownerUID(for: other.id) == nil, "the waiting reinstall published the profile")
         #expect(!reinstalled.withLock { $0 }, "a reinstall of the purged id finished during its purge")
         purge.open()
         try await reinstall.value

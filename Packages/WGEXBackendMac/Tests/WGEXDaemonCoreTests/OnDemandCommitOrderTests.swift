@@ -168,10 +168,11 @@ private struct OnDemandCommitOrderTests {
         #expect(try await rig.harness.registry.ownerUID(for: profileB.id) == OnDemandRig.uid, "the replay removed the reinstalled B")
     }
 
-    /// Survivor F6: the purge deletions are gated separately; a second deletion of the same tombstone, if a reinstall starts
-    /// one, finishes first; the reinstall still waits for the first deletion, which never deletes what it publishes.
+    /// Survivor F6: a reinstall waits for the deletion in flight rather than starting another for the same tombstone, and
+    /// that deletion never deletes what the reinstall publishes. The purge deletions are gated separately, so a second one,
+    /// if a reinstall did start it, is not held by the first one's gate.
     @Test
-    func `ReinstallWaitsForFirstPurge: a reinstall waits for the first deletion even when a second one finishes first`() async throws {
+    func `ReinstallWaitsForFirstPurge: a reinstall waits for the deletion in flight and starts no second one`() async throws {
         let rig = try await OnDemandRig(.off)
         let other = try await rig.installOther()
         try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: other.id)
@@ -185,10 +186,12 @@ private struct OnDemandCommitOrderTests {
             try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: other.id)
             reinstalled.withLock { $0 = true }
         }
-        try await waitForCondition { await rig.harness.registry.installsAwaitingPurge(of: other.id) == 1 }
-        gates.second.open()
-        try? await Task.sleep(for: .milliseconds(300)) // Room for a reinstall that does not wait for the first deletion.
+        try await waitForCondition { await rig.harness.registry.purgeDeletionsAwaited(of: other.id) >= 1 }
+        #expect(await rig.harness.registry.installsAwaitingPurge(of: other.id) == 1)
+        #expect(await rig.harness.registry.purgeDeletionsRunning(of: other.id) == 1, "the reinstall started a second deletion")
+        #expect(try await rig.harness.registry.ownerUID(for: other.id) == nil, "the waiting reinstall published the profile")
         #expect(!reinstalled.withLock { $0 }, "the reinstall finished while the first purge was still deleting")
+        gates.second.open() // Lets a second deletion, had one started, end rather than hang the test.
         gates.first.open()
         try await reinstall.value
         #expect(await removal.value == .ok)
