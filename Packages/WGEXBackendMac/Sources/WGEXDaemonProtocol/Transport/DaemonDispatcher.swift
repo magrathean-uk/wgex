@@ -290,7 +290,8 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         if case let .logs(lines) = reply {
             return .logs(lines.filter { line in line.profileID.map { visible.contains($0) } ?? true })
         }
-        if case let .status(status) = reply {
+        // With a measurement closure this snapshot is replaced, so only the measured one is qualified (`statusReply`).
+        if case let .status(status) = reply, measureStatus == nil {
             return await .status(service.qualifyStatus(status, profileID: service.activeProfileID()).status)
         }
         return reply

@@ -226,4 +226,21 @@ private struct StatusPublicationTests {
         #expect(try await call(transport, .status) == .error(.notAuthorised(.notOwner)))
         await transport.invalidate()
     }
+
+    @Test
+    func `a measured status read qualifies only the sample it sends`() async throws {
+        let service = DispatcherService()
+        var measured = TunnelStatus.idle
+        measured.sequence = 7
+        measured.measuredAt = Date(); measured.measuredAtContinuous = XPCClock.continuousSeconds
+        let measurement = StatusMeasurement(status: measured, ownerUID: 501)
+        let dispatcher = DaemonDispatcher(
+            service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1, measureStatus: { measurement },
+        )
+        let transport = try await handshaken(dispatcher)
+        guard case let .status(status) = try await call(transport, .status) else { Issue.record("No status"); return }
+        #expect(status.sequence == 7)
+        #expect(await service.qualifications == 1)
+        await transport.invalidate()
+    }
 }
