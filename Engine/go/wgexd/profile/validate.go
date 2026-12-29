@@ -361,6 +361,10 @@ func (v *validator) checkExclusions() {
 	if overlap {
 		v.issue(CodeInvalidCIDR, SeverityError, MsgExclusionOverlapsTunnel)
 	}
+	// With Table = off no route is installed, so there is no route plan to bound.
+	if p.Interface.InstallsNoRoutes {
+		return
+	}
 	// The Mac plan also carries ::/0 for blockOutside without IPv6 routes.
 	planned := v.routes
 	if p.Protection.IPv6Policy == IPv6BlockOutside {

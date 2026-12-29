@@ -491,6 +491,10 @@ func TestRouteLimitCountsBlockOutsideIPv6Routes(t *testing.T) {
 	if !contains(errorMessages(p), MsgExclusionLimit) {
 		t.Fatal("blockOutside under limit")
 	}
+	p.Interface.InstallsNoRoutes = true
+	if contains(errorMessages(p), MsgExclusionLimit) {
+		t.Fatal("routes counted with Table = off")
+	}
 }
 
 func hexWord(v int) string {
