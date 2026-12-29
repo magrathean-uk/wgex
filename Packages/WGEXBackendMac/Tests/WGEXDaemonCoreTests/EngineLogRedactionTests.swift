@@ -225,3 +225,23 @@ private struct LogReplyOrderTests {
         #expect(lines.map(\.message) == ["three"])
     }
 }
+
+@Suite(.timeLimit(.minutes(1)))
+private struct RetiredLogRingTests {
+    @Test
+    func `a removed profile's lines go, late ones too, until it is registered again, and the count stays`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        let profile = try ControllerHarness.makeProfile(), other = UUID()
+        let visible: Set<UUID> = [profile.id, other]
+        adapter.recordEngine("removed", date: Date(timeIntervalSince1970: 1), profileID: profile.id)
+        adapter.recordEngine("kept", date: Date(timeIntervalSince1970: 2), profileID: other)
+        adapter.retire(profile.id)
+        adapter.recordEngine("late", date: Date(timeIntervalSince1970: 3), profileID: profile.id)
+        #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: visible).map(\.message) == ["kept"])
+        #expect(adapter.logLinesTaken == 2)
+        adapter.register(profile)
+        adapter.recordEngine("again", date: Date(timeIntervalSince1970: 4), profileID: profile.id)
+        #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: visible).map(\.message) == ["kept", "again"])
+    }
+}
+

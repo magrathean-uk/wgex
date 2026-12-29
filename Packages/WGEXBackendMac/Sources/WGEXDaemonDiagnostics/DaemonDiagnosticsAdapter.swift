@@ -12,6 +12,19 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         let global = LogRing()
         var profiles: [UUID: LogRing] = [:]
         var changes = DaemonDiagnosticChanges()
+        /// Removed profiles, whose late lines are dropped, and the lines their rings had taken.
+        var retired: Set<UUID> = []
+        var retiredLines: UInt64 = 0
+
+        /// The ring of `profileID`, or the daemon-wide one when nil; none for a removed profile.
+        mutating func ring(for profileID: UUID?) -> LogRing? {
+            guard let id = profileID else { return global }
+            guard !retired.contains(id) else { return nil }
+            if let ring = profiles[id] {
+                return ring
+            }
+            let ring = LogRing(); profiles[id] = ring; return ring
+        }
     }
 
     private let rings = Mutex(Rings())
@@ -32,7 +45,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// Lines taken by the daemon-wide ring and every profile's ring since this process started; a count, no content.
     public var logLinesTaken: UInt64? {
         rings.withLock { state in
-            state.profiles.values.reduce(state.global.linesTaken) { $0 &+ $1.linesTaken }
+            state.profiles.values.reduce(state.global.linesTaken &+ state.retiredLines) { $0 &+ $1.linesTaken }
         }
     }
 
@@ -92,8 +105,18 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         preparation.withLock { $0 = action }
     }
 
+    /// Frees the removed profile's ring; the count of lines taken keeps what it took.
+    public func retire(_ profileID: UUID) {
+        rings.withLock { state in
+            state.retired.insert(profileID)
+            state.retiredLines &+= state.profiles.removeValue(forKey: profileID)?.linesTaken ?? 0
+            state.changes.forget(profileID)
+        }
+    }
+
     /// Register every installed profile, including other owners, before collecting global system sections.
     public func register(_ profile: TunnelProfile) {
+        rings.withLock { _ = $0.retired.remove(profile.id) }
         redactor.register(
             [profile.name] + profile.interface.dns.map(\.stringRepresentation)
                 + profile.interface.searchDomains + profile.peers.compactMap { $0.endpoint?.host }
@@ -143,11 +166,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         }
         let ring: LogRing? = rings.withLock { state in
             guard state.changes.receive(event) else { return nil }
-            guard let id = event.profileID else { return state.global }
-            if let ring = state.profiles[id] {
-                return ring
-            }
-            let ring = LogRing(); state.profiles[id] = ring; return ring
+            return state.ring(for: event.profileID)
         }
         guard let ring else { return nil }
         #if WGEX_LAB_BUILD
@@ -173,13 +192,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     }
 
     private func append(_ message: String, category: LogCategory, date: Date, profileID: UUID?) {
-        let ring: LogRing = rings.withLock { state in
-            guard let id = profileID else { return state.global }
-            if let ring = state.profiles[id] {
-                return ring
-            }
-            let ring = LogRing(); state.profiles[id] = ring; return ring
-        }
+        guard let ring = rings.withLock({ $0.ring(for: profileID) }) else { return }
         var text = message
         if text.utf8.count > Self.engineLineByteLimit {
             text = Self.prefix(text, bytes: Self.engineLineByteLimit)

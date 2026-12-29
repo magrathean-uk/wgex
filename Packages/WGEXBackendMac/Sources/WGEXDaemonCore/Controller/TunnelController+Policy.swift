@@ -539,6 +539,12 @@ public struct DaemonDiagnosticChanges: Sendable {
     private var needsSecrets: Set<Scope> = []
     /// Creates an empty per-owner observation cache.
     public init() {}
+    /// Forgets what was observed of a removed profile.
+    public mutating func forget(_ profileID: UUID) {
+        statuses = statuses.filter { $0.key.profile != profileID }
+        needsSecrets = needsSecrets.filter { $0.profile != profileID }
+    }
+
     /// Returns true only for a changed snapshot or a new secrets request.
     public mutating func receive(_ event: DaemonServiceEvent) -> Bool {
         let scope = Scope(profile: event.profileID, owner: event.ownerUID)
