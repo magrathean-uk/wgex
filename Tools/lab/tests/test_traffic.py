@@ -12,6 +12,7 @@ spec.loader.exec_module(T)
 ADDRESS, DNS, TUN = "10.77.0.2", "10.77.0.1", "utun5"
 SYSTEM = "192.168.64.1"
 RESOLVER_SET = "resolver set to the lab's changed resolver"
+IDLE = "disconnect result=idle"
 TOKEN, QUERY_A, QUERY_B = "tok-up-1", "a-1.wgex-lab.test", "b-1.wgex-lab.test"
 ROUTES = """Routing tables
 
@@ -66,7 +67,7 @@ def record(profile="split", **change):
     peer_probe = [packet(100.0, ADDRESS, 4000, *neg)] if full else []
     steps = dict(
         facts=f"facts address={ADDRESS} dns={DNS if dns else 'none'} allowed={allowed}",
-        killswitch="killswitch value=true",
+        killswitch=f"killswitch value=true\n{IDLE}",
         before=snapshot(),
         down="\n".join([
             "== capture down en0", packet(50.0, "192.168.64.5", 4000, *neg),
@@ -136,6 +137,12 @@ class ObserverFailureTests(unittest.TestCase):
         }.items():
             with self.subTest(step=step):
                 self.assertEqual({name for name, ok in self.fail_in(step).items() if not ok}, set(names))
+
+    def test_a_disconnect_without_an_idle_acknowledgement_fails_the_tunnel_down_control(self):
+        for line in ("", "disconnect result=", "FAIL command failed: guest"):
+            with self.subTest(line=line):
+                result = met("split", record("split").replace(IDLE, line))
+                self.assertEqual({name for name, ok in result.items() if not ok}, {"downPayloadFails", "downFarEndSilent", "downEgressIsPhysical"})
 
     def test_a_missing_capture_is_not_an_empty_one(self):
         for window, name in (("up", "dnsNotOnPhysical"), ("resolver", "resolverChangeNotOnPhysical")):
@@ -257,7 +264,7 @@ class RestorationTests(unittest.TestCase):
     def test_failed_start_must_not_protect_and_must_restore(self):
         good = "".join(f"@@ {n}\n{t}\n" for n, t in dict(
             facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
-            connect="connect result=not-protected iface=none", after=snapshot()).items())
+            connect=f"connect result=not-protected iface=none\n{IDLE}", after=snapshot()).items())
         self.assertFalse(T.judge("failstart", good).failed())
         refused = T.judge("failstart", good.replace("result=not-protected", "result=refused"))
         self.assertFalse(any(ok for name, ok, _ in refused.items if name not in ("profile", "routesAsNamed")), "nothing was started")

@@ -234,7 +234,9 @@ guard and say why in the refusal.
   tunnel down must leave on en0 and never reach the far end), a resolver change
   while connected (the primary service's DNS is pointed at a TEST-NET address and
   restored, also on failure), and a before-connect against after-disconnect
-  compare of routes and resolvers. For the DNS-less profiles `wgex status`
+  compare of routes and resolvers. The tunnel-down control and the compare after a
+  failed start count only when the guest acknowledged that the tunnel was idle
+  after `down`. For the DNS-less profiles `wgex status`
   `systemDNSRoute` must name where the system resolvers are routed and the
   queries must follow it; the summary says the system resolvers stayed in use.
   Output is `name: ok` or `name: FAIL detail` per check and a non-zero exit on
