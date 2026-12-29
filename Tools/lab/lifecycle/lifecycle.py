@@ -176,6 +176,15 @@ def digests_unchanged(before, after):
             check("keyReferencesUnchanged", keys, "a key reference digest differs" if same_ids else "the tunnel set differs")]
 
 
+def created_id(before, after):
+    """The id of the one tunnel an interrupted create added to the store of before; None when there is none, or when the tunnel
+    set changed in any other way (revision_checks fails that)."""
+    new_ids = set(after["profiles"]) - set(before["profiles"])
+    if len(new_ids) != 1 or set(before["profiles"]) - set(after["profiles"]):
+        return None
+    return new_ids.pop()
+
+
 def revision_checks(kind, before, after, target=None, mtu="1380"):
     """After an interrupted save the tunnel is the old or the new COMPLETE revision, never half of each.
 

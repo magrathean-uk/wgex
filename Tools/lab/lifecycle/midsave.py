@@ -12,9 +12,10 @@ app twice (a clean quit in between). After each relaunch the checks read the gue
   revisionComplete     the tunnel is the old or the new COMPLETE revision (create: no tunnel and no stray key file, or the
                        complete new one); never a document of one revision with the keys of the other
   pendingRepair        no pending save in the journal, or a Retry row shown for each
-  keysLoad             every key the document references exists
+  keysLoad             every key the document references exists (create: of the recovered tunnel, when there is one)
   noKeyMaterialInJournal   no key file's value appears in the recovery record
-  daemonAcceptsTunnel  the daemon accepts `wgex up` for the tunnel under test (it is registered and its keys load there)
+  daemonAcceptsTunnel  the daemon accepts `wgex up` for the tunnel under test (it is registered and its keys load there); a
+                       create that rolled back to no tunnel has none to test, so this line and keysLoad are not printed
   handshake            the lab-default tunnel connects and the lab peer's latest handshake is newer than the connect
 
 The tunnel under test is a synthetic tunnel WITH a preshared key and a TEST-NET endpoint, so it cannot handshake itself; it is
@@ -139,6 +140,10 @@ def retry_rows(lab, view):
 
 
 def judge(lab, report, kind, before, view, ident, tag):
+    """Reports the checks of one relaunch; returns the id of the tunnel under test. A create learns it here, from the store: None
+    after a clean rollback."""
+    if kind == "create":
+        ident = L.created_id(before, view)
     items = L.revision_checks(kind, before, view, ident, NEW_MTU)
     items.append(L.pending_repair_check(view, retry_rows(lab, view)))
     items.append(L.journal_key_check(view))
@@ -147,6 +152,7 @@ def judge(lab, report, kind, before, view, ident, tag):
     for item in items:
         item["name"] += f"@{tag}"
     report.add(*items)
+    return ident
 
 
 def run(kind, lab, report):
@@ -206,7 +212,7 @@ def run(kind, lab, report):
         for number in (1, 2):
             rows.open_app()
             view = wait_stable(lab)
-            judge(lab, report, kind, before, view, ident, f"relaunch{number}")
+            ident = judge(lab, report, kind, before, view, ident, f"relaunch{number}")
             if number == 1:
                 session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit', check=False)
                 if not rows.wait("app exited", 20, lambda: lab.fields("app-state").get("app") == "exited"):

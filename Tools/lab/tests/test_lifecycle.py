@@ -28,6 +28,7 @@ KEEP = load("t_removal", LAB / "uninstall/removal.py")
 MATRIX = load("t_matrix", LAB / "update/matrix.py")
 
 A, B = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
+C = "77777777-8888-9999-0000-111111111111"
 LABEL = "com.magrathean.WGEXApp.dev.daemon"
 
 
@@ -138,6 +139,12 @@ class SaveRecoveryTests(unittest.TestCase):
         self.assertEqual(self.kind("create", {A: OLD}, {A: OLD}, None)["status"], "ok")
         self.assertEqual(self.kind("create", {A: OLD}, {A: OLD, B: NEW}, None)["status"], "ok")
         self.assertEqual(self.kind("create", {A: OLD}, {A: OLD, B: ("cccccccccccc", "dddddddddddd", 2, 1, "1380", 1)}, None)["status"], "FAIL")
+
+    def test_a_created_tunnel_is_the_only_new_one(self):
+        before = view(store({A: OLD}))
+        for after, expected in (({A: OLD, B: NEW}, B), ({A: OLD}, None), ({B: NEW}, None), ({A: OLD, B: NEW, C: NEW}, None)):
+            with self.subTest(after=sorted(after)):
+                self.assertEqual(L.created_id(before, view(store(after))), expected)
 
     def test_create_that_leaves_key_files_behind_fails(self):
         left = L.revision_checks("create", view(store({A: OLD})), view(store({A: OLD}, key_files=4)), None)[0]
@@ -563,6 +570,59 @@ class OrderTests(unittest.TestCase):
         report = self.midsave(lab)
         self.assertEqual(report.code(), 1)
         self.assertTrue(any("revisionComplete" in L.line(i) and "FAIL" in L.line(i) for i in report.items))
+
+    def create(self, *relaunches, refused=()):
+        """A create run over the stores of its two relaunches: (report, the ids it asked the daemon to connect)."""
+        lab, connected = FakeLab(), []
+        lab.stores = [store({A: OLD}), *relaunches]
+        original = lab.fields
+
+        def fields(action, *args):
+            answer = original(action, *args)
+            if action == "connect":
+                connected.append(args[0])
+                if args[0] in refused:
+                    return {"up": "refused", "upMessage": "unknown tunnel"}
+            return answer
+        lab.fields = fields
+        return self.midsave(lab, "create"), connected
+
+    def test_a_recovered_create_is_tested_by_its_own_id(self):
+        recovered = store({A: OLD, B: NEW})
+        report, connected = self.create(recovered, recovered)
+        found = names(report.items)
+        self.assertEqual([found.get(f"keysLoad@relaunch{number}") for number in (1, 2)], ["ok", "ok"])
+        self.assertEqual(found.get("daemonAcceptsTunnel"), "ok")
+        self.assertEqual(connected, [B, A, A])  # the recovered tunnel, then the two lab tunnels
+        self.assertEqual(report.code(), 0)
+
+    def test_a_recovered_create_that_the_daemon_refuses_fails_the_run(self):
+        recovered = store({A: OLD, B: NEW})
+        report, connected = self.create(recovered, recovered, refused=(B,))
+        self.assertEqual([name for name, status in names(report.items).items() if status != "ok"], ["daemonAcceptsTunnel"])
+        self.assertEqual(connected, [B, A, A])
+        self.assertEqual(report.code(), 1)
+
+    def test_a_create_that_rolled_back_connects_only_the_lab_tunnels(self):
+        report, connected = self.create(store({A: OLD}), store({A: OLD}))
+        self.assertFalse([name for name in names(report.items) if name.startswith(("keysLoad", "daemonAcceptsTunnel"))])
+        self.assertEqual(connected, [A, A])
+        self.assertEqual(report.code(), 0)
+
+    def test_a_create_recovered_only_by_the_second_relaunch_is_tested(self):
+        report, connected = self.create(store({A: OLD}), store({A: OLD, B: NEW}))
+        found = names(report.items)
+        self.assertNotIn("keysLoad@relaunch1", found)
+        self.assertEqual(found.get("keysLoad@relaunch2"), "ok")
+        self.assertEqual(connected, [B, A, A])
+
+    def test_a_create_that_changed_the_tunnel_set_in_more_than_one_way_fails(self):
+        for after in ({A: OLD, B: NEW, C: NEW}, {B: NEW}):
+            with self.subTest(after=sorted(after)):
+                report, connected = self.create(store(after), store(after))
+                self.assertEqual(names(report.items)["revisionComplete@relaunch2"], "FAIL")
+                self.assertEqual(connected, [A, A])
+                self.assertEqual(report.code(), 1)
 
     def test_removal_without_the_lab_grant_stops_for_the_owner_and_touches_nothing(self):
         lab = FakeLab(grant="absent")
