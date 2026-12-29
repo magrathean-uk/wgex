@@ -531,8 +531,11 @@ Root-owned PID records scope stop signals to recorded tcpdump processes.
 `lab pcaps` stops and flushes guest captures, then uses scp into
 `$(build_root)/lab-captures/manual`. Build output must be outside this repository;
 symlink destinations are rejected. It fails after the copy when an en0 capture had
-ended before it was stopped. Fetch before a suite resets the guest, or
-use `test smoke --keep`. The host never captures traffic.
+ended before it was stopped. Until then a second en0 capture is refused, so that it
+cannot hide the gap; a `utunN` capture restarts, because its interface may have been
+recreated. A capture started after a guest reboot is separate, and
+the gap from before it is not reported: fetch before a reboot. Fetch before a suite
+resets the guest, or use `test smoke --keep`. The host never captures traffic.
 
 `just lab peer up` makes and drives the Linux peer with `limactl` directly; no
 `vm-lima` wrapper directory is involved (`Tools/lab/lima/vm-lima` is the one

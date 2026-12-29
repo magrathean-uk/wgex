@@ -146,6 +146,7 @@ case "$name" in
         [[ "${FAKE_HV:-1}" == 1 ]] || exit 1
         if [[ "$command" == *wgex-lab-host* ]]; then [[ "${FAKE_MARKER:-1}" == 1 ]] || exit 1; fi
         ;;
+      *stop-capture.sh*) [[ "${FAKE_CAPTURE_ENDED:-0}" != 1 ]] || { echo 'capture had already ended before it was stopped: en0' >&2; exit 1; } ;;
       *shutdown*) printf 'stopped\n' >"$FAKE_STATE" ;;
       *ax-dump.applescript* | *ax-action.applescript*)
         [[ "${FAKE_AX_FAIL:-0}" == 0 ]] || exit 1
@@ -319,6 +320,8 @@ run_refuse 'pcaps cannot land in repository' 'outside.*repository' env -u WGEX_B
 run_ok 'pcap fetch is guest scp only' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/tmp bash "$base/fetch-pcaps.sh" --dry-run
 contains 'pcap fetch uses scp' 'scp -F /dev/null'
 contains 'capture stops inside guest before fetch' 'capture/stop-capture.sh'
+run_refuse 'an ended capture fails the fetch' 'already ended before it was stopped: en0' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/tmp FAKE_CAPTURE_ENDED=1 bash "$base/fetch-pcaps.sh" --dry-run
+contains 'what an ended capture holds is fetched all the same' 'scp -F /dev/null'
 run_ok 'pcap override uses checkout-scoped manual captures' env WGEX_BUILD_ROOT="$work/builds" bash "$base/fetch-pcaps.sh" --dry-run
 tree="$(basename "$(python3 -I -B "$base/../../../Config/Scripts/build_root.py")")"
 contains 'manual captures use the canonical build root' "$work/builds/$tree/lab-captures/manual"

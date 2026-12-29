@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -231,6 +232,118 @@ class CaptureCoverageTests(unittest.TestCase):
                 self.assertEqual(process.returncode, status, error)
                 self.assertEqual("already ended before it was stopped: en0" in error, status == 1)
                 self.assertEqual(list((root / "state").iterdir()), [], "the other capture is stopped and its record removed")
+
+
+class CaptureRestartTests(unittest.TestCase):
+    """start-capture.sh and stop-capture.sh together, with stand-ins for tcpdump, ps, chown and the guest's boot session."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"])
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "bin").mkdir()
+        (self.root / "guard.sh").write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n")
+        for name in ("start-capture.sh", "stop-capture.sh"):
+            text = (ROOT / "Tools/lab/tart/capture" / name).read_text()
+            for real, stand_in in (("state=/var/run/wgex-lab-capture", f"state={self.root}/state"),
+                                   ('"/Users/$user/lab/pcap"', f'"{self.root}/pcap"')):
+                self.assertEqual(text.count(real), 1)
+                text = text.replace(real, stand_in)
+            text = text.replace("/usr/sbin/tcpdump -n", f"{self.root}/bin/tcpdump -n")
+            text = re.sub(r"if \(\(EUID != 0\)\); then exec sudo .*; fi\n", "", text)
+            self.assertNotIn("sudo", text)
+            # The stand-in needs far less time to start than tcpdump, and no packet is on its way to it.
+            text = text.replace("\nsleep 1\n", "\nsleep 0.2\n")
+            (self.root / name).write_text(text)
+        # Writes its capture file, then runs until a signal, as tcpdump does. An interrupt is ignored in a background job
+        # unless the program sets its own handler, which tcpdump does too.
+        for name, body in (("tcpdump", "#!/usr/bin/env python3\nimport signal, sys, time\n"
+                                       "signal.signal(signal.SIGINT, lambda *_: sys.exit(0))\n"
+                                       "open(sys.argv[sys.argv.index('-w') + 1], 'w').close()\ntime.sleep(60)\n"),
+                           ("ps", "#!/bin/sh\necho /usr/sbin/tcpdump\n"),
+                           ("chown", f'#!/bin/sh\nshift\necho "$@" >>"{self.root}/readable"\n'),
+                           ("sysctl", f'#!/bin/sh\ncat "{self.root}/boot-session"\n')):
+            (self.root / "bin" / name).write_text(body)
+            (self.root / "bin" / name).chmod(0o755)
+        self.boot("boot-one")
+
+    def boot(self, session):
+        (self.root / "boot-session").write_text(session + "\n")
+
+    def helper(self, name, *args):
+        return subprocess.run(["bash", str(self.root / name), *args], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}"))
+
+    def pid(self, iface):
+        return int((self.root / "state" / f"{iface}.pid").read_text())
+
+    def end(self, pid):
+        """Ends a stand-in and waits until it is gone, so the scripts see no such process."""
+        try:
+            os.kill(pid, signal.SIGKILL)
+            for _ in range(100):
+                os.kill(pid, 0)
+                time.sleep(0.05)
+        except ProcessLookupError:
+            return
+        self.fail("the stand-in for tcpdump is still there")
+
+    def start(self, iface, label):
+        result = self.helper("start-capture.sh", iface, label)
+        if result.returncode == 0:
+            self.addCleanup(self.end, self.pid(iface))
+            deadline = time.monotonic() + 10
+            while not list((self.root / "pcap").glob(f"*-{label}-{iface}.pcap")):  # its handler is set before the file exists
+                self.assertLess(time.monotonic(), deadline, "the stand-in for tcpdump did not start")
+                time.sleep(0.02)
+        return result
+
+    def interrupted(self, iface):
+        result = self.start(iface, "first")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.end(self.pid(iface))
+        return self.pid(iface)
+
+    def test_a_second_start_does_not_hide_an_interrupted_en0_capture(self):
+        ended = self.interrupted("en0")
+        again = self.start("en0", "second")
+        self.assertEqual(again.returncode, 1, again.stdout)
+        self.assertIn("ended before it was stopped; collect it first", again.stderr)
+        self.assertEqual(self.pid("en0"), ended, "the record of the interruption stays")
+        stopped = self.helper("stop-capture.sh")
+        self.assertEqual(stopped.returncode, 1)
+        self.assertIn("already ended before it was stopped: en0", stopped.stderr)
+        self.assertIn("-first-en0.pcap", (self.root / "readable").read_text(), "the completed file can still be copied")
+        self.assertEqual(self.start("en0", "third").returncode, 0, "once reported, a new capture starts")
+        self.assertEqual(self.helper("stop-capture.sh").returncode, 0)
+
+    def test_an_interruption_with_no_boot_session_on_record_is_kept_too(self):
+        self.interrupted("en0")
+        (self.root / "state" / "en0.boot").unlink()
+        self.assertEqual(self.start("en0", "second").returncode, 1)
+        self.assertEqual(self.helper("stop-capture.sh").returncode, 1)
+
+    def test_a_recreated_tunnel_interface_restarts(self):
+        ended = self.interrupted("utun4")
+        again = self.start("utun4", "second")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotEqual(self.pid("utun4"), ended)
+        self.assertEqual(self.helper("stop-capture.sh").returncode, 0)
+        self.assertEqual(sorted(path.name for path in (self.root / "state").iterdir()), ["utun4.log"])
+
+    def test_a_capture_after_a_reboot_does_not_inherit_the_one_before_it(self):
+        self.interrupted("en0")
+        self.boot("boot-two")
+        after = self.start("en0", "after-reboot")
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(self.helper("stop-capture.sh").returncode, 0)
+
+    def test_a_running_capture_is_never_replaced(self):
+        self.assertEqual(self.start("en0", "first").returncode, 0)
+        running = self.pid("en0")
+        again = self.start("en0", "second")
+        self.assertEqual((again.returncode, self.pid("en0")), (1, running))
+        self.assertIn("stop first", again.stderr)
 
 
 class ChangeTests(unittest.TestCase):
