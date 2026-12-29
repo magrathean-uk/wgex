@@ -6,13 +6,15 @@
 #   failconnect NAME SECONDS   up the profile until it fails (or the time is out), then down
 #   restart                    wait past the plist's throttle, launchctl kickstart -k, wait for a new daemon that answers a status request
 #   churn NAME TARGET SECONDS  up/down cycles until TARGET daemon status lines were logged since the start
-#   oversize on|off            a firewall ruleset over 1 MiB in the product's anchor (tunnel idle only) | flush it
-#   dest prepare normal|low-space|readonly|denied | dest release     destination folders and small disk images
+#   oversize on|off TOKEN      a firewall ruleset over 1 MiB in the product's anchor (tunnel idle only) | flush it
+#   dest prepare normal|low-space|readonly|denied TOKEN | dest release TOKEN     destination folders and small disk images
 #   state DIR OLDNAME TARGET   what the destination holds now
 #   fetch PATH                 the file's bytes (under the lab directory only)
 #   scan PATH                  compare a zip or a text file with the lab profiles' keys; counts and labels only
 #   textcheck PATH             the saved log is UTF-8 text; count of lines that mention a failure
 #   now                        guest clock
+# TOKEN is the run's own, 16 hex digits. The ruleset and the destination carry it, and only the run that set one up removes it:
+# with any other token `off` and `release` change nothing.
 set -euo pipefail
 guest_guard
 cli=/Applications/WGEX.app/Contents/Helpers/wgex
@@ -37,6 +39,19 @@ wait_idle() {
 # Only paths inside the lab directory are read or removed.
 inside() {
   case "$1" in *..*) return 1 ;; "$lab"/*) return 0 ;; *) return 1 ;; esac
+}
+run_token() { [[ "${1:-}" =~ ^[0-9a-f]{16}$ ]] || fail 'the token of the run is missing or malformed'; }
+# The rules in the product's anchor; none when it does not exist. Without the right to ask, nothing is known.
+anchor_rules() {
+  sudo -n true 2>/dev/null || return 1
+  sudo -n pfctl -a "$anchor" -sr 2>/dev/null || true
+}
+# Ends the timer of a ruleset that is gone. A process that got the number of a finished timer is left alone.
+retire_timer() {
+  local pid
+  pid="$(cat "$lab/oversize-$1.pid" 2>/dev/null || true)"
+  if [[ "$pid" =~ ^[0-9]+$ && "$(ps -ww -o command= -p "$pid" 2>/dev/null || true)" == *"$mark"* ]]; then kill "$pid" 2>/dev/null || true; fi
+  rm -f "$lab/oversize-$1.pid"
 }
 umask 077
 mkdir -p "$lab"
@@ -113,39 +128,76 @@ case "${1:?action required}" in
     echo "ring-status-lines: $seen"
     ;;
   oversize)
+    token="${3:-}"
+    run_token "$token"
+    mark="wgex-lab-diag-oversize-$token-"
     case "${2:-}" in
       on)
         [[ "$(phase || true)" == idle ]] || fail 'the tunnel is not idle; the product anchor must not be in use'
-        [[ -z "$(sudo -n pfctl -a "$anchor" -sr 2>/dev/null)" ]] || fail 'the product anchor already holds rules; refusing to replace them'
-        # A dead-man flush, as the peer-loss block has: the anchor never stays loaded if the host loses the guest.
-        nohup bash -c 'sleep 900; sudo -n pfctl -a "$1" -F all' _ "$anchor" >/dev/null 2>&1 </dev/null &
-        # Distinct rules with a label each: 9000 lines of about 140 bytes read back as more than 1 MiB.
-        perl -e 'for $p (1000 .. 9999) { printf "block drop quick proto udp from 192.0.2.1 to 198.51.100.1 port = %d label \"wgex-lab-diag-oversize-filler-%05d-xxxxxxxxxxxxxxxxxxxx\"\n", $p, $p }' |
-          sudo -n pfctl -o none -a "$anchor" -f - >/dev/null 2>&1 || fail 'pfctl could not load the oversize ruleset'
+        rules="$(anchor_rules)" || fail 'the product anchor could not be read'
+        [[ -z "$rules" ]] || fail 'the product anchor already holds rules; refusing to replace them'
+        # A dead-man flush, as the peer-loss block has: the anchor never stays loaded if the host loses the guest. It flushes only
+        # rules of this run: by then the anchor can hold a later run's, or the product's.
+        # shellcheck disable=SC2016 # Expanded by the inner shell.
+        nohup bash -c 'trap "kill \$!; exit" TERM; sleep 900 & wait "$!"; [[ "$(sudo -n pfctl -a "$1" -sr 2>/dev/null)" != *"$2"* ]] || sudo -n pfctl -a "$1" -F all' \
+          _ "$anchor" "$mark" >/dev/null 2>&1 </dev/null &
+        echo "$!" >"$lab/oversize-$token.pid"
+        # Distinct rules with a label each (at most 63 bytes): 9000 lines of about 140 bytes read back as more than 1 MiB.
+        perl -e 'for $p (1000 .. 9999) { printf "block drop quick proto udp from 192.0.2.1 to 198.51.100.1 port = %d label \"%s%05d-xxxxxxxxxx\"\n", $p, $ARGV[0], $p }' "$mark" |
+          sudo -n pfctl -o none -a "$anchor" -f - >/dev/null 2>&1 || {
+            retire_timer "$token"
+            fail 'pfctl could not load the oversize ruleset'
+          }
         echo "pf-section-bytes: $(sudo -n pfctl -a "$anchor" -sr 2>/dev/null | wc -c | tr -d ' ')"
         ;;
       off)
-        sudo -n pfctl -a "$anchor" -F all >/dev/null 2>&1 || echo 'FAIL the oversize ruleset could not be flushed'
-        [[ -z "$(sudo -n pfctl -a "$anchor" -sr 2>/dev/null)" ]] && echo 'oversize: flushed' || echo 'FAIL the product anchor still holds rules'
+        rules="$(anchor_rules)" || fail 'the product anchor could not be read, so the oversize ruleset may still be loaded'
+        result='oversize: not held by this run'
+        if [[ "$rules" == *"$mark"* ]]; then
+          # Until the rules are gone the timer stays: it is the second try.
+          sudo -n pfctl -a "$anchor" -F all >/dev/null 2>&1 || fail 'the oversize ruleset could not be flushed'
+          rules="$(anchor_rules)" || fail 'the product anchor could not be read back'
+          [[ "$rules" != *"$mark"* ]] || fail 'the oversize ruleset is still loaded'
+          result='oversize: flushed'
+        fi
+        retire_timer "$token"
+        echo "$result"
         ;;
       *) exit 2 ;;
     esac
     ;;
   dest)
-    kind="${3:-}"
+    # The token of the run that prepared what is there; prepare takes it first and release gives it up last.
+    owner="$lab/owner-dest"
+    held="$(cat "$owner" 2>/dev/null || true)"
     case "${2:-}" in
       release)
+        token="${3:-}"
+        run_token "$token"
+        if [[ "$held" != "$token" ]]; then
+          echo 'dest: not held by this run'
+          exit 0
+        fi
         for mount in "$lab"/mnt-*; do
           [[ -d "$mount" ]] || continue
           hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+          # rmdir fails on a volume that is still mounted, whose files must not be removed one by one.
+          [[ ! -d "$mount" ]] || rmdir "$mount" 2>/dev/null || fail 'a disk image could not be detached; the destination is still there'
         done
         chmod -R u+w "$lab"/dest-* 2>/dev/null || true
-        rm -rf "$lab"/dest-* "$lab"/mnt-* "$lab"/*.dmg "$lab"/old-sha-* 2>/dev/null || true
+        rm -rf "$lab"/dest-* "$lab"/*.dmg "$lab"/old-sha-* || fail 'the destination could not be removed'
+        rm -f "$owner"
         echo 'dest: released'
         ;;
       prepare)
+        kind="${3:-}" token="${4:-}"
+        run_token "$token"
         [[ "$kind" =~ ^(normal|low-space|readonly|denied)$ ]] || exit 2
-        for mount in "$lab"/mnt-*; do [[ ! -d "$mount" ]] || fail 'a destination is still prepared; release it first'; done
+        [[ -z "$held" ]] || fail "a destination is still prepared; release it first (dest release $held)"
+        for entry in "$lab"/mnt-* "$lab"/dest-* "$lab"/*.dmg "$lab"/old-sha-*; do
+          [[ ! -e "$entry" ]] || fail 'a destination of an unknown run is still there; look at it and remove it by hand'
+        done
+        (set -o noclobber && printf '%s\n' "$token" >"$owner") 2>/dev/null || fail 'the destination could not be reserved'
         dir="$lab/dest-$kind"
         old=wgex-diagnostics-old.zip
         image() {
