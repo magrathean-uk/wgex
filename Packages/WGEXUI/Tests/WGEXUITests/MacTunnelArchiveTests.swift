@@ -40,7 +40,8 @@
             var profiles: [TunnelProfile] = []
             var expected: [String: [UInt8]] = [:]
             for (name, fixture) in entries {
-                let source = try EditorFixtures.bytes(fixture)
+                // A comment of its own, so that a configuration exported under another tunnel's name cannot compare equal.
+                let source = try Array("# Fixture for \(name)\n".utf8) + EditorFixtures.bytes(fixture)
                 var bytes = source
                 let parsed = try parseWgQuick(&bytes, name: name)
                 expected[name] = source
