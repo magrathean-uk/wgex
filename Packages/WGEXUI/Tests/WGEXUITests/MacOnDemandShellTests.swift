@@ -162,17 +162,38 @@
         // MARK: Arming through the shell
 
         @Test
-        func `arming installs the current profile then arms and disarming stops through the daemon`() async {
+        func `arming installs the current profile then arms and disarming stops through the daemon`() async throws {
             let profile = profile()
+            var older = profile
+            older.onDemand = .interfaces(.ethernetOnly)
             let calls = OnDemandCalls()
             let backend = FakeTunnelBackend()
-            let model = shell(profiles: [profile], calls: calls, backend: backend)
+            try await backend.install(older)
+            // What the service holds at the instant it is asked to arm, which is what it will evaluate.
+            var held: [OnDemandPolicy?] = []
+            let model = shell(profiles: [profile], calls: calls, backend: backend, arm: { armed in
+                held.append(backend.installedProfiles.first { $0.id == armed.id }?.onDemand)
+                calls.armed.append(armed.id)
+            })
             await model.setOnDemand(true, for: profile)
-            #expect(backend.calls.contains(.install(profile.id)))
+            #expect(held == [profile.onDemand])
             #expect(calls.armed == [profile.id])
             #expect(model.pendingAction == nil)
             await model.setOnDemand(false, for: profile)
             #expect(calls.disarmed == [profile.id])
+        }
+
+        @Test
+        func `a refused installation sends no arm`() async {
+            let profile = profile()
+            let calls = OnDemandCalls()
+            let backend = FakeTunnelBackend()
+            backend.faults.arm("install", error: TunnelError.profileNotFound(profile.id))
+            let model = shell(profiles: [profile], calls: calls, backend: backend)
+            await model.setOnDemand(true, for: profile)
+            #expect(backend.faults.triggerCount(at: "install") == 1)
+            #expect(calls.armed.isEmpty)
+            #expect(model.pendingAction == nil)
         }
 
         /// M04-T34 review: turning On-Demand off in the sheet (its toggle sets it here) for the trial's running tunnel stopped
