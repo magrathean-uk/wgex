@@ -186,7 +186,11 @@ class RestartOrder(Harness):
         script = Path(__file__).resolve().parents[1] / "tart/guest/bootstrap.sh"
         result = self.run_script(script, "restart", "com.magrathean.test", ages="3 80")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("sleep", self.calls())
+        calls = self.calls()
+        kicks = [i for i, line in enumerate(calls) if line == "sudo -n launchctl kickstart -k system/com.magrathean.test"]
+        self.assertEqual(len(kicks), 1, calls)
+        self.assertIn("sleep", calls)
+        self.assertLess(max(i for i, line in enumerate(calls) if line == "sleep"), kicks[0])
         (self.state / "calls").unlink()
         (self.state / "ps").unlink()
         result = self.run_script(script, "restart", "com.magrathean.test", ages="500")
