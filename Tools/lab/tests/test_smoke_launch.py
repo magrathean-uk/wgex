@@ -113,8 +113,9 @@ class SmokeLaunchTests(unittest.TestCase):
         result = self.run_script("3", fail="wait-status-item", fail_from=2)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.summary(result), ("FAIL", (3, 3, 1, 2, 0)))
-        self.assertEqual(self.calls().count("quit"), 3)
-        self.assertNotIn("walk-sidebar", self.calls()[self.calls().index("wait-status-item") + 5:][:4])
+        ok = ["launch", "wait-window", "wait-status-item", "walk-sidebar", "quit"]
+        bad = ["launch", "wait-window", "wait-status-item", "quit"]
+        self.assertEqual(self.calls(), ["running", "crash-reports"] + ok + bad * 2 + ["crash-reports"])
 
     def test_three_failed_launches_in_a_row_stop_the_run(self):
         result = self.run_script("10", fail="launch")
