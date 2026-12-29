@@ -40,11 +40,11 @@
                 }
                 HStack {
                     Spacer()
-                    Button(export.phase == .saved ? MacStrings.done : MacStrings.cancel) {
+                    Button(export.closeTitle) {
                         export.abandon()
                         dismiss()
                     }
-                        .wgexControl(.settings, "closeDiagnosticsSheet", label: MacStrings.cancel)
+                        .wgexControl(.settings, "closeDiagnosticsSheet", label: export.closeTitle)
                         .keyboardShortcut(.cancelAction)
                         .disabled(export.isWriting)
                     Button(MacStrings.exportEllipsis) { export.start() }

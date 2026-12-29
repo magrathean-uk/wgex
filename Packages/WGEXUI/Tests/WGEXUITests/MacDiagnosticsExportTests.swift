@@ -84,8 +84,10 @@
                     reply: .success(Self.archive(manifest: manifest)),
                     destination: folder.appending(path: "a\(partial).zip"),
                 )
+                #expect(export.closeTitle == MacStrings.cancel)
                 await export.export()
                 #expect(export.phase == .saved)
+                #expect(export.closeTitle == MacStrings.done)
                 #expect(export.savedWithMissingDetails == partial)
                 #expect(export.savedMessage.contains("missing") == partial)
             }

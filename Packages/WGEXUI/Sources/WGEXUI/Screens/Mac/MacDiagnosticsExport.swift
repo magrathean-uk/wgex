@@ -29,6 +29,11 @@
             savedWithMissingDetails ? MacStrings.diagnosticsSavedPartial : MacStrings.diagnosticsSaved
         }
 
+        /// The closing button's title, which is also its spoken and Voice Control name.
+        public var closeTitle: String {
+            phase == .saved ? MacStrings.done : MacStrings.cancel
+        }
+
         @ObservationIgnored private let reveal: (URL) -> Void
         @ObservationIgnored private let fetch: (Bool) async throws -> Data
         @ObservationIgnored private let chooseDestination: (String) async -> URL?
