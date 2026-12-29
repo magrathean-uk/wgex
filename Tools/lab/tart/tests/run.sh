@@ -60,6 +60,9 @@ case "$name" in
       get)
         [[ "${FAKE_SNAPSHOT:-1}" == 1 || "$2" != *-approved ]] || exit 1
         if [[ "$2" == *-approved && "${FAKE_RUNNING_SNAPSHOT:-0}" == 1 ]]; then printf 'running\n'; exit; fi
+        # One clone by its full name, so that a case can tell two `approved` snapshots apart.
+        [[ "$2" != "${FAKE_MISSING_CLONE:-}" ]] || exit 1
+        if [[ "$2" == "${FAKE_RUNNING_CLONE:-}" ]]; then printf 'running\n'; exit; fi
         if [[ "$2" == macos2[67]-wgex && -f "$FAKE_STATE" ]]; then cat "$FAKE_STATE"; else printf 'stopped\n'; fi
         ;;
       list) printf 'Source Name State\nlocal macos26-wgex-approved stopped\nlocal macos27-wgex stopped\nlocal macos27-base stopped\n' ;;
@@ -293,6 +296,12 @@ run_refuse 'suite error propagates after reset' 'simulated smoke failure' env FA
 contains 'failed suite still restores approved' 'vm-tart clone macos26-wgex-approved macos26-wgex'
 run_ok 'keep suppresses reset' bash "$base/run-tests.sh" --dry-run smoke --keep
 absent 'keep has no lifecycle mutations' 'vm-tart (delete|clone|run)'
+run_ok 'keep needs no reset source' env FAKE_SNAPSHOT=0 bash "$base/run-tests.sh" --dry-run smoke --keep
+contains 'smoke without a reset source still runs under keep' 'pfctl\ -s\ info'
+for state in FAKE_SNAPSHOT=0 FAKE_RUNNING_SNAPSHOT=1; do
+  run_refuse "smoke refuses its reset source under $state" 'approved snapshot missing or running' env "$state" bash "$base/run-tests.sh" --dry-run smoke
+  absent "smoke does not start under $state" 'pfctl|vm-tart (delete|clone|run)'
+done
 run_refuse 'unknown suites refused' 'unknown suite' bash "$base/run-tests.sh" --dry-run invented
 run_refuse 'reset needs explicit consent' 'explicit reset-btm' bash "$base/lab.sh" --dry-run reset-btm
 run_ok 'explicit remote reset wrapper' bash "$base/lab.sh" --dry-run reset-btm --yes-reset
@@ -342,6 +351,16 @@ absent 'working-VM snapshot clones nothing' 'vm-tart (delete|clone|run)'
 run_refuse 'snapshot prefix of another family refused' 'snapshot prefix must start macos27-' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos26-wgex- bash "$base/snapshot.sh" --dry-run restore approved
 absent 'foreign prefix deletes nothing' 'vm-tart (delete|clone|run)'
 run_refuse 'snapshot prefix must end with a dash' 'snapshot prefix must start macos27-' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27-base bash "$base/snapshot.sh" --dry-run restore x
+# Smoke checks the very snapshot its reset restores, also when the prefix is not the VM name.
+smoke27=("${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27-)
+run_ok 'macOS 27 smoke ignores a missing macos27-wgex-approved' "${smoke27[@]}" FAKE_MISSING_CLONE=macos27-wgex-approved bash "$base/run-tests.sh" --dry-run smoke
+contains 'macOS 27 smoke ran' 'pfctl\ -s\ info'
+lifecycle_sequence 'macOS 27 smoke restores macos27-approved' $'vm-tart delete macos27-wgex\nvm-tart clone macos27-approved macos27-wgex\nvm-tart run --vnc-experimental --no-graphics macos27-wgex'
+absent 'macOS 27 smoke never reads macos27-wgex-approved' 'macos27-wgex-approved'
+for state in FAKE_MISSING_CLONE FAKE_RUNNING_CLONE; do
+  run_refuse "macOS 27 smoke refuses macos27-approved under $state" 'approved snapshot missing or running' "${smoke27[@]}" "$state=macos27-approved" bash "$base/run-tests.sh" --dry-run smoke
+  absent "macOS 27 smoke does not start under $state" 'pfctl|vm-tart (delete|clone|run)'
+done
 run_ok 'macOS 27 snapshot list' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27- bash "$base/snapshot.sh" --dry-run list
 output_has 'macOS 27 list shows macos27-base' 'macos27-base'
 output_lacks 'macOS 27 list hides the working VM' 'macos27-wgex stopped'

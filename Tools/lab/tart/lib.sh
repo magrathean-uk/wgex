@@ -185,6 +185,14 @@ guest_is_lab() {
   lab_ssh_read 'set -eu; test "$(sysctl -n kern.hv_vmm_present)" = 1; m=/var/db/wgex-lab-host; test -f "$m"; test ! -L "$m"; test "$(stat -f "%u:%Lp" "$m")" = 0:644' </dev/null || lab_die 'guest hypervisor or root-owned 0644 marker check failed'
 }
 lab_name() { [[ "${1:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || lab_die 'invalid snapshot name'; }
+# Prints the full name of snapshot NAME, for taking, restoring and checking it alike.
+# Assign the output on its own (x="$(lab_snapshot NAME)"), so that a refusal stops the caller.
+lab_snapshot() {
+  local snapshot="$LAB_SNAPSHOT_PREFIX$1"
+  # A prefix shorter than the VM name (macos27-) could name the working VM itself.
+  [[ "$snapshot" != "$LAB_VM" ]] || lab_die 'snapshot name is the working VM'
+  printf '%s\n' "$snapshot"
+}
 lab_wait_stopped() {
   local n
   for ((n = 0; n < LAB_WAIT_STOPPED; n++)); do
