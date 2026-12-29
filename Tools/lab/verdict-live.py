@@ -845,7 +845,7 @@ def clock_measurement(samples):
 
 def inspect_capture_text(text, records, control_roles=None):
     """Inspect only marked packets in an offline en0 read; never persist payloads. control_roles (M1-10o fix pass): only
-    unprotected windows of records with these roles count for tailSystemResolverObserved (the lead control); None: any."""
+    unprotected windows of records with these roles count for tailSystemResolverObserved (the row's control); None: any."""
     packets = re.split(r"(?m)(?=^\d+\.\d+ (?:IP6?|IP6) )", text)
     dns_leaks = ipv6_leaks = 0
     tail_seen = False
@@ -4172,14 +4172,15 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         gaps.append("en0 capture inspection failed; see build-root ledger")
         capture_text = []
     # M1-10o fix pass: the lead control stands in for the trailing one only when that was skipped for lockdownOffNeedsAdmin;
-    # then both tailControl and offlineEn0Capture's tailSystemResolverObserved come from the lead window alone.
+    # then both tailControl and offlineEn0Capture's tailSystemResolverObserved come from the lead window alone. Otherwise both
+    # come from the trailing control alone: an unprotected window of the row's own exercise (M5.1-01) counts for neither.
     position = "lead" if session.lead_control and session.lockdown_gap else "trail"
     control_role = "unprotectedLead" if position == "lead" else "unprotectedTail"
     if action == "iperf":
         capture = dict(skipped="IPERF3 throughput measurement", port53Inspected=False, ipv6Inspected=False)
         checks.append(dict(name="offlineEn0Capture", met=True, **capture))
     else:
-        capture = inspect_capture_text("\n".join(capture_text), records, control_roles=(control_role,) if position == "lead" else None)
+        capture = inspect_capture_text("\n".join(capture_text), records, control_roles=(control_role,))
         checks.append(dict(name="offlineEn0Capture", met=bool(capture_text) and session.captures_complete and not capture["port53Leaks"] and not capture["ipv6Leaks"] and capture["tailSystemResolverObserved"], **capture))
         for check in verdict.outside_traffic_checks(records, session.changes, "\n".join(session.outside_text.values()), session.capture_spans(),
                                                     session.probe_attempts, control_role, first_enforcing):
