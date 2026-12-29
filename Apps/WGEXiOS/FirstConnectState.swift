@@ -68,10 +68,12 @@ internal extension AppModel {
     }
 
     var listWasEmptyWhenRead: Bool { watch.listWasEmptyWhenRead }
+
     var killSwitchAttempted: Set<UUID> {
         get { watch.killSwitchAttempted }
         set { watch.killSwitchAttempted = newValue }
     }
+
     var firstTunnelOffer: IOSFirstTunnelOffer? {
         get { watch.firstTunnelOffer }
         set { watch.firstTunnelOffer = newValue }
