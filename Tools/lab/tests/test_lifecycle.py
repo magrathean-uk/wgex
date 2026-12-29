@@ -515,6 +515,70 @@ class FakeLab:
         return L.service_view(services())
 
 
+class OwnerDialogTests(unittest.TestCase):
+    """The wait for the owner's answer: only a closure that was read counts, never an answer that could not be read."""
+
+    UP, UNREADABLE = b"agent=running windows=1\n", b"agent=running windows=unreadable\n"
+    INDETERMINATE = (UNREADABLE, b"", b"agent=running windows=2\n", b"agent=running windows=")
+
+    def lab(self, *replies):
+        """A driver over scripted agent-state replies; the last one repeats, and each wait ends after five reads."""
+        queue = list(replies)
+        reads = []
+
+        class Session:
+            def gap_action(self, action, **kw):
+                reads.append(action)
+                return queue.pop(0) if len(queue) > 1 else queue[0]
+
+        class Rows:
+            def wait(self, what, seconds, probe, interval=2):
+                return next(filter(None, (probe() for _ in range(5))), None)
+
+        lab = L.Lab.__new__(L.Lab)
+        lab.session, lab.rows, lab.reads = Session(), Rows(), reads
+        return lab
+
+    def test_an_indeterminate_reading_after_the_dialog_is_not_an_answer(self):
+        for reply in self.INDETERMINATE:
+            with self.subTest(reply=reply):
+                lab = self.lab(self.UP, reply)
+                self.assertEqual(lab.owner_dialog(60, 60), "waiting")
+                self.assertEqual(lab.reads, ["agent-state"] * 6)  # one that saw it, then every read of the second wait
+
+    def test_an_explicit_closure_after_indeterminate_readings_completes_the_wait(self):
+        for closed in (b"agent=absent\n", b"agent=running windows=0\n"):
+            for reply in self.INDETERMINATE:
+                with self.subTest(closed=closed, reply=reply):
+                    self.assertEqual(self.lab(self.UP, reply, self.UP, reply, closed).owner_dialog(60, 60), "answered")
+
+    def test_a_dialog_that_stays_up_or_never_comes_keeps_its_own_outcome(self):
+        self.assertEqual(self.lab(self.UP).owner_dialog(60, 60), "waiting")
+        for reply in (b"agent=absent\n", *self.INDETERMINATE):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.lab(reply).owner_dialog(60, 60), "never")
+
+    def deny(self, *replies):
+        """The removal's deny phase with an unchanged service, against scripted agent-state replies."""
+        fake, driver = FakeLab(grant="absent"), self.lab(*replies)
+        fake.stores = [store({A: OLD})]
+        fake.guest = lambda action, *a, **k: store({A: OLD}) if action == "snapshot" else ""
+        fake.owner_dialog = driver.owner_dialog
+        report = L.Report(None, io.StringIO())
+        args = type("Args", (), {"owner_wait": 1})
+        with mock.patch.object(KEEP, "open_sheet"), mock.patch.object(KEEP, "confirm"), mock.patch.object(KEEP.time, "sleep"):
+            KEEP.run("deny", None, args, fake, report)
+        return report, names(report.items)
+
+    def test_the_denial_leaves_the_owner_step_open_until_the_dialog_is_seen_to_close(self):
+        report, seen = self.deny(self.UP, self.UNREADABLE)
+        self.assertEqual(report.code(), 3)
+        self.assertNotIn("noFinalScreen", seen)
+        _, seen = self.deny(self.UP, self.UNREADABLE, b"agent=absent\n")
+        self.assertEqual(seen["noFinalScreen"], "ok")
+        self.assertNotIn("administratorDialog", seen)
+
+
 class OrderTests(unittest.TestCase):
     def midsave(self, lab, kind="edit"):
         report = L.Report(None, io.StringIO())
@@ -597,70 +661,6 @@ class OrderTests(unittest.TestCase):
         with self.assertRaises(KEEP.Stop):
             KEEP.run("deny", None, Args, lab, report)
         self.assertFalse(any(call.startswith("press") for call in lab.log.calls))
-
-
-class OwnerDialogTests(unittest.TestCase):
-    """The wait for the owner's answer: only a closure that was read counts, never an answer that could not be read."""
-
-    UP, UNREADABLE = b"agent=running windows=1\n", b"agent=running windows=unreadable\n"
-    INDETERMINATE = (UNREADABLE, b"", b"agent=running windows=2\n", b"agent=running windows=")
-
-    def lab(self, *replies):
-        """A driver over scripted agent-state replies; the last one repeats, and each wait ends after five reads."""
-        queue = list(replies)
-        reads = []
-
-        class Session:
-            def gap_action(self, action, **kw):
-                reads.append(action)
-                return queue.pop(0) if len(queue) > 1 else queue[0]
-
-        class Rows:
-            def wait(self, what, seconds, probe, interval=2):
-                return next(filter(None, (probe() for _ in range(5))), None)
-
-        lab = L.Lab.__new__(L.Lab)
-        lab.session, lab.rows, lab.reads = Session(), Rows(), reads
-        return lab
-
-    def test_an_indeterminate_reading_after_the_dialog_is_not_an_answer(self):
-        for reply in self.INDETERMINATE:
-            with self.subTest(reply=reply):
-                lab = self.lab(self.UP, reply)
-                self.assertEqual(lab.owner_dialog(60, 60), "waiting")
-                self.assertEqual(lab.reads, ["agent-state"] * 6)  # one that saw it, then every read of the second wait
-
-    def test_an_explicit_closure_after_indeterminate_readings_completes_the_wait(self):
-        for closed in (b"agent=absent\n", b"agent=running windows=0\n"):
-            for reply in self.INDETERMINATE:
-                with self.subTest(closed=closed, reply=reply):
-                    self.assertEqual(self.lab(self.UP, reply, self.UP, reply, closed).owner_dialog(60, 60), "answered")
-
-    def test_a_dialog_that_stays_up_or_never_comes_keeps_its_own_outcome(self):
-        self.assertEqual(self.lab(self.UP).owner_dialog(60, 60), "waiting")
-        for reply in (b"agent=absent\n", *self.INDETERMINATE):
-            with self.subTest(reply=reply):
-                self.assertEqual(self.lab(reply).owner_dialog(60, 60), "never")
-
-    def deny(self, *replies):
-        """The removal's deny phase with an unchanged service, against scripted agent-state replies."""
-        fake, driver = FakeLab(grant="absent"), self.lab(*replies)
-        fake.stores = [store({A: OLD})]
-        fake.guest = lambda action, *a, **k: store({A: OLD}) if action == "snapshot" else ""
-        fake.owner_dialog = driver.owner_dialog
-        report = L.Report(None, io.StringIO())
-        args = type("Args", (), {"owner_wait": 1})
-        with mock.patch.object(KEEP, "open_sheet"), mock.patch.object(KEEP, "confirm"), mock.patch.object(KEEP.time, "sleep"):
-            KEEP.run("deny", None, args, fake, report)
-        return report, names(report.items)
-
-    def test_the_denial_leaves_the_owner_step_open_until_the_dialog_is_seen_to_close(self):
-        report, seen = self.deny(self.UP, self.UNREADABLE)
-        self.assertEqual(report.code(), 3)
-        self.assertNotIn("noFinalScreen", seen)
-        _, seen = self.deny(self.UP, self.UNREADABLE, b"agent=absent\n")
-        self.assertEqual(seen["noFinalScreen"], "ok")
-        self.assertNotIn("administratorDialog", seen)
 
 
 if __name__ == "__main__":
