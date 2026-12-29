@@ -164,6 +164,7 @@ class CorpusClientTests(unittest.TestCase):
     guest it gets past that guard. Each skips, with its reason, where the other applies; neither assertion is weakened."""
     MODES = ("current", "old-protocol", "older-build", "probe-user")
     SERVICE = "com.example.wgex-lab-test.none"  # a name no WGEX build uses: even a broken guard could not reach a WGEX daemon
+    IN_GUEST = in_marked_lab_guest()  # read once, so that exactly one of the two guard tests runs
 
     @classmethod
     def setUpClass(cls):
@@ -179,7 +180,7 @@ class CorpusClientTests(unittest.TestCase):
         thin = subprocess.run(["lipo", "-archs", str(self.client) + "-x86_64"], capture_output=True, timeout=30, check=True).stdout.split()
         self.assertEqual(thin, [b"x86_64"], "the host cuts the unsigned slice: the guest has no developer tools, so no lipo")
 
-    @unittest.skipIf(in_marked_lab_guest(), "this host is a marked lab guest; the refusal is asserted off a lab VM, "
+    @unittest.skipIf(IN_GUEST, "this host is a marked lab guest; the refusal is asserted off a lab VM, "
                      "test_client_in_a_marked_guest_passes_the_guard covers this one")
     def test_client_refuses_outside_a_lab_vm_before_any_xpc(self):
         self.assertEqual(self.built.returncode, 0, self.built.stderr)
@@ -189,7 +190,7 @@ class CorpusClientTests(unittest.TestCase):
             self.assertIn(b"lab VM required", result.stderr)
             self.assertEqual(result.stdout, b"")
 
-    @unittest.skipUnless(in_marked_lab_guest(), "not a marked lab guest (no hypervisor or no root-owned 0644 /var/db/wgex-lab-host); "
+    @unittest.skipUnless(IN_GUEST, "not a marked lab guest (no hypervisor or no root-owned 0644 /var/db/wgex-lab-host); "
                          "test_client_refuses_outside_a_lab_vm_before_any_xpc covers this host")
     def test_client_in_a_marked_guest_passes_the_guard_and_reports_one_json_line(self):
         self.assertEqual(self.built.returncode, 0, self.built.stderr)
