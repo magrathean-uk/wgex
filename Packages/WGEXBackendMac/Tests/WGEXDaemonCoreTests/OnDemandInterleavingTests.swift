@@ -335,13 +335,29 @@ private struct OnDemandTransitionTests {
         await rig.report(.ssid("Home"), at: observed); await rig.idle()
         #expect(rig.intent?.startedOnDemand == true, "a reading observed before the loss restored trust")
         #expect(await rig.ssidKnowledge == .unavailable(.noReporter))
-        // A daemon that has not loaded its armed state commits no reading and schedules nothing.
-        let unloaded = try rig.harness.replacementController(interfaces: StaticInterfaceClassifier(wifi: ["underlay-test"]))
-        #expect(await unloaded.handle(.reportWiFiNetwork(WiFiObservation(
-            interfaceName: "underlay-test", reading: .ssid("Home"), observedAtContinuous: XPCClock.continuousSeconds,
-        )), context: rig.context, secrets: nil) == .ok)
+        // A daemon that has not loaded its armed state commits no reading and schedules nothing. Its Wi-Fi interface,
+        // console and reporter all qualify, so only the missing load can refuse the reading.
+        let unloaded = try rig.harness.replacementController(
+            interfaces: StaticInterfaceClassifier(wifi: ["en0"]), underlay: OnDemandRig.wifi,
+        )
+        await unloaded.setOnDemandReporters { 1 }
+        try await unloaded.consoleUserChanged(OnDemandRig.uid)
+        #expect(await unloaded.consoleSnapshotReceived)
+        #expect(await unloaded.loginModel.consoleUID == OnDemandRig.uid)
+        #expect(await !unloaded.onDemand.loaded)
+        func report() async -> Reply {
+            await unloaded.handle(.reportWiFiNetwork(WiFiObservation(
+                interfaceName: "en0", reading: .ssid("Home"), observedAtContinuous: XPCClock.continuousSeconds,
+            )), context: rig.context, secrets: nil)
+        }
+        #expect(await report() == .ok)
         #expect(await unloaded.onDemand.ssid == .unavailable(.noReporter))
         #expect(await unloaded.onDemand.scheduled.isEmpty)
+        // The same reading is taken once the state is loaded.
+        await unloaded.loadOnDemandArmed()
+        #expect(await report() == .ok)
+        await unloaded.awaitOnDemandIdle()
+        #expect(await unloaded.onDemand.ssid == .known("Home"))
     }
 
     // MARK: Input hold
