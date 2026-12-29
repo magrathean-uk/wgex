@@ -597,7 +597,8 @@ class Rows:
         text: it holds the private key). Into notes."""
         state = {i: bool(self.shown(i)) for i in ("wgex.editor.save", "wgex.editor.editAsText", "wgex.editor.editAsForm", "wgex.main.editProfile")}
         view = self.find("wgex.editor.configurationText")
-        has = lambda marker: bool(self.find("wgex.editor.configurationText", contains=marker))
+        # A found element is a dict whatever its contains says: only a read "yes" is presence (no, unread and missing are not).
+        has = lambda marker: (self.find("wgex.editor.configurationText", contains=marker) or {}).get("contains") is True
         extra = (f"text view frame {view['frame']}, [Interface] {has('[Interface]')}, MTU = 1380 {has('MTU = 1380')}" if view else "no text view")
         self.notes.append(scrub(f"{tag}: " + ", ".join(f"{k.split('.', 1)[1]}={v}" for k, v in state.items()) + f"; {extra}")[:600])
 
