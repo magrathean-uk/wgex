@@ -161,8 +161,13 @@ internal final class OnDemandRig: Sendable {
         try await harness.registry.armedProfile()?.registration.profile.id == (id ?? profile.id)
     }
 
-    internal func secretsStored(_ id: UUID? = nil) async -> Bool {
-        await (try? harness.store.loadBundle(profileID: id ?? profile.id)) != nil
+    /// False only when the store lists no bundle for the profile. A failed listing, or a listed bundle that does not
+    /// open, throws: neither shows that the bundle was removed.
+    internal func secretsStored(_ id: UUID? = nil) async throws -> Bool {
+        let id = id ?? profile.id
+        guard try await harness.store.storedBundleProfileIDs().contains(id) else { return false }
+        _ = try await harness.store.loadBundle(profileID: id)
+        return true
     }
 
     internal func installOther(_ policy: OnDemandPolicy = .off) async throws -> TunnelProfile {
@@ -204,7 +209,7 @@ private struct OnDemandCoordinatorTests {
         #expect(await rig.controller.status.protection == .unprotected)
         #expect(await rig.harness.ports.policy == .disconnected)
         #expect(rig.harness.journal.snapshot().loginSuspended != true)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(await rig.onDemand?.decision == .disconnect)
         #expect(await rig.onDemand?.activated == false)
         #expect(try await rig.armedInRegistry())
@@ -259,7 +264,7 @@ private struct OnDemandCoordinatorTests {
         #expect(rig.intent == nil)
         #expect(try await !rig.armedInRegistry())
         #expect(await rig.controller.onDemandArmedProfileID == nil)
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
@@ -267,9 +272,9 @@ private struct OnDemandCoordinatorTests {
         let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
         try await rig.arm(); await rig.idle()
         #expect(rig.intent == nil)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) == .ok)
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
@@ -280,7 +285,7 @@ private struct OnDemandCoordinatorTests {
         await rig.idle()
         #expect(rig.intent == nil)
         #expect(try await !rig.armedInRegistry())
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
@@ -358,7 +363,7 @@ private struct OnDemandCoordinatorTests {
         #expect(try await !rig.armedInRegistry())
         #expect(await rig.controller.onDemandArmedProfileID == nil)
         #expect(rig.intent?.profileID == rig.profile.id)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
     }
 
     @Test
@@ -381,7 +386,7 @@ private struct OnDemandCoordinatorTests {
         #expect(await rig.send(.removeProfile(rig.profile.id, purgeSecrets: false)) == .ok)
         #expect(await rig.controller.onDemandArmedProfileID == nil)
         #expect(try await rig.harness.registry.armedProfile() == nil)
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
     }
 
     @Test
@@ -393,8 +398,8 @@ private struct OnDemandCoordinatorTests {
         try await rig.arm(other.id); await rig.idle()
         #expect(try await rig.armedInRegistry(other.id))
         #expect(rig.intent == nil) // The other profile's wifiOnly rules disconnect on Ethernet.
-        #expect(await !rig.secretsStored(rig.profile.id))
-        #expect(await rig.secretsStored(other.id))
+        #expect(try await !rig.secretsStored(rig.profile.id))
+        #expect(try await rig.secretsStored(other.id))
     }
 
     @Test
@@ -512,7 +517,7 @@ private struct OnDemandSSIDAndRestartTests {
         #expect(await rig.onDemand?.ssid == .unavailable(.notAuthorised))
         await rig.report(.ssid("Home")); await rig.idle()
         #expect(rig.intent == nil)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
     }
 
     @Test

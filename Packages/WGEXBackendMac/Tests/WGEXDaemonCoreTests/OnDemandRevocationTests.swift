@@ -130,7 +130,7 @@ private struct OnDemandRevocationTests {
         #expect(await disarm.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(rig.profile.id), "an older disarm undid a newer arm")
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
     }
 
     /// Reservation order: a manual disconnect held before its override, then a newer manual connect of the profile reserves;
@@ -200,7 +200,7 @@ private struct OnDemandRevocationTests {
         purge.open()
         try await reinstall.value
         #expect(await removal.value == .ok)
-        #expect(await rig.secretsStored(other.id), "the purge deleted the secrets of the reinstalled profile")
+        #expect(try await rig.secretsStored(other.id), "the purge deleted the secrets of the reinstalled profile")
     }
 
     @Test

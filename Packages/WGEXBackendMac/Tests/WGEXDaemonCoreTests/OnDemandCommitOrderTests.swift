@@ -192,7 +192,7 @@ private struct OnDemandCommitOrderTests {
         gates.first.open()
         try await reinstall.value
         #expect(await removal.value == .ok)
-        #expect(await rig.secretsStored(other.id), "the first purge deleted the reinstalled profile's secrets")
+        #expect(try await rig.secretsStored(other.id), "the first purge deleted the reinstalled profile's secrets")
     }
 
     /// Survivor F1: with the on-demand tunnel up, a manual connect is held at its secure-install check and a newer disarm is

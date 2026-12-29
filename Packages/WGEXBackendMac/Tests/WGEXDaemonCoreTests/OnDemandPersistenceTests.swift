@@ -139,7 +139,7 @@ private struct OnDemandPersistenceTests {
         #expect(await disarm.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(rig.profile.id))
-        #expect(await rig.secretsStored(), "the older disarm's cleanup deleted the rearmed profile's secrets")
+        #expect(try await rig.secretsStored(), "the older disarm's cleanup deleted the rearmed profile's secrets")
         #expect(await rig.onDemand?.armedProfileID == rig.profile.id)
     }
 
@@ -159,7 +159,7 @@ private struct OnDemandPersistenceTests {
         #expect(await remove.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(nil))
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
         try await rig.harness.registry.installProfile(rig.profile, expectedRevision: nil, connectionUID: OnDemandRig.uid)
         #expect(try await rig.arm() == .ok)
         #expect(try await rig.consistent(rig.profile.id))
@@ -247,11 +247,11 @@ private struct OnDemandPersistenceTests {
         case .continuationFirst:
             await steps.release()
             _ = try? await stop.value
-            #expect(await !rig.secretsStored())
+            #expect(try await !rig.secretsStored())
             #expect(try await rig.arm() == .ok)
         }
         await rig.idle()
-        #expect(await rig.secretsStored(), "the older deletion removed the bundle the arm published")
+        #expect(try await rig.secretsStored(), "the older deletion removed the bundle the arm published")
         #expect(rig.intent?.startedOnDemand == true)
         #expect(await rig.controller.status.phase == .active(rig.controller.currentGeneration))
     }
@@ -267,7 +267,7 @@ private struct OnDemandPersistenceTests {
         try rig.pendDeletion(rig.profile.id)
         let replacement = try await rig.restart()
         #expect(await replacement.onDemandArmedProfileID == rig.profile.id)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(try DaemonJournal(directory: rig.harness.directory).snapshot().pendingSecretDeletions.isEmpty)
     }
 

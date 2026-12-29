@@ -83,12 +83,12 @@ private struct OnDemandRound9Tests {
         let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi, secureInstall: secure)
         try await rig.arm(); await rig.idle()
         #expect(rig.intent == nil)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         await secure.holdNext()
         let connect = Task { try await rig.connect() }
         try await secure.latch.waited()
         let reply = await rig.send(.disarmOnDemand(profileID: rig.profile.id))
-        let storedWhileHeld = await rig.secretsStored()
+        let storedWhileHeld = try await rig.secretsStored()
         secure.latch.open()
         #expect(reply == .ok)
         #expect(!storedWhileHeld, "a superseded manual connect's hold kept the disarmed profile's secrets")
@@ -97,7 +97,7 @@ private struct OnDemandRound9Tests {
         }
         await rig.idle()
         #expect(rig.intent == nil)
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
         #expect(try await rig.consistent(nil))
     }
 
@@ -143,7 +143,7 @@ private struct OnDemandRound9Tests {
         try await waitForCondition { await rig.harness.registry.purgeDeletionsRunning(of: other.id) == 0 }
         _ = try? await secondReplay.value
         #expect(try await rig.harness.registry.ownerUID(for: other.id) == OnDemandRig.uid)
-        #expect(await rig.secretsStored(other.id), "a late purge deletion deleted the reinstalled profile's secrets")
+        #expect(try await rig.secretsStored(other.id), "a late purge deletion deleted the reinstalled profile's secrets")
     }
 
     /// Change 2, install first: a crash left a purge tombstone with its registration and secrets. A reinstall starts that
@@ -188,7 +188,7 @@ private struct OnDemandRound9Tests {
         _ = try? await replay.value
         #expect(await rig.harness.registry.purgeDeletionsRunning(of: other.id) == 0)
         #expect(try await rig.harness.registry.ownerUID(for: other.id) == OnDemandRig.uid)
-        #expect(await rig.secretsStored(other.id), "a late replay deletion deleted the reinstalled profile's secrets")
+        #expect(try await rig.secretsStored(other.id), "a late replay deletion deleted the reinstalled profile's secrets")
     }
 
     private static func call(_ transport: InMemoryXPCTransport, _ request: Request) async throws -> Reply {
