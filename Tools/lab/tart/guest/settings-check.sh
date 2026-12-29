@@ -18,7 +18,10 @@ case "${1:?action required}" in
         echo "FAIL $name has no saved killSwitch key" >&2
         exit 1
       }
-      [[ "$value" == true || "$value" == false ]] || exit 1
+      [[ "$value" == true || "$value" == false ]] || {
+        echo "FAIL $name has a saved killSwitch that is neither true nor false" >&2
+        exit 1
+      }
       echo "killSwitch=$value"
       exit 0
     done

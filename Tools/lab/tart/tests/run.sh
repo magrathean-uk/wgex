@@ -99,12 +99,16 @@ case "$name" in
             printf '%s\n' "$n" >"$FAKE_FACTS_DIR/n"
             if [[ -f "$FAKE_FACTS_DIR/$n" ]]; then cat "$FAKE_FACTS_DIR/$n"; else cat "$FAKE_FACTS_DIR/last"; fi
             ;;
-          # settings-check.sh: the saved kill switch (FAKE_KILLSWITCH true|false, FAKE_KILLSWITCH_FAIL=1 unreadable) and the pf and
+          # settings-check.sh: the saved kill switch (FAKE_KILLSWITCH true|false, FAKE_KILLSWITCH_FAIL=1 unreadable,
+          # FAKE_KILLSWITCH_FAIL=late: fails after the value; FAKE_KILLSWITCH_NOTICE and _EXTRA: a line on stderr or stdout) and the pf and
           # route read, whose neighbour row carries an Expire countdown that differs on every call (FAKE_RULES_CHANGE=1: the
           # rules differ from the second read on).
           *' bash killswitch '*)
+            [[ -z "${FAKE_KILLSWITCH_NOTICE:-}" ]] || printf '%s\n' "$FAKE_KILLSWITCH_NOTICE" >&2
             [[ "${FAKE_KILLSWITCH_FAIL:-0}" != 1 ]] || exit 1
             printf 'killSwitch=%s\n' "${FAKE_KILLSWITCH:-true}"
+            [[ -z "${FAKE_KILLSWITCH_EXTRA:-}" ]] || printf '%s\n' "$FAKE_KILLSWITCH_EXTRA"
+            [[ "${FAKE_KILLSWITCH_FAIL:-0}" != late ]] || exit 1
             ;;
           *' bash pf-routes'*)
             n=0
@@ -1070,7 +1074,46 @@ run_refuse 'check killswitch fails when the saved value differs' 'killswitch: FA
 if rg -q '^killswitch: FAIL ' "$ev/killswitch-split-on.txt"; then ok 'the failing check is in the evidence file too'; else bad 'failing killswitch evidence'; fi
 rm -rf "$ev"
 run_refuse 'check killswitch fails, and says so, when the value cannot be read' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_KILLSWITCH_FAIL=1 bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+rm -rf "$ev"
+# A notice on stderr is not part of the saved value: on macOS 27 the host's readiness check (a macos26 VM) and the guest's guard
+# each print one. The value alone is compared, exactly; the notice stays visible.
+host_notice='lab: macOS 27 guest accepted; macOS 26 acceptance remains required'
+guest_notice='guest: macOS 27 accepted; macOS 26 acceptance remains required'
+ks_env=(env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_GUEST_VERSION=27.2)
+ks27=("${ks_env[@]}" WGEX_LAB_VM=macos27-wgex FAKE_KILLSWITCH_NOTICE="$guest_notice")
+ks_check=(bash "$base/lab.sh" --dry-run check killswitch --profile split --out "$ev" --expect)
+for setting in on:true off:false; do
+  expect="${setting%:*}" value="${setting#*:}"
+  run_ok "check killswitch $expect passes on the default VM running macOS 27" "${ks_env[@]}" FAKE_KILLSWITCH="$value" "${ks_check[@]}" "$expect"
+  output_has "the host's macOS 27 notice stays visible ($expect)" "^$host_notice\$"
+  if rg -qx "saved killSwitch=$value, expected killSwitch=$value" "$ev/killswitch-split-$expect.txt"; then ok "the evidence holds the value without the host's notice ($expect)"; else bad "killswitch evidence with a host notice ($expect)"; fi
+  rm -rf "$ev"
+  run_ok "check killswitch $expect passes on a macos27 VM whose guard prints a notice" "${ks27[@]}" FAKE_KILLSWITCH="$value" "${ks_check[@]}" "$expect"
+  output_has "the guest's macOS 27 notice stays visible ($expect)" "^$guest_notice\$"
+  if rg -qx "saved killSwitch=$value, expected killSwitch=$value" "$ev/killswitch-split-$expect.txt"; then ok "the evidence holds the value without the guest's notice ($expect)"; else bad "killswitch evidence with a guest notice ($expect)"; fi
+  rm -rf "$ev"
+done
+run_refuse 'a notice does not hide a saved value that differs' 'killswitch: FAIL the saved kill switch is killSwitch=false, expected killSwitch=true' "${ks27[@]}" FAKE_KILLSWITCH=false "${ks_check[@]}" on
+rm -rf "$ev"
+run_refuse 'an extra line on stdout fails the check' 'killswitch: FAIL the saved kill switch is killSwitch=true' "${ks27[@]}" FAKE_KILLSWITCH_EXTRA=unexpected "${ks_check[@]}" on
+rm -rf "$ev"
+run_refuse 'a read that fails after printing the expected value fails the check' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' "${ks27[@]}" FAKE_KILLSWITCH_FAIL=late "${ks_check[@]}" on
+output_has 'the reason of a failed read stays visible' "^$guest_notice\$"
 rm -rf "$ev" "$facts_dir/reads"
+# The guest script itself, with a fake plutil: only true or false is a saved value, and anything else says why it is refused.
+ks_home="$work/ks-home"
+mkdir -p "$ks_home/Library/Application Support/WGEX/profiles" "$work/ks-bin"
+touch "$ks_home/Library/Application Support/WGEX/profiles/one.json"
+cat >"$work/ks-bin/plutil" <<'PLUTIL'
+#!/usr/bin/env bash
+case "$2" in profile.name) echo wgex-lab-default ;; profile.protection.killSwitch) echo "$FAKE_SAVED" ;; *) exit 1 ;; esac
+PLUTIL
+chmod +x "$work/ks-bin/plutil"
+# shellcheck disable=SC2016 # expanded by the inner shell
+ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash -c 'guest_guard() { :; }; script="$1"; shift; source "$script"' _ "$base/guest/settings-check.sh" killswitch wgex-lab-default)
+run_ok 'the guest reads a saved kill switch' env FAKE_SAVED=true "${ks_read[@]}"
+output_has 'the guest prints the saved value' '^killSwitch=true$'
+run_refuse 'the guest says why an invalid saved kill switch is refused' '^FAIL wgex-lab-default has a saved killSwitch that is neither true nor false$' env FAKE_SAVED=invalid "${ks_read[@]}"
 run_ok 'check exclusions passes when only the Expire countdown moved' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
 output_has 'exclusions prints its check line' '^exclusions: ok pf rules and routes unchanged across the dump$'
 rm -rf "$ev" "$facts_dir/reads"
