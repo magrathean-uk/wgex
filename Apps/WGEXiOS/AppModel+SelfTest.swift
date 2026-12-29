@@ -26,14 +26,17 @@ internal extension AppModel {
             tunnel: ProviderTunnelReader { [weak self] in await self?.selfTestReading(id) ?? .gone },
             probes: selfTestProbes, clock: ContinuousSelfTestClock(),
         )
-        let result = await runner.run { [weak self] progress in await self?.noteSelfTest(progress) }
+        let result = await runner.run { [weak self] progress in await self?.noteSelfTest(progress, epoch: epoch) }
         // The verdict is carried out even if the caller was cancelled meanwhile: a failed test always stops the tunnel.
         await Task { await self.conclude(result, for: id, epoch: epoch) }.value
     }
 
     func dismissSelfTestFailure() { watch.selfTestFailure = nil }
 
-    private func noteSelfTest(_ progress: IOSSelfTestProgress) { watch.selfTestProgress = progress }
+    private func noteSelfTest(_ progress: IOSSelfTestProgress, epoch: Int) {
+        guard epoch == watch.selfTestEpoch else { return }
+        watch.selfTestProgress = progress
+    }
 
     /// One reading through the provider message, for the tunnel under test only.
     private func selfTestReading(_ id: UUID) async -> IOSSelfTestReading {
