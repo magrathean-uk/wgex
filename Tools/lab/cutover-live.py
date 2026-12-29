@@ -592,6 +592,8 @@ def main(argv=None):
         sys.stderr.write("cutover rehearsal: unable to write the attempt marker\n")
         return 2
     sys.stdout.write(f"{ROW}: run {run_id}\n")
+    # cutover-accept.py reads this through a pipe: flushed now, the ID survives a run that is killed later.
+    sys.stdout.flush()
     TABLE = RUN.read(LAB / "leak-expectations.json", hashes, "expectations")
     LIVE = load_module("cutover_live_transport", LAB / "verdict-live.py")
     load_start = HARNESS.host_load()
