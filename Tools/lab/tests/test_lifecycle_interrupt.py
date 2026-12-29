@@ -22,6 +22,7 @@ def load(name, path):
 
 L = load("lifecycle_interrupt_rules", LAB / "lifecycle/lifecycle.py")
 MATRIX = load("lifecycle_interrupt_matrix", LAB / "update/matrix.py")
+REMOVAL = load("lifecycle_interrupt_removal", LAB / "uninstall/removal.py")
 
 # Each fake answers with the next exit status of its list; the last one is repeated.
 ANSWER = r"""#!/bin/bash
@@ -123,6 +124,17 @@ class WatcherTests(unittest.TestCase):
     def test_a_failed_process_read_is_not_an_exit(self):
         self.rejected(self.watch("113", pgrep="3"), "app-unreadable")
 
+    def test_a_newer_watcher_takes_over_from_the_one_of_an_aborted_run(self):
+        for name, code in (("sudo", "0"), ("pkill", "0"), ("pgrep", "1")):
+            (self.state / f"{name}.codes").write_text(code + "\n")
+        self.action("interrupt-arm", "launchd-absent", "20")
+        self.rejected(self.watch("0", seconds="1"), "job-present")
+        (self.state / "sudo.codes").write_text("113\n")
+        time.sleep(0.5)
+        self.assertEqual(self.calls("pkill"), [], "the first watcher must not act any more")
+        self.assertEqual(self.action("interrupt-result"), {"killed": "0", "reason": "job-present"})
+        self.assertEqual(sorted(path.name for path in (self.home / "lab/lifecycle").iterdir()), ["interrupt.out", "interrupt.run"])
+
     def test_services_and_the_watcher_read_the_job_alike(self):
         for code, job in (("0", "present"), ("113", "absent"), ("1", None)):
             with self.subTest(launchctl=code):
@@ -130,6 +142,26 @@ class WatcherTests(unittest.TestCase):
                 (self.state / "sudo.codes").write_text(code + " 1\n")
                 (self.state / "pgrep.codes").write_text("1\n")
                 self.assertEqual(self.action("services").get("launchdJob"), job)
+
+
+class RemovalDriverTests(unittest.TestCase):
+    def test_the_driver_waits_longer_than_the_watcher_and_shows_its_reason(self):
+        lab, report, waits = mock.MagicMock(), L.Report(None, mock.MagicMock()), {}
+
+        def wait(what, seconds, probe, interval=2):
+            waits[what] = seconds
+            return what == "watcher" and probe()
+        lab.rows.wait.side_effect = wait
+        lab.services.return_value = {"job": "present"}
+        lab.fields.side_effect = lambda action, *args: {"grant-state": {"grant": "present"},
+                                                        "interrupt-result": {"killed": "0", "reason": "app-running"}}.get(action, {})
+        with mock.patch.object(REMOVAL, "open_sheet"), mock.patch.object(REMOVAL, "confirm"), self.assertRaises(REMOVAL.Stop):
+            REMOVAL.run("interrupt", "keep", mock.MagicMock(owner_at_console=False), lab, report)
+        armed = next(call.args for call in lab.guest.call_args_list if call.args[0] == "interrupt-arm")
+        self.assertGreaterEqual(waits["watcher"], int(armed[2]) + 10)
+        item = next(item for item in report.items if item["name"] == "interruptedBetweenSteps")
+        self.assertEqual(item["status"], "FAIL")
+        self.assertIn("app-running", L.line(item))
 
 
 class UpdateDriverTests(unittest.TestCase):

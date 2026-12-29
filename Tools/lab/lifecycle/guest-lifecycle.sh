@@ -135,11 +135,13 @@ services() {
 
 # The one answer of the interrupt watcher, published whole. killed=1 only when launchd said the job is absent, the SIGKILL was
 # sent and no WGEX process was left; killed=0 names the reason: job-present or job-unreadable (the last read when the time ran
-# out), kill-failed, app-running or app-unreadable (the last read after the signal).
+# out), kill-failed, app-running or app-unreadable (the last read after the signal). A later interrupt-arm takes over: this
+# watcher then ends with status 1, kills nothing and publishes nothing.
 interrupt_watch() {
-  local name="$1" deadline=$((SECONDS + $2)) job=unknown rc attempt
+  local name="$1" deadline=$((SECONDS + $2)) run="$3" job=unknown rc attempt
   while ((SECONDS < deadline)); do
     job="$(job_state "$name")"
+    [[ "$(cat "$work/interrupt.run")" == "$run" ]] || return 1
     [[ "$job" != absent ]] || break
     sleep 0.05
   done
@@ -253,11 +255,16 @@ case "${1:?action required}" in
     limit="${3:?seconds}"
     [[ "$kind" == launchd-absent && "$limit" =~ ^[0-9]{1,4}$ ]] || exit 2
     name="$(label)"
+    run="$$-$RANDOM"
+    printf '%s\n' "$run" >"$work/interrupt.run"
     rm -f "$work/interrupt.out"
     (
       trap '' HUP
-      interrupt_watch "$name" "$limit" >"$work/interrupt.next"
-      mv "$work/interrupt.next" "$work/interrupt.out"
+      if interrupt_watch "$name" "$limit" "$run" >"$work/interrupt.$run"; then
+        mv "$work/interrupt.$run" "$work/interrupt.out"
+      else
+        rm -f "$work/interrupt.$run"
+      fi
     ) >/dev/null 2>&1 </dev/null &
     echo 'armed=1'
     ;;
