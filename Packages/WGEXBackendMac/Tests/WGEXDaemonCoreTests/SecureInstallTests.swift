@@ -28,6 +28,22 @@ private struct SecureInstallTests {
         #expect(system.state.withLock { $0.identityChecks } == 3)
     }
 
+    @Test(arguments: [false, true])
+    func `a failed identity check is asked again and only a match is remembered`(_ retryByPerform: Bool) async {
+        let system = FakeSecureInstallSystem()
+        system.state.withLock { $0.identity.bundle = .failed }
+        let port = SecureInstall(system: system)
+        #expect(await port.status().state == .needsAttention(.identityMismatch))
+        #expect(await port.perform().state == .needsAttention(.identityMismatch))
+        #expect(system.state.withLock { $0.ownershipCalls.isEmpty && $0.modeCalls.isEmpty })
+        system.state.withLock { $0.identity.bundle = .matched; $0.identityChecks = 0 }
+        let report = retryByPerform ? await port.perform() : await port.status()
+        #expect(report.state == .verified)
+        let checks = system.state.withLock { $0.identityChecks }
+        _ = await port.status()
+        #expect(system.state.withLock { $0.identityChecks } == checks)
+    }
+
     @Test
     func `perform repairs every entry as root wheel with readable modes`() async {
         let system = FakeSecureInstallSystem()
