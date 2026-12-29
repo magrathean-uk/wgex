@@ -41,11 +41,12 @@ public actor DaemonClient: TunnelBackend {
     private var daemonInstanceID: UUID?
     private var lastHello: HelloReply?
     package var stopped = false
-    package var epoch = 0
+    package var epoch = 0 { didSet { renewal.end() } }
     private var connectionTask: Task<HelloReply, any Error>?
     /// M04-T38: the in-flight `connectionTask` takes connection setup's status read (`observing`).
     private var connectionTaskObserves = false
     package var reconnectTask: Task<Void, Never>?
+    package var renewal = SubscriptionRenewal()
     package var pendingIntent = UUID()
     /// M04-T37 fix round 1: the unregister lease the daemon last granted, on the connection that granted it.
     package var unregisterLease: UnregisterLease?
@@ -288,7 +289,7 @@ public actor DaemonClient: TunnelBackend {
         await transport.invalidate()
     }
 
-    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); eventPump?.close() }
+    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); renewal.task?.cancel(); eventPump?.close() }
 }
 
 extension DaemonClient {
@@ -403,10 +404,7 @@ extension DaemonClient {
         case let .status(status): acceptStatus(status)
         case .subscriptionLost:
             labLog("subscription lost")
-            do {
-                _ = try await exchange(.subscribeEvents(includeLogs: false))
-                try await refreshStatus()
-            } catch { /* Interruption owns retry; the staleness clock remains independent. */ }
+            renewSubscription()
         case let .wifiNetworkRequested(interfaceName):
             for observer in wifiRequestObservers.values {
                 observer.yield(interfaceName)
