@@ -46,10 +46,11 @@ private struct FakeTunnelBackendTests {
             .init(phase: .active(.initial), protection: .protected, delay: .seconds(2)),
         ])
         let start = Task { try await backend.start(profile.id, transport: nil) }
-        await clock.waitForSleepers(1)
+        defer { start.cancel() }
+        try await clock.waitForSleepers(1)
         #expect(backend.currentStatus.phase == .idle)
         clock.advance(by: .seconds(3))
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         #expect(backend.currentStatus.phase == .preparing(.initial))
         clock.advance(by: .seconds(2))
         try await start.value
