@@ -157,9 +157,16 @@
             let profile = try #require(model.selectedProfile)
             try await backend.install(profile)
             try await backend.start(profile.id, transport: nil)
-            model.receive(backend.currentStatus, at: Self.date)
+            let observer = Task { await model.observeTunnel() }
+            defer { observer.cancel() }
+            for _ in 0 ..< 100_000 where model.activeProfileID == nil {
+                await Task.yield()
+            }
+            try #require(model.activeProfileID == profile.id)
             var terminated = false
             model.quit { terminated = true }
+            observer.cancel()
+            await observer.value
             #expect(terminated)
             #expect(!backend.calls.contains(.stop(profile.id)))
             #expect(backend.currentStatus.protection == .protected)
