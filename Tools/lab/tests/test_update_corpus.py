@@ -316,14 +316,16 @@ class CorpusEvidenceTests(unittest.TestCase):
         # 127 command not found, 126 not executable, 134 loader abort, 137 kernel kill, 142 the attempt's alarm, 2 the lab
         # guard or the CLI's usage, 64 the corpus client's usage, 255 a failed exec. Each fails even with the daemon's
         # refusal line, unchanged state and no lifecycle line in the same interval.
-        for index, item in enumerate(self.observation()["clients"]):
+        baseline = self.observation()
+        for index, item in enumerate(baseline["clients"]):
             for code in (127, 126, 134, 137, 142, 2, 64, 255):
                 for report in (None, {}, item["report"]):
                     with self.subTest(client=item["name"], code=code, report=report):
-                        value = self.observation()
+                        value = copy.deepcopy(baseline)
                         value["clients"][index].update(exitCode=code, report=report)
-                        self.assertFalse(self.checks(value)["refused:" + item["name"]])
-                        self.assertTrue(self.checks(value)["layoutServed"])
+                        checks = self.checks(value)
+                        self.assertFalse(checks["refused:" + item["name"]])
+                        self.assertTrue(checks["layoutServed"])
 
     def test_a_client_refusal_of_its_own_or_a_foreign_layout_daemon_cannot_pass(self):
         value = self.observation()
