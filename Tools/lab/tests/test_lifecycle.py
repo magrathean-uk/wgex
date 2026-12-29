@@ -171,6 +171,12 @@ class GuestStoreTests(unittest.TestCase):
         with self.assertRaises(L.Unreadable):
             view(done.stdout)
 
+    def test_a_missing_parent_or_a_file_in_its_place_is_never_empty(self):
+        self.support.rmdir()
+        self.refused()
+        self.support.write_text("")
+        self.refused()
+
     @unittest.skipIf(os.geteuid() == 0, "root reads every directory")
     def test_an_unreadable_directory_is_never_empty(self):
         (self.container / "profiles").mkdir(parents=True)

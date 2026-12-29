@@ -42,8 +42,9 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 digest12() { shasum -a 256 | cut -c1-12; }
 is_uuid() { [[ "$1" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; }
 
-# The names in directory $1, one per line. Fails when it cannot be listed or entered: a failed read is never an empty directory.
-entries() { [[ ! -d "$1" || -x "$1" ]] && ls -A "$1" 2>/dev/null; }
+# The names in directory $1, one per line. Fails when it is no directory or cannot be listed or entered: a failed read is
+# never an empty directory.
+entries() { [[ -d "$1" && -x "$1" ]] && ls -A "$1" 2>/dev/null; }
 
 # The profile store: per tunnel the document digest, the key references and their presence, the MTU and peer count that mark
 # a revision; then the journal counts and whether any key value appears in the journal. The container, its documents and its
@@ -52,12 +53,10 @@ entries() { [[ ! -d "$1" || -x "$1" ]] && ls -A "$1" 2>/dev/null; }
 store() {
   local file id uuid refs path count keydir b64 hex matches=0 mtu peers missing referenced lines names present=false
   names="$(entries "$support")" || return 1
-  if grep -qxF -- "${container##*/}" <<<"$names"; then
-    present=true
-    names="$(entries "$container")" || return 1
-  else
-    names=
-  fi
+  if grep -qxF -- "${container##*/}" <<<"$names"; then present=true; fi
+  names=
+  # A file in place of the container is a survivor that holds nothing.
+  if [[ -d "$container" ]]; then names="$(entries "$container")" || return 1; fi
   if grep -qx profiles <<<"$names"; then entries "$container/profiles" >/dev/null || return 1; fi
   printf 'containerPresent=%s\n' "$present"
   for file in "$container/profiles"/*.json; do
