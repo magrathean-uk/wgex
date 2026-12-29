@@ -248,8 +248,13 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         if case let .deny(reason) = decision {
             throw DaemonError.notAuthorised(reason)
         }
-        return await DaemonRequestContext(
-            peer: connection.peer, visibleProfileIDs: service.profileIDs(ownedBy: connection.peer.uid), clientBuild: build,
+        // The reads a client polls name no profile list, so none is collected for them.
+        let visible: Set<UUID> = switch envelope.body {
+        case .status, .statusTelemetry, .protectionReasons, .statistics: []
+        default: await service.profileIDs(ownedBy: connection.peer.uid)
+        }
+        return DaemonRequestContext(
+            peer: connection.peer, visibleProfileIDs: visible, clientBuild: build,
             expectedGeneration: envelope.expectedGeneration,
         )
     }
