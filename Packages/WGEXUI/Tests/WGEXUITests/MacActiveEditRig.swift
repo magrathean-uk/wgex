@@ -55,11 +55,12 @@
         internal let persistence: MacPersistence
         internal let startups: Recorder
 
-        internal init() {
+        /// `clock` times the backend's scripted delays.
+        internal init(clock: any Clock<Duration> = ContinuousClock()) {
             root = MacWorkflowTests.scratch()
             persistence = MacPersistence(container: root, simulated: true)
             let secrets = FlakySecretStore()
-            let backend = FakeTunnelBackend()
+            let backend = FakeTunnelBackend(clock: clock)
             let service = FakeServiceController(initial: .enabled)
             let startups = Recorder()
             let shell = MacShellModel(

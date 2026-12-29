@@ -32,7 +32,8 @@
         }
 
         @Test(arguments: [true, false]) func `deactivate during an edit restart does not rearm on demand`(menu: Bool) async throws {
-            let rig = MacActiveEditRig()
+            let clock = FakeClock()
+            let rig = MacActiveEditRig(clock: clock)
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let original = try await rig.saved(armed: true)
             try await rig.backend.install(original)
@@ -41,13 +42,20 @@
                 .init(phase: .active(Generation(rawValue: 5)), protection: .protected),
             ])
             let restart = Task { await rig.app.shell.restartRunningTunnel(original, rearming: true) }
-            for _ in 0 ..< 10000 where !rig.backend.calls.contains(.start(original.id, transport: nil)) {
-                await Task.yield()
+            // The restart is held in its scripted delay until the clock moves.
+            for _ in 0 ..< 5000 where clock.sleeperCount == 0 {
+                try? await Task.sleep(for: .milliseconds(1))
             }
-            try #require(rig.backend.calls.contains(.start(original.id, transport: nil)))
+            guard clock.sleeperCount == 1 else {
+                restart.cancel()
+                await restart.value
+                Issue.record("the restart never reached its delay")
+                return
+            }
             // Keep the stale armed report while the daemon is processing the restart.
             if menu { await rig.app.shell.toggleMenuTunnel(original.id) }
             else { await rig.app.shell.toggleConnection() }
+            clock.advance(by: .milliseconds(400))
             await restart.value
             #expect(rig.startups.arms.isEmpty)
             #expect(rig.backend.calls.contains(.stop(original.id)))
