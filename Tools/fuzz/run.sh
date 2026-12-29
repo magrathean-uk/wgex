@@ -40,7 +40,7 @@ if [ "$status" -gt 128 ] && [ -f "$pending/pending.name" ]; then
   reproducer="$retained/${name:-crash}.bin"
   cp "$pending/pending.bin" "$reproducer"
   printf 'fuzz: crash reproducer=%s seed=%s\n' "$reproducer" "$seed"
-  exit 2
+  status=2 # The findings saved before the crash are retained below, beside it.
 fi
 # Preserve non-crash findings/hangs too, without copying original fixture vectors.
 if ((status != 0)); then
