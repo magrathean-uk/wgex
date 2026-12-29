@@ -154,6 +154,7 @@ private struct PortNATDurableTeardownTests {
     @Test
     func `SIGTERM while a stop waits for a maintenance operation keeps the blocking text until DNS is removed`() async throws {
         let parked = StepGate(point: .verify, enabled: false)
+        defer { parked.releaseOnExit() }
         let rig = try await S.rig(verifier: ParkedVerifier(gate: parked))
         let controller = rig.harness.controller
         let generation = await controller.currentGeneration
@@ -161,16 +162,12 @@ private struct PortNATDurableTeardownTests {
         let tick = Task { await T.tick(rig, controller) }
         await parked.wait()
         let stop = Task { await S.stop(rig) }
-        for _ in 0 ..< 10000 where await controller.intended != nil {
-            await Task.yield()
-        }
-        #expect(await controller.intended == nil, "the stop cleared the intent and waits for the parked tick")
+        // The stop cleared the intent and waits for the parked tick.
+        try await waitForCondition { await controller.intended == nil }
         #expect(rig.harness.journal.snapshot().pendingTeardown != nil, "the mark is journalled before the stop waits")
         let start = await rig.system.calls.count
         let shutdown = Task { try? await controller.shutdownCleanly() }
-        for _ in 0 ..< 10000 where await controller.acceptingRequests {
-            await Task.yield()
-        }
+        try await waitForCondition { await !controller.acceptingRequests }
         await parked.release()
         await shutdown.value
         _ = await tick.value
@@ -194,15 +191,14 @@ private struct PortNATDurableTeardownTests {
         rig.harness.trace.fail(at: "dns.remove", repeating: true)
         #expect(await !S.stop(rig), "the older stop leaves its DNS removal pending")
         let parked = StepGate(point: .configureInterface)
+        defer { parked.releaseOnExit() }
         await rig.harness.ports.suspendRemoveAddresses(using: parked)
         let restart = Task { try? await rig.harness.start() }
         await parked.wait()
         let start = await rig.system.calls.count
         let stop = Task { await S.stop(rig) }
-        for _ in 0 ..< 10000 where await controller.intended != nil {
-            await Task.yield()
-        }
-        #expect(await controller.intended == nil, "the stop reserved while the start undoes the old generation")
+        // The stop reserved while the start undoes the old generation.
+        try await waitForCondition { await controller.intended == nil }
         await parked.release()
         _ = await restart.value
         #expect(await !stop.value, "the stop meets the same DNS fault")
