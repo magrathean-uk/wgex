@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Only ordinary files and pipes. Never delegates to a system packet-filter tool.
-# Each invocation consumes replies/<n>.{stdout,stderr,status,delay,bulk,control}.
+# Each invocation consumes replies/<n>.{stdout,stderr,status,bulk,control}.
 # The script is copied into a private per-test directory, alongside its control files.
 set -eu
 printf 'No ALTQ support in kernel\nALTQ related functions disabled\n' >&2
@@ -19,10 +19,6 @@ printf '%s\n' "$@" >"$call_dir/argv"
 if [[ -f "$fixture_dir/durable" ]]; then /bin/cat "$fixture_dir/durable" >"$call_dir/durable"; fi
 /bin/cat >"$call_dir/stdin"
 reply="$fixture_dir/replies/$call"
-if [[ -f "$reply.delay" ]]; then
-  read -r delay <"$reply.delay"
-  exec /bin/sleep "$delay"
-fi
 if [[ -p "$reply.control" ]]; then
   # The parent holds the FIFO open. Only this shell waits; no sleeping descendants survive a kill.
   printf '%s %s\n' "$$" "$PPID" >"$call_dir/ready"
