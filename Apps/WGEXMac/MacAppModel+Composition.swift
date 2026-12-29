@@ -404,7 +404,7 @@
                         // Recorded until the rest has followed: the next pass repeats what fails here.
                         try repository.setUnacknowledged(profile.id, true)
                         loginItemLost = loginItemLost || (!behind && profile.macOptions.autoConnectAtLogin)
-                        do { try await daemon.restoreAutomaticStart(profile) }
+                        do { try await daemon.restoreAutomaticStart(profile, onConnection: connection) }
                         catch DaemonError.multipleBootProfiles { try await turnOffStartup(of: profile, shell: shell, store: store) }
                         return true
                     }

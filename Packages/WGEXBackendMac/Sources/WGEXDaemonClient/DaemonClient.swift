@@ -432,14 +432,15 @@ public extension DaemonClient {
         wifiRequestObservers.removeValue(forKey: id)
     }
 
-    /// Arms on-demand; secrets travel in the separate argument as for start, or through the app handoff from the CLI.
-    func armOnDemand(_ id: UUID) async throws {
-        _ = try await connect()
+    /// Arms on-demand; secrets travel in the separate argument as for start, or through the app handoff from the CLI. With
+    /// `connection` it is sent only on that one and connects to nothing.
+    func armOnDemand(_ id: UUID, onConnection connection: Int? = nil) async throws {
+        if connection == nil { _ = try await connect() }
         guard lastHello?.daemonBuild == build else { throw DaemonError.disconnected }
         var secrets = try await secretData(id)
         defer { secrets.resetBytes(in: 0 ..< secrets.count) }
         guard case .ok = try await exchange(
-            .armOnDemand(profileID: id, hasSecrets: !secrets.isEmpty),
+            .armOnDemand(profileID: id, hasSecrets: !secrets.isEmpty), on: connection,
             secrets: secrets.isEmpty ? nil : secrets,
         ) else { throw DaemonError.malformedMessage }
     }
@@ -494,14 +495,14 @@ public extension DaemonClient {
         }
     }
 
-    /// Startup intent carries secrets separately, exactly like startIntent.
-    func setStartBeforeLogin(_ id: UUID, enabled: Bool) async throws {
-        _ = try await connect()
+    /// Startup intent carries secrets separately, exactly like startIntent. `connection` as in `armOnDemand`.
+    func setStartBeforeLogin(_ id: UUID, enabled: Bool, onConnection connection: Int? = nil) async throws {
+        if connection == nil { _ = try await connect() }
         guard lastHello?.daemonBuild == build else { throw DaemonError.disconnected }
         var secrets = enabled ? try await secretData(id) : Data()
         defer { secrets.resetBytes(in: 0 ..< secrets.count) }
         guard case .ok = try await exchange(
-            .setStartBeforeLoginIntent(profileID: id, enabled: enabled),
+            .setStartBeforeLoginIntent(profileID: id, enabled: enabled), on: connection,
             secrets: secrets.isEmpty ? nil : secrets,
         ) else { throw DaemonError.malformedMessage }
     }
