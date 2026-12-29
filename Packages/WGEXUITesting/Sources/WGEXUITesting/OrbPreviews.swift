@@ -36,7 +36,7 @@ public struct ConnectionOrbGallery: View {
 /// One orb fed by ``OrbPreviewScenario``: the status stream advances one
 /// fake second per real 1.5 s, so the motion plays the same way every time.
 public struct AnimatedOrbPreview: View {
-    @State private var scenario = OrbPreviewScenario()
+    @State private var scenario = OrbPreviewScenario(historyLimit: OrbPreviewScenario.script.count)
     private let size: ConnectionOrb.Size
 
     /// Creates the preview.
