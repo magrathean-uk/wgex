@@ -72,10 +72,11 @@ defaults() {{
         self.assertIn("  prevent-relaunch)", SCRIPT)
         result, calls = self.run_block()
         self.assertEqual(result.returncode, 0, result.stderr)
+        lines = calls.splitlines()  # whole lines: each user-domain command is a substring of its -currentHost one
         for scope in ("", "-currentHost "):
-            self.assertIn(f"{scope}write com.apple.loginwindow TALLogoutSavesState -bool false", calls)
-            self.assertIn(f"{scope}write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false", calls)
-            self.assertIn(f"{scope}delete com.apple.loginwindow TALAppsToRelaunchAtLogin", calls)
+            self.assertIn(f"{scope}write com.apple.loginwindow TALLogoutSavesState -bool false", lines)
+            self.assertIn(f"{scope}write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false", lines)
+            self.assertIn(f"{scope}delete com.apple.loginwindow TALAppsToRelaunchAtLogin", lines)
         self.assertEqual(result.stdout.splitlines(), ["mechanism=loginwindow-reopen-state", "usermatch=yes", "relaunchlistbefore=0", "relaunchlistwgex=no",
                                                       "savesstate=false", "relaunchapps=false", "relaunchlist=0", "app=none"])
 
