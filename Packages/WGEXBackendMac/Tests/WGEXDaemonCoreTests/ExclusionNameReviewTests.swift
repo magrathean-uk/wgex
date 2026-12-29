@@ -174,7 +174,8 @@ private struct ExclusionNameReviewTests {
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: [Self.name])
         let bad = [
-            "198.51.100.9", "0.0.0.5", "127.0.0.1", "224.0.0.251", "239.1.1.1", "255.255.255.255", "::", "::1", "fe80::1", "ff02::fb",
+            "198.51.100.9", "0.0.0.5", "127.0.0.1", "169.254.1.1", "224.0.0.251", "239.1.1.1", "255.255.255.255", "::", "::1",
+            "fe80::1", "ff02::fb",
         ]
         let good = ["203.0.113.5", "2001:db8::5"]
         let state = try TunnelController.exclusionState(

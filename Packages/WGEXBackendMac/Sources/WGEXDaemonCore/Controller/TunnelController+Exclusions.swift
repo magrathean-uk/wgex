@@ -252,6 +252,7 @@ package extension TunnelController {
     static let unusableAnswers: [IPAddressRange] = [
         "0.0.0.0/8",
         "127.0.0.0/8",
+        "169.254.0.0/16",
         "224.0.0.0/4",
         "255.255.255.255/32",
         "::/128",
