@@ -172,7 +172,7 @@ class ReducerTests(unittest.TestCase):
     def test_routes_drop_link_layer_entries_and_the_ipv6_section(self):
         baseline = U.routes(ROUTES_BASELINE)
         self.assertIn("default 192.168.64.1 UGScg en0", baseline)
-        self.assertFalse(any("62:3e:5f" in line or "ff:ff:ff" in line or "1:0:5e" in line for line in baseline), "flag L lines are left out")
+        self.assertFalse(any("L" in line.split()[2] for line in baseline), "flag L lines are left out")
         self.assertFalse(any("fe80" in line for line in baseline), "Internet6 is not read")
         protected = U.routes(ROUTES_PROTECTED)
         self.assertEqual(sorted(set(protected) - set(baseline)), ["0/1 link#12 US2cg utun4", "10.77.0.2 10.77.0.2 UH utun4",
@@ -670,16 +670,13 @@ class Guest:
         self.login_item, self.offer, self.final = False, False, False
         self.cli = None
         self.cli_polls = 0
+        self.approval_pending = False
         self.quit_works, self.unregister_hangs, self.offer_shown = True, False, True
         self.tunnel_after_install = True
         self.restarted = False
-        self.approval_pending = False
         self.purge = False
         self.calls = []
 
-    def services(self):
-        enabled = "[enabled, allowed, not notified]"
-        disabled = "[disabled, allowed, not notified]"
     def approve(self, deadline):
         self.calls.append(("approve",))
         self.approval_pending = True
@@ -690,6 +687,9 @@ class Guest:
         pending, self.approval_pending = self.approval_pending, False
         return dict(result="typed", startedAt="2026-11-12T01:11:37Z") if pending else None
 
+    def services(self):
+        enabled = "[enabled, allowed, not notified]"
+        disabled = "[disabled, allowed, not notified]"
         return (f"launchdJob={'present' if self.daemon else 'absent'}\ndaemonPid={7869 if self.daemon else 'none'}\n"
                 f"btmDaemon={enabled if self.daemon else disabled}\nbtmApp={enabled if self.login_item else disabled}\n")
 
@@ -838,12 +838,12 @@ class DriverTests(unittest.TestCase):
                                  LIVE.REGISTER_SERVICE, LIVE.SECURE_INSTALL_ACTION, "connect",
                                  "state-root", "quit", "purge", "refuse", "state-root", LIVE.UNINSTALL_CONFIRM, LIVE.UNINSTALL_QUIT,
                                  LIVE.REGISTER_SERVICE, LIVE.SECURE_INSTALL_ACTION, "connect"])
-        self.assertEqual([(r["state"], r["role"]) for r in records],
-                         [("protected", "beforeUninstall:keep"), ("unprotected", "afterUninstall:keep"), ("protected", "afterFreshInstall:keep"),
-                          ("protected", "beforeUninstall:purge"), ("unprotected", "afterUninstall:purge"), ("protected", "afterFreshInstall:purge")])
         kinds = [call[0] for call in guest.calls]
         for start in (i for i, kind in enumerate(kinds) if kind == "cli-start"):
             self.assertEqual(kinds[start:kinds.index("cleanup", start)].count("approve"), 1, "each uninstall asks for its own approval")
+        self.assertEqual([(r["state"], r["role"]) for r in records],
+                         [("protected", "beforeUninstall:keep"), ("unprotected", "afterUninstall:keep"), ("protected", "afterFreshInstall:keep"),
+                          ("protected", "beforeUninstall:purge"), ("unprotected", "afterUninstall:purge"), ("protected", "afterFreshInstall:purge")])
         observation = live.row_observation
         self.assertEqual(observation["uninstall"]["variants"]["keep"]["cli"]["reply"]["result"], "uninstalled")
         self.assertEqual(sorted(n for n, c in checks(observation).items() if not c["met"]), [])
