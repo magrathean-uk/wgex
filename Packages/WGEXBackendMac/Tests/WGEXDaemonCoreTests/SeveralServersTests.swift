@@ -211,6 +211,31 @@ private struct SeveralServersTests {
         try await rig.stop()
     }
 
+    /// Between two reports of the silent server only the tick runs. The session of the idle server ends in that time.
+    @Test
+    func `the tick does not call a tunnel healthy on an expired answer, and the next report asks that server once`() async throws {
+        let rig = try await rig(answers: ["192.0.2.1"])
+        let controller = rig.harness.controller
+        await rig.answer(rig.first)
+        rig.harness.clock.advance(.seconds(150))
+        await rig.silence(rig.second)
+        try await rig.tick(after: 15)
+        #expect(await controller.status.health.level == .healthy) // 180 s: the session still stands.
+        try await rig.tick(after: 1)
+        #expect(await controller.status.health.level == .unresponsive)
+        try await rig.tick(after: 1)
+        #expect(await controller.status.health.level == .unresponsive)
+        #expect(await rig.handshakes(with: rig.first) == 0)
+        for _ in 0 ..< 2 {
+            await controller.consume(.txWithoutRx(peer: rig.second, since: rig.harness.clock.wallNow), generation: rig.epoch)
+            #expect(await rig.handshakes(with: rig.first) == 1)
+        }
+        await rig.answer(rig.first)
+        #expect(await controller.status.health.level == .healthy)
+        #expect(await controller.status.phase == .active(rig.epoch))
+        try await rig.stop()
+    }
+
     /// The first server has one address and is down; the second one works, but only at its second address.
     @Test
     func `a server's second address is tried while another server has none left`() async throws {
