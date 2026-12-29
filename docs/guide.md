@@ -256,7 +256,7 @@ Choose **Activate** on the tunnel's page, or choose the tunnel in the menu bar m
 
 Turn on the switch at the top of the tunnel's page. Turn it off to stop. Activating one tunnel deactivates the one that is running.
 
-After **Add and Activate** WGEX says that the tunnel is active only once the server has answered. If no answer has come after about 15 seconds, it says so and offers **What to Check** and **Turn Off**. The tunnel's page says **No reply from the server yet** in the same case. **What to Check** shows the server address and this device's public key, and lists the usual causes: the server is off, the address, the port or a key is wrong, the network blocks UDP, or another device uses the same key. A tunnel that carries only some addresses can stay quiet until something uses one of them.
+After **Add and Activate** WGEX says that the tunnel is active only once the server has answered. If no answer has come after about 15 seconds, it says so and offers **What to Check** and **Turn Off**. If another of your tunnels takes over before the answer, it names that one instead. The tunnel's page says **No reply from the server yet** in the same case. **What to Check** shows the server address and this device's public key, and lists the usual causes: the server is off, the address, the port or a key is wrong, the network blocks UDP, or another device uses the same key. A tunnel that carries only some addresses can stay quiet until something uses one of them.
 
 ### What the status says
 

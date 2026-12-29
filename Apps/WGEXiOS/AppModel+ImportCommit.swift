@@ -94,8 +94,11 @@ internal extension AppModel {
     /// Follows live status for the tunnel an Add and Activate asked to start.
     func observeImportOutcome(_ update: TunnelStatus) {
         guard let outcome = importOutcome, outcome.isAwaited else { return }
-        let names = update.activeProfileID.map { $0 == outcome.profileID } ?? (requestedProfileID == outcome.profileID)
-        guard names else { return }
+        if let other = update.activeProfileID, other != outcome.profileID {
+            importOutcome?.observeOther(update.phase, name: profileName(other))
+            return
+        }
+        guard update.activeProfileID != nil || requestedProfileID == outcome.profileID else { return }
         importOutcome?.observe(update.phase)
         guard importOutcome?.awaitsReply == true, watch.replyWatch == nil else { return }
         watch.replyWatch = Task {
@@ -107,13 +110,14 @@ internal extension AppModel {
     }
 
     /// The system calls a tunnel connected once its settings are applied. Only a handshake shows that the server answered, and
-    /// a sample holds none but the running session's. It looks until one comes, the tunnel ends or the result is dismissed;
-    /// after `replyTiming.limit` the result says that no reply has come yet.
+    /// a sample holds none but the running session's. It looks until one comes, the tunnel ends, another tunnel takes over or
+    /// the result is dismissed; after `replyTiming.limit` the result says that no reply has come yet.
     private func followReply(_ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: watch.replyTiming.limit)
         while let outcome = importOutcome, outcome.profileID == id, outcome.awaitsReply {
             let sample = try? await readStatistics()
-            guard importOutcome?.profileID == id else { return }
+            // The connection can have changed during the read; the result then ended, and neither outcome is published.
+            guard let current = importOutcome, current.profileID == id, current.awaitsReply else { return }
             if let sample, isTunnelOn(id), sample.peers.contains(where: { $0.lastHandshake != nil }) {
                 importOutcome?.answered()
                 return

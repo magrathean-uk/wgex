@@ -10,6 +10,8 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case connecting
         /// The server answered: a handshake of this connection was seen.
         case started
+        /// The tunnel was on, then the connection changed to another one of WGEX's tunnels before the server had answered.
+        case replaced(by: String)
         /// The tunnel is on and no handshake came in time. `quiet` is a tunnel for which that is normal.
         case noReply(quiet: Bool)
         /// The start did not happen; `connection` says why, when that is known, and what is connected now.
@@ -54,6 +56,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
     /// The start was requested and the server has not answered: the outcome is still open.
     public var isAwaited: Bool {
         switch start {
+        case .replaced: false
         case .connecting, .noReply: true
         case .starting, .started, .failed: false
         }
@@ -70,6 +73,16 @@ public struct IOSImportOutcome: Equatable, Sendable {
     /// No handshake came in time. The wait goes on: a late one still counts.
     public mutating func unanswered(quiet: Bool) {
         if awaitsReply { start = .noReply(quiet: quiet) }
+    }
+
+    /// Live status names another tunnel, `name`, as the one that is on or on its way up. That ends the wait only once this one
+    /// was on: before that it is a late report about the tunnel that ran before.
+    public mutating func observeOther(_ phase: TunnelPhase, name: String) {
+        guard awaitsReply else { return }
+        switch phase {
+        case .idle, .failed, .stopping: break
+        default: start = .replaced(by: name)
+        }
     }
 
     /// A split tunnel without a keepalive sends nothing until something uses one of its addresses, so no handshake is no sign
@@ -100,6 +113,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case .starting: "Starting “\(name)”…"
         case .connecting: "Connecting…"
         case .started: "“\(name)” is active."
+        case let .replaced(other): "“\(name)” was on, then the connection changed to “\(other)”."
         case .noReply(quiet: true): "“\(name)” is on, no reply yet. \(PlatformStrings.noReplyQuietNote)"
         case .noReply(quiet: false): "“\(name)” is on, but the server has not answered."
         case let .failed(connection): "“\(name)” could not be started. It is saved and stays in the list. \(connection)"

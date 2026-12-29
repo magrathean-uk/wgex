@@ -92,6 +92,41 @@
             await TunnelListSupport.finish(model, runner)
         }
 
+        /// The system names the tunnel that is on, as the real client does; the fake's own scripts do not.
+        private func publish(_ fake: FakeTunnelBackend, _ id: UUID, _ generation: UInt64) {
+            var status = TunnelStatus.idle
+            status.phase = .active(Generation(rawValue: generation))
+            status.activeProfileID = id
+            fake.publish(status)
+        }
+
+        @Test(arguments: [false, true])
+        func `another tunnel that takes over ends the wait for the server`(afterNoReply: Bool) async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Cafe"])
+            let cafe = model.profiles[0].id
+            model.watch.replyTiming = (afterNoReply ? .milliseconds(50) : .seconds(60), .milliseconds(10))
+            try queueReview(model, name: "Office", connect: true)
+            try await TunnelListSupport.until { model.importOutcome?.awaitsReply == true }
+            let office = try #require(model.importOutcome?.profileID)
+            publish(fake, office, 5)
+            try await TunnelListSupport.until { model.status.activeProfileID == office }
+            if afterNoReply {
+                try await TunnelListSupport.until { model.importOutcome?.start == .noReply(quiet: false) }
+            }
+            // A handshake of Cafe is no answer to Office.
+            let peer = try PeerStatistics(
+                publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now, rxBytes: 92, txBytes: 148,
+                persistentKeepalive: nil,
+            )
+            publish(fake, cafe, 6)
+            try await TunnelListSupport.until { model.importOutcome?.start == .replaced(by: "Cafe") }
+            fake.setStatistics(TunnelStatistics(generation: 6, sampledAt: .now, interfaceName: nil, listenPort: nil, peers: [peer]))
+            try await TunnelListSupport.until { model.watch.replyWatch == nil }
+            #expect(model.importOutcome?.start == .replaced(by: "Cafe"))
+            #expect(model.importOutcome?.savedLine == "“Office” was saved.")
+            await TunnelListSupport.finish(model, runner)
+        }
+
         @Test
         func `a failed start keeps the saved profile and says what is connected`() async throws {
             let (model, fake, runner) = try await TunnelListSupport.rig([])

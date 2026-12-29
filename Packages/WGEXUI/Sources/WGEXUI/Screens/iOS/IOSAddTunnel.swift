@@ -190,6 +190,7 @@
                         switch outcome.start {
                         case .starting, .connecting: ProgressView()
                         case .started: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                        case .replaced: Image(systemName: "arrow.left.arrow.right").accessibilityHidden(true)
                         case .noReply: Image(systemName: "questionmark.circle").accessibilityHidden(true)
                         case .failed: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                         }
