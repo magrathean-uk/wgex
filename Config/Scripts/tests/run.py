@@ -621,6 +621,24 @@ def resolved_name(name):
     return str(real.relative_to(root)) if root in real.parents else None
 
 
+def symlink_steps(name):
+    """What a checkout needs besides ROOT/name itself to reach the file it resolves to: the repository-relative name of every
+    further symlink on the way, a linked directory included, then the name of that file. A symlink outside ROOT is listed by
+    its absolute path. ROOT/name must be an existing file that resolves inside ROOT."""
+    root = ROOT.resolve()
+    current, parts, steps = root, list(Path(name).parts), []
+    while parts:
+        part = parts.pop(0)
+        current = current.parent if part == ".." else current / part
+        if current.is_symlink():
+            steps.append(current)
+            parts = [*Path(os.readlink(current)).parts, *parts]  # an absolute target starts with "/", which replaces current
+            current = current.parent
+    steps.append(current)
+    names = [str(step.relative_to(root)) if root in step.parents else str(step) for step in steps]
+    return [step for step in dict.fromkeys(names) if step != name]
+
+
 def source_lines(script):
     """(line, files, reason) for every source / . command in the file ROOT/script, read from the ROOT copy.
 
@@ -761,10 +779,10 @@ def source_completeness(tracked, allowlist):
     The walk is every tracked shell script (a shell suffix or a shell shebang) plus, transitively, every tracked file those
     scripts source, whatever its suffix. problems (strings) lists: a source / . line that resolves to no file, or to a file
     that is not in tracked (untracked or git-ignored: present on this disk, absent from a clean checkout), or to a tracked
-    symlink whose target (resolved, symlinks followed) is not tracked or lies outside ROOT, and is not in
-    allowlist; an allowlist entry that matches no line; an allowlist reason under six words. walk is the set of names
-    walked and resolved the number of lines that resolved to tracked files. Each walked file is parsed once per call;
-    nothing is kept between calls.
+    symlink that needs an untracked file or symlink to resolve (symlink_steps: each link of a chain and the target) or
+    whose target lies outside ROOT, and is not in allowlist; an allowlist entry that matches no line; an allowlist reason
+    under six words. walk is the set of names walked and resolved the number of lines that resolved to tracked files. Each
+    walked file is parsed once per call; nothing is kept between calls.
     """
     walk = {name for name in tracked
             if (ROOT / name).is_file() and not (ROOT / name).is_symlink() and is_shell_script(ROOT / name)}
@@ -781,8 +799,8 @@ def source_completeness(tracked, allowlist):
     for name in sorted(walk):
         for line, files, reason in entries[name]:
             untracked = [file for file in files if file not in tracked]
-            links = [f"{file}, a symlink to {resolved_name(file)}" for file in files
-                     if file in tracked and resolved_name(file) not in tracked]
+            links = [f"{file}, a symlink to {step}" for file in files if file in tracked
+                     for step in symlink_steps(file) if step not in tracked]
             if files and not untracked and not links:
                 resolved += 1
             elif (name, line) in allowlist:
@@ -4793,6 +4811,33 @@ done
             self.assertEqual(source_lines("Tools/s/in-outside.sh")[0][1], [])
             self.assertEqual(source_lines("Tools/s/in-good.sh")[0][1], ["Tools/s/link-good.sh"])
             self.assertEqual(resolved, 1)
+
+    def test_every_link_between_a_sourced_symlink_and_its_target_must_be_tracked(self):
+        """Issue 640: a clean checkout needs every symlink on the way to the sourced file, a linked directory included. An
+        untracked or ignored link between a tracked link and a tracked target is refused by name; a fully tracked chain is
+        accepted."""
+        files = {".gitignore": "ignored-middle\n", "Tools/s/end": "E=1\n", "Tools/real/end": "R=1\n"}
+        links = {"Tools/s/untracked-link": "untracked-middle", "Tools/s/untracked-middle": "end",
+                 "Tools/s/ignored-link": "ignored-middle", "Tools/s/ignored-middle": "end",
+                 "Tools/s/directory-link": "../untracked-directory/end", "Tools/untracked-directory": "real",
+                 "Tools/s/late-link": "good-middle-1", "Tools/s/good-middle-1": "late-middle", "Tools/s/late-middle": "end",
+                 "Tools/s/good-link": "good-middle-2", "Tools/s/good-middle-2": "../good-directory/end",
+                 "Tools/good-directory": "real"}
+        missing = {"untracked": "Tools/s/untracked-middle", "ignored": "Tools/s/ignored-middle",
+                   "directory": "Tools/untracked-directory", "late": "Tools/s/late-middle"}
+        for case in (*missing, "good"):
+            files[f"Tools/s/in-{case}.sh"] = f'source "$(dirname "$0")/{case}-link"\n'
+        root = self.git_fixture("symlink-chains", files, [name for name in (*files, *links) if name not in missing.values()], links)
+        with self.under_root(root):
+            tracked = tracked_files()
+            self.assertEqual(tracked, {*files, *links} - set(missing.values()))
+            problems, _, resolved = source_completeness(tracked, {})
+            self.assertEqual(problems, [
+                f'Tools/s/in-{case}.sh: source "$(dirname "$0")/{case}-link": sources Tools/s/{case}-link, a symlink to '
+                f"{missing[case]}, which is untracked" for case in sorted(missing)])
+            self.assertEqual(resolved, 1)
+            # with the missing links tracked as well, the same tree has no problem
+            self.assertEqual(source_completeness(tracked | set(missing.values()), {})[::2], ([], 5))
 
     def test_every_tracked_shell_script_source_line_resolves_or_is_allowlisted(self):
         """M1-10t (M1-10s VERIFY F1, VERIFY-B LOW-2; fix pass 1): walk `git ls-files` for every shell script (a shell suffix or a
