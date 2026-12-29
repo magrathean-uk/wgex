@@ -33,7 +33,7 @@ Run Sparkle's `generate_appcast` (the tools of the pinned release) on the folder
 
 ## Supply chain
 
-`project.yml` declares Sparkle with the exact version in `Toolchain.lock [sparkle]`. `Config/Package.resolved` holds the reviewed revision; `just gen` installs it into the generated project and `Config/Scripts/verify-package-resolved.py` fails when the version, URL or revision differs, or when any other remote package appears. In `packages` it accepts only that line and one-line `path` entries for folders in `Packages/`; it refuses every other form, and then installs no pins.
+`project.yml` declares Sparkle with the exact version in `Toolchain.lock [sparkle]`. `Config/Package.resolved` holds the reviewed revision; `just gen` installs it into the generated project and `Config/Scripts/verify-package-resolved.py` fails when the version, URL or revision differs, or when any other remote package appears. In `packages` it accepts only that line and one-line `path` entries for folders in `Packages/`; it refuses every other form, and then installs no pins. The hosted test targets (`just test mac`, `ios` and `tv`) put it back into a kept project whose copy is missing or changed. Like the ordinary builds, they check it again after Xcode has run.
 
 To move Sparkle, change these together in one reviewed commit:
 
