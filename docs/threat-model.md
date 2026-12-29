@@ -43,7 +43,10 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 ### 3.2 NE provider
 - Only the containing app can message the provider; messages validated and bounded.
 - Secrets fetched by persistent reference at start; never written by the provider.
-- Settings verified before `active`; `allowFailover = false`; `excludedRoutes` only for the documented tvOS Allow LAN case.
+- Settings verified before `active`; `allowFailover = false`.
+- Traffic to an excluded route (`excludedRoutes`) leaves outside the tunnel. These routes have two separate sources:
+  - **The tunnel's own exclusions** (iPhone, iPad and Apple TV, [Tunnel exclusions](protection-semantics.md#tunnel-exclusions)): the listed addresses and ranges, and up to 8 addresses for each listed host name. A range that covers every address, the tunnel's own address, its DNS servers or a server written as an IP address is refused. For a server given by host name only that same name is refused: a range that holds the server's address is accepted. Names are looked up on the physical network, so a hostile network can choose which addresses go direct; an answer that is an address of the tunnel or its DNS servers is left out. On iPhone and iPad, Force all traffic, which the kill switch and Lockdown turn on, stops all of these: no name is looked up and no route is excluded. Port exclusions are not supported: they add no route, and the status says so.
+  - **Allow LAN** (Apple TV only): the fixed local network ranges, whether or not the tunnel has exclusions.
 - Memory governor.
 - Descriptor scan in Go.
 - Planned, not built: `MemoryExceptionDiagnostic` on iOS 27, and a packet-descriptor bridge as fallback for the scan.
