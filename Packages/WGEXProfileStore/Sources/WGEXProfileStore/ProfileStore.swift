@@ -39,13 +39,13 @@ public actor ProfileStore {
         self.container = container; self.migrations = migrations; hook = writeHook; self.admitsIncomplete = admitsIncomplete
     }
 
-    /// Loads each valid profile independently, recording unreadable identities for the quarantine report.
+    /// Loads each valid profile independently, recording unreadable identities for the quarantine report. No folder is an empty
+    /// store; a folder that cannot be looked up or read throws.
     public func list() throws -> [TunnelProfile] {
         let directory = container.appendingPathComponent("profiles", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        guard let names = try Self.ifPresent({ try FileManager.default.contentsOfDirectory(atPath: directory.path) }) else { return [] }
         reclaimInterruptedWrites(in: directory)
-        let ids = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
+        let ids = names.filter { $0.hasSuffix(".json") }.compactMap { UUID(uuidString: String($0.dropLast(5))) }
             .sorted { $0.uuidString < $1.uuidString }
         return ids.compactMap { id in
             do { return try load(id) }
@@ -172,15 +172,15 @@ public actor ProfileStore {
 
     /// Removes only the public document. Secret retirement is ordered separately by P2-09.
     public func delete(_ id: UUID) throws {
-        let url = profileURL(id)
-        guard FileManager.default.fileExists(atPath: url.path) else { throw ProfileStoreError.notFound }
-        try FileManager.default.removeItem(at: url)
+        guard try Self.ifPresent({ try FileManager.default.removeItem(at: profileURL(id)) }) != nil else {
+            throw ProfileStoreError.notFound
+        }
     }
 
     public func loadSettings() throws -> SettingsDocument {
         let url = container.appendingPathComponent("settings.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return SettingsDocument() }
-        let document = try JSONDecoder().decode(SettingsDocument.self, from: Data(contentsOf: url))
+        guard let data = try Self.ifPresent({ try Data(contentsOf: url) }) else { return SettingsDocument() }
+        let document = try JSONDecoder().decode(SettingsDocument.self, from: data)
         guard document.schemaVersion == SettingsDocument.currentSchemaVersion else {
             throw ProfileStoreError.unsupportedVersion(document.schemaVersion)
         }
@@ -191,8 +191,7 @@ public actor ProfileStore {
     /// by a newer version) is set aside and the defaults are returned, with `reset` true. A file that cannot be read still throws.
     public func loadSettingsOrSetAside() throws -> (settings: SettingsDocument, reset: Bool) {
         let url = container.appendingPathComponent("settings.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return (SettingsDocument(), false) }
-        let data = try Data(contentsOf: url)
+        guard let data = try Self.ifPresent({ try Data(contentsOf: url) }) else { return (SettingsDocument(), false) }
         if let document = try? JSONDecoder().decode(SettingsDocument.self, from: data),
            document.schemaVersion == SettingsDocument.currentSchemaVersion { return (document, false) }
         try Self.setAside(url)
@@ -213,8 +212,7 @@ public actor ProfileStore {
     }
 
     private func readDocument(_ url: URL) throws -> ProfileDocument {
-        guard FileManager.default.fileExists(atPath: url.path) else { throw ProfileStoreError.notFound }
-        let file = try FileHandle(forReadingFrom: url)
+        guard let file = try Self.ifPresent({ try FileHandle(forReadingFrom: url) }) else { throw ProfileStoreError.notFound }
         defer { try? file.close() }
         let data = try file.read(upToCount: Self.maximumProfileBytes + 1) ?? Data()
         guard data.count <= Self.maximumProfileBytes else { throw ProfileStoreError.invalidDocument }
@@ -222,6 +220,13 @@ public actor ProfileStore {
         do { decoded = try JSONDecoder().decode(ProfileDocument.self, from: data) }
         catch { throw ProfileStoreError.invalidDocument }
         return decoded
+    }
+
+    /// nil only when the system says that the file or folder is not there. Every other failure is thrown: a path that may not be
+    /// looked up right now says nothing about what is stored there, and `fileExists` answers false for both.
+    public static func ifPresent<Value>(_ access: () throws -> Value) throws -> Value? {
+        do { return try access() }
+        catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) { return nil }
     }
 
     private func profileURL(_ id: UUID) -> URL {
