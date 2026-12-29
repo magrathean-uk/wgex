@@ -8486,22 +8486,55 @@ class JobsCapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(self.recorded(), r"swift test -j 2 ")
 
+    # A command that compiles. The action may be a shell variable, as in the xcode function of test.sh.
+    CALL = re.compile(r"""(?<![\w./-])(swift|go|xcodebuild) (?:build(?:-for-testing)?|test(?:-without-building)?|archive|vet|run|"""
+                      r""""?\$\{?\w+\}?"?)(?![\w-])""")
+    JOB_FLAG = {"swift": "-j", "go": "-p", "xcodebuild": "-jobs"}
+
+    @classmethod
+    def uncapped(cls, text):
+        """The numbered lines with a compiler command whose own arguments, on that line, lack the job flag with WGEX_JOBS."""
+        found = []
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("#", "printf ")) or "echo " in stripped or "label=" in stripped:
+                continue
+            command = re.sub(r"""\b(step|skip) "[^"]*\"""", r"\1", line)  # the label of a lint step names its command
+            for call in cls.CALL.finditer(command):
+                cap = rf"""[^|;&]*?\s{cls.JOB_FLAG[call[1]]} "\$(?:WGEX_JOBS|\{{WGEX_JOBS:?-3\}})"(?=\s|$)"""
+                if not re.match(cap, command[call.end():]):
+                    found.append((number, stripped))
+        return found
+
     def test_every_compiler_call_site_names_the_knob(self):
-        """Static guard: a swift build/test, xcodebuild or go build/test/vet/run command in the recipes without WGEX_JOBS."""
-        call = re.compile(r"(?<![\w./-])(swift (?:build|test)|xcodebuild (?:build|build-for-testing|test|test-without-building)|"
-                          r"go (?:build|test|vet|run))\b(?!-)")
+        """Static guard: a swift, xcodebuild or go command in the recipes without its job argument."""
         files = [ROOT / "justfile", *sorted((ROOT / "Config/Scripts").glob("*.sh")), ROOT / "Engine/scripts/lib.sh",
                  ROOT / "Tools/lint/lint.sh", ROOT / "Tools/lint/run-selftests.sh", ROOT / "Tools/lint/check-package-deps.sh",
                  ROOT / "Tools/fuzz/run.sh", ROOT / "Tools/lab/tests/run.sh", ROOT / "Tools/lab/tart/build.sh"]
-        missing = []
-        for path in files:
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                stripped = line.strip()
-                if stripped.startswith("#") or "echo " in stripped or "WGEX_JOBS" in line or "label=" in stripped:
-                    continue
-                if call.search(line) and not re.search(r"""["'].*(swift|go|xcodebuild) (build|test|vet).*["']\s*>?&?$""", line):
-                    missing.append(f"{path.relative_to(ROOT)}:{number}: {stripped[:100]}")
+        missing = [f"{path.relative_to(ROOT)}:{number}: {line[:100]}"
+                   for path in files for number, line in self.uncapped(path.read_text())]
         self.assertEqual(missing, [])
+
+    def test_the_guard_sees_a_command_that_lost_its_job_argument(self):
+        cap, workers = ' -jobs "$WGEX_JOBS"', ' -parallel-testing-worker-count "$WGEX_JOBS"'
+        for command in ('xcodebuild build', 'xcodebuild archive', 'xcodebuild "$action"', 'xcodebuild "${action}"',
+                        'xcodebuild $action'):
+            with self.subTest(command=command):
+                self.assertEqual(self.uncapped(f"  {command}{cap}{workers} -scheme X \\"), [])
+                for rest in ("", workers, " -jobs 8", f" | tee{cap}"):
+                    self.assertEqual(len(self.uncapped(f"  {command}{rest} -scheme X \\")), 1, rest)
+        for query in ("xcodebuild -version", 'xcodebuild -create-xcframework "$@" -output "$xcf"'):
+            self.assertEqual(self.uncapped(query), [])
+
+    def test_the_guard_covers_the_hosted_and_archive_commands(self):
+        cap = ' -jobs "$WGEX_JOBS"'
+        for script, command in (("test.sh", 'xcodebuild "$action"'), ("build.sh", "xcodebuild archive")):
+            with self.subTest(script=script):
+                text = (ROOT / "Config/Scripts" / script).read_text()
+                self.assertEqual(text.count(command + cap), 1)
+                found = self.uncapped(text.replace(command + cap, command))
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0][1].startswith(command), found)
 
 
 class PackageResolvedTests(unittest.TestCase):
