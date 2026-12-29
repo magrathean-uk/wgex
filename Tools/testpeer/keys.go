@@ -82,11 +82,14 @@ func readKeyField(path, field string) (Key, error) {
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
 			continue
 		}
-		if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), field) {
-			return parseKey(v)
-		}
-		if strings.Contains(line, " = ") {
-			continue // some other wg-quick field
+		if k, v, ok := strings.Cut(line, "="); ok {
+			if strings.EqualFold(strings.TrimSpace(k), field) {
+				return parseKey(v)
+			}
+			// A bare key has "=" only as its last character, so text after one makes this another wg-quick field.
+			if strings.Trim(v, "= \t") != "" {
+				continue
+			}
 		}
 		return parseKey(line)
 	}
