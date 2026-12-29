@@ -2220,19 +2220,20 @@ class ToolingTests(unittest.TestCase):
             self.assertNotIn("WGEX_DOCS", plain.stdout + plain.stderr)
         self.assertNotIn("WGEX_DOCS", (ROOT / "Tools/lint/lint.sh").read_text())
 
-    PYTHON3_PROBE = re.compile(r"(?:command\s+-v|type(?:\s+-\w+)?|which(?:\s+-\w+)?)\s+python3\b")
-    PYTHON3_CALL = re.compile(r"(?:^|[\s|&;(`\"'/])python3(?=\s|$)(?P<rest>.{0,3})")
+    PYTHON3_PROBE = re.compile(r"(?:command\s+-v|type(?:\s+-\w+)?|which(?:\s+-\w+)?)\s+python3$")
+    PYTHON3_CALL = re.compile(r"(?:^|[\s|&;(`\"'/])python3(?=\s|$)(?=(?P<rest>.{0,3}))")
 
     @classmethod
     def python3_calls(cls, line):
         """(calls, calls without -I) on one script line: bare, absolute-path (/usr/bin/python3) and `command python3` calls
-        count; only `command -v`, `type` and `which` presence probes and comments do not (M1-10x fix 1, VERIFY-B L3)."""
+        count; only `command -v`, `type` and `which` presence probes and comments do not (M1-10x fix 1, VERIFY-B L3). A probe
+        excuses only its own operand, not a later call on the same line."""
         text = re.sub(r"^\s*brew_tool \S+ \S+ ", "", line)  # doctor: key and command names, then the call
         if text.lstrip().startswith("#"):
             return 0, 0
         calls = bad = 0
         for found in cls.PYTHON3_CALL.finditer(text):
-            if cls.PYTHON3_PROBE.search(text[:found.end()]):
+            if cls.PYTHON3_PROBE.search(text[:found.start("rest")]):
                 continue
             calls += 1
             bad += not found.group("rest").startswith(" -I")
@@ -2249,6 +2250,12 @@ class ToolingTests(unittest.TestCase):
             self.assertEqual(self.python3_calls(line), (1, 0), line)
         for line in ('command -v python3 >/dev/null', 'type python3', 'type -P python3', 'which python3', '# python3 -c 1', ''):
             self.assertEqual(self.python3_calls(line), (0, 0), line)
+        # a probe does not hide a later call on its line, however short the separator
+        for line in ('command -v python3 >/dev/null && python3 example.py', 'which python3 && /usr/bin/python3 example.py',
+                     'type python3 ; python3 example.py', 'type python3 |python3 example.py'):
+            self.assertEqual(self.python3_calls(line), (1, 1), line)
+        for line in ('type python3 && python3 -I example.py', 'which python3 && /usr/bin/python3 -I example.py'):
+            self.assertEqual(self.python3_calls(line), (1, 0), line)
 
     def test_every_python3_call_in_the_gate_scripts_isolates_the_interpreter(self):
         """M1-10x item 4 (M1-10w VERIFY-B L2): no PYTHONPATH, PYTHONHOME or user site can inject code into a gate script's
