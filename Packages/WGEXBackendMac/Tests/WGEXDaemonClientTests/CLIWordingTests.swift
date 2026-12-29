@@ -22,7 +22,7 @@ private struct CLIWordingTests {
         let (service, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.started(Generation(rawValue: 1)), for: .startIntent)
-        let cli = WGEXCLICore(client: client, service: WordingService())
+        let cli = WGEXCLICore(client: client, service: WordingService(), catalog: .empty)
         let text = await cli.run(["up", service.id.uuidString])
         #expect(text.exitCode == 0)
         #expect(text.output.hasPrefix("start requested"))
@@ -37,7 +37,7 @@ private struct CLIWordingTests {
     @Test
     func `usage explains exit codes 12 and 18 with a next step and keeps its code and JSON`() async {
         let (_, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: WordingService())
+        let cli = WGEXCLICore(client: client, service: WordingService(), catalog: .empty)
         let usage = await cli.run([])
         #expect(usage.exitCode == 2)
         let lines = usage.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -59,7 +59,7 @@ private struct CLIWordingTests {
         var status = TunnelStatus.idle
         status.cutover = .armed(deadline: Date(timeIntervalSince1970: 1_700_000_600))
         await service.setStatus(status)
-        let result = await WGEXCLICore(client: client, service: WordingService()).run(["status"])
+        let result = await WGEXCLICore(client: client, service: WordingService(), catalog: .empty).run(["status"])
         #expect(result.output.contains("confirm by 2023-11-14T22:23:20Z (awake time; sleep pauses the timer)"))
         await client.disconnect()
     }

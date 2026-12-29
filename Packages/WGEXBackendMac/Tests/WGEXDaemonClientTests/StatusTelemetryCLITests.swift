@@ -89,7 +89,7 @@ private func telemetryFixture(
         },
     )
     let client = DaemonClient(transport: RecordingClientTransport(dispatcher), clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
-    return (service, WGEXCLICore(client: client, service: TelemetryCLIServiceState()), client)
+    return (service, WGEXCLICore(client: client, service: TelemetryCLIServiceState(), catalog: .empty), client)
 }
 
 /// M03-T01: `wgex status --json` telemetry and `wgex boot-intent`.

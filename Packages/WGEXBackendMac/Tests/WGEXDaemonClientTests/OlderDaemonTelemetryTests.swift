@@ -62,7 +62,7 @@ private struct OlderDaemonTelemetryTests {
         )
         let transport = PreTelemetryTransport(dispatcher)
         let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10)
-        return (transport, client, WGEXCLICore(client: client, service: OlderDaemonService()))
+        return (transport, client, WGEXCLICore(client: client, service: OlderDaemonService(), catalog: .empty))
     }
 
     private func json(_ result: CLIResult) throws -> [String: Any] {

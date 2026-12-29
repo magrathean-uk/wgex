@@ -21,7 +21,7 @@ private func statusRig(uninstall: UninstallProgress?) async -> (WGEXCLICore, Dae
     var telemetry = StatusTelemetry(status: .idle)
     telemetry.uninstall = uninstall
     await transport.override(.statusTelemetry(telemetry), for: .status)
-    return (WGEXCLICore(client: client, service: StatusCLIService()), client)
+    return (WGEXCLICore(client: client, service: StatusCLIService(), catalog: .empty), client)
 }
 
 private func jsonFields(_ result: CLIResult) throws -> [String: Any] {
@@ -127,7 +127,7 @@ private struct StatusExclusionCLITests {
         status.localNetworkOverlaps = ["192.168.1.0/24"]
         status.resolvedExclusions = [ExclusionResolution(name: "printer.example", addresses: ["198.51.100.7"], source: .tunnel)]
         await transport.override(.statusTelemetry(StatusTelemetry(status: status)), for: .status)
-        let cli = WGEXCLICore(client: client, service: StatusCLIService())
+        let cli = WGEXCLICore(client: client, service: StatusCLIService(), catalog: .empty)
         let fields = await cli.run(["status", "--json"])
         #expect(try jsonFields(fields)["localNetworkOverlaps"] as? [String] == ["192.168.1.0/24"])
         let exclusions = try #require(jsonFields(fields)["exclusions"] as? [String: Any])

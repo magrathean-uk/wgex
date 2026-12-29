@@ -10,7 +10,7 @@ private struct Guest5CLITests {
     func `D9 no app cutover refusal tells the owner to keep WGEX open without connecting`() async throws {
         let (service, _, _, client) = clientFixture()
         _ = try await client.connect()
-        let result = await WGEXCLICore(client: client, service: Guest5CLIService()).run([
+        let result = await WGEXCLICore(client: client, service: Guest5CLIService(), catalog: .empty).run([
             "cutover",
             "start",
             service.id.uuidString,
@@ -29,7 +29,7 @@ private struct Guest5CLITests {
         var status = TunnelStatus.idle
         status.protection = .unknown; status.protectionNote = ProtectionNote(rawValue: 2)
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: Guest5CLIService())
+        let cli = WGEXCLICore(client: client, service: Guest5CLIService(), catalog: .empty)
         #expect(await cli.run(["status"]).output.contains("dnsUnverified"))
         #expect(await cli.run(["status", "--json"]).output.contains("dnsUnverified"))
         await client.disconnect()

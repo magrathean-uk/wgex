@@ -33,7 +33,7 @@ private struct Guest5AppCallbackTests {
         let arguments = cutover
             ? ["cutover", "start", profile.id.uuidString, "--confirm-within", "2m"]
             : ["up", profile.id.uuidString]
-        let result = await WGEXCLICore(client: cli, service: CallbackCLIService()).run(arguments)
+        let result = await WGEXCLICore(client: cli, service: CallbackCLIService(), catalog: .empty).run(arguments)
         #expect(result.exitCode == 0)
         #expect(await service.active == profile.id)
         #expect(await service.secretStarts == 1)

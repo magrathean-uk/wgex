@@ -30,7 +30,7 @@ private struct CutoverCLITests {
         await service.setStatus(status)
         _ = try await client.connect()
         await transport.override(.started(Generation(rawValue: 1)), for: .startCutover)
-        let cli = WGEXCLICore(client: client, service: CutoverCLIService())
+        let cli = WGEXCLICore(client: client, service: CutoverCLIService(), catalog: .empty)
         let result = await cli.run(["cutover", "start", service.id.uuidString, "--confirm-within", "10m"])
         #expect(result.exitCode == 0)
         #expect(await transport.requests.contains(.startCutover(profileID: service.id, confirmWithin: 600, hasSecrets: false)))
@@ -44,7 +44,7 @@ private struct CutoverCLITests {
     @Test(arguments: ["59s", "61m", "0m", "-1m", "999999999999999999999h", "10", "1.5m"])
     func `bad cutover windows never send a mutation`(_ window: String) async {
         let (_, _, transport, client) = clientFixture()
-        let result = await WGEXCLICore(client: client, service: CutoverCLIService()).run([
+        let result = await WGEXCLICore(client: client, service: CutoverCLIService(), catalog: .empty).run([
             "cutover", "start", UUID().uuidString, "--confirm-within", window,
         ])
         #expect(result.exitCode == 2)
@@ -58,7 +58,7 @@ private struct CutoverCLITests {
         var status = TunnelStatus.idle
         status.cutover = .rolledBack(reason: .timeout)
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: CutoverCLIService())
+        let cli = WGEXCLICore(client: client, service: CutoverCLIService(), catalog: .empty)
         for command in ["confirm", "abort", "status"] {
             #expect(await cli.run(["cutover", command, "--json"]).exitCode == 0)
             let text = await cli.run(["cutover", command])
@@ -79,7 +79,8 @@ private struct CutoverCLITests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(error), for: .abortCutover)
-        let result = await WGEXCLICore(client: client, service: CutoverCLIService()).run(["cutover", "abort"] + (json ? ["--json"] : []))
+        let cli = WGEXCLICore(client: client, service: CutoverCLIService(), catalog: .empty)
+        let result = await cli.run(["cutover", "abort"] + (json ? ["--json"] : []))
         #expect(result.exitCode == (error == .disconnected ? 1 : 12))
         if json {
             let fields = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
@@ -97,7 +98,7 @@ private struct CutoverCLITests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(error), for: .confirmCutover)
-        let result = await WGEXCLICore(client: client, service: CutoverCLIService()).run(["cutover", "confirm"])
+        let result = await WGEXCLICore(client: client, service: CutoverCLIService(), catalog: .empty).run(["cutover", "confirm"])
         #expect(result.exitCode == (error == .busy ? 13 : 8))
         await client.disconnect()
     }

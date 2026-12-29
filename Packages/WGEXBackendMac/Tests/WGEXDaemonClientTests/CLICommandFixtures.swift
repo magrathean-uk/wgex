@@ -16,6 +16,12 @@ internal struct CLIService: ServiceControlling {
     internal func openApproval() {}
 }
 
+internal extension CLITunnelCatalog {
+    /// For a command that needs no saved tunnel. The default catalog is the app's own store, so it would read the profiles of
+    /// whoever runs the tests.
+    static let empty = CLITunnelCatalog { CLITunnelReading(tunnels: []) }
+}
+
 /// Synthetic keys only: patterned bytes, never a real key.
 internal enum Sample {
     internal static func key(_ seed: Int) -> String {

@@ -22,7 +22,7 @@ private struct Guest6StopCLITests {
         let (service, _, _, client) = clientFixture()
         await service.setStatus(Self.failedStart(service.id))
         await service.configureStop(status: .idle, error: nil)
-        let cli = WGEXCLICore(client: client, service: Guest6StopCLIService())
+        let cli = WGEXCLICore(client: client, service: Guest6StopCLIService(), catalog: .empty)
         let result = await cli.run(["down", service.id.uuidString] + (json ? ["--json"] : []))
         #expect(result.exitCode == 0)
         if json {
@@ -40,7 +40,8 @@ private struct Guest6StopCLITests {
         var stuck = Self.failedStart(service.id)
         stuck.activeProfileID = nil; stuck.policyEnforcing = false; stuck.recoveryFailureReason = .reconciliationFailed
         await service.configureStop(status: stuck, error: .tunnel(.backendUnavailable))
-        let result = await WGEXCLICore(client: client, service: Guest6StopCLIService()).run(["down", service.id.uuidString])
+        let cli = WGEXCLICore(client: client, service: Guest6StopCLIService(), catalog: .empty)
+        let result = await cli.run(["down", service.id.uuidString])
         #expect(result.exitCode == 18)
         #expect(result.output.hasPrefix("stop accepted: failed (unknown)\n"))
         await client.disconnect()
