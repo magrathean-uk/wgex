@@ -299,7 +299,7 @@ extension TunnelController {
 
     /// The address a server just answered at is tried first next time.
     private func recordLastGood(_ peer: PublicKey, generation: Generation) {
-        guard let endpoint = selectedEndpoints[peer], let host = rotation.hosts[peer], (try? IPAddressRange(host)) == nil else { return }
+        guard let host = rotation.hosts[peer], (try? IPAddressRange(host)) == nil, let endpoint = selectedEndpoint(of: peer) else { return }
         try? journal.mutate(generation: generation) { document in
             document.lastGoodAddresses[host] = Array(([endpoint.host] + (document.lastGoodAddresses[host] ?? [])
                     .filter { $0 != endpoint.host }).prefix(32))
