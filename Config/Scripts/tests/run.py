@@ -8717,6 +8717,48 @@ class PackageResolvedTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 self.assertTrue(verifier.check(self.tree(directory, **arguments)), name)
 
+    def test_every_spelling_of_another_package_fails_and_installs_no_pins(self):
+        verifier = self.verifier()
+        for name, extra in (
+                ("branch", '  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("range", '  Other: { url: "https://example.invalid/pkg", from: 1.0.0 }\n'),
+                ("unquoted URL", "  Other: { url: https://example.invalid/pkg, exactVersion: 1.0.0 }\n"),
+                ("quoted name", '  "Other": { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("GitHub shorthand", "  Other: { github: example/pkg, from: 1.0.0 }\n"),
+                ("block form", '  Other:\n    url: "https://example.invalid/pkg"\n    from: 1.0.0\n'),
+                ("local path with a URL", '  Other: { path: Packages/Other, url: "https://example.invalid/pkg" }\n'),
+                ("local path outside Packages", "  Other: { path: ../Other }\n"),
+                ("line break inside a comment", '  # note\u2028  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("second Sparkle", '  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", branch: main }\n'),
+                ("second section", 'packages:\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("inline section", 'packages: { Other: { url: "https://example.invalid/pkg", branch: main } }\n'),
+                ("quoted section", '"packages":\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("include", "include: other.yml\n"),
+                ("other local packages", "localPackages: [../Other]\n")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = self.tree(directory, extra=extra)
+                installed = root / "installed.resolved"
+                self.assertTrue(verifier.check(root), name)
+                self.assertTrue(verifier.check(root, installed, install=True), name)
+                self.assertFalse(installed.exists(), name)
+
+    def test_an_indented_specification_cannot_hide_its_packages_behind_a_quoted_text(self):
+        verifier = self.verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.tree(directory)
+            approved = (root / "project.yml").read_text().splitlines()[-1]
+            # To YAML the column-0 section is part of the text of `name`; the real section is the indented one.
+            (root / "project.yml").write_text(
+                f"# note\n  name: 'x\npackages:\n{approved} #\noptions: #'\n  packages:\n"
+                '    Other: { url: "https://example.invalid/pkg", branch: main }\n')
+            self.assertTrue(verifier.check(root))
+
+    def test_comments_and_other_sections_do_not_count_as_packages(self):
+        extra = '  # Other: { url: "https://example.invalid/pkg", branch: main }\n\n  Local: { path: Packages/Local } # a note\n' \
+                "settings:\n  base: { URL: x }\n"
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(self.verifier().check(self.tree(directory, extra=extra)), [])
+
     def test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it(self):
         verifier = self.verifier()
         with tempfile.TemporaryDirectory() as directory:
