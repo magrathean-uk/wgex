@@ -397,7 +397,7 @@ license; see Vendor/WireGuardKit/COPYING.
 
 ## Go engine test support (not distributed)
 
-These vendored modules are reached only with `-tags wgextest`. They are linked into `WGEXEngineTest.xcframework` and developer tests, never into production archives. Licence texts below come from the vendored tree.
+Two routes reach these vendored modules: the ordinary tests of `Engine/go/engine`, which need no build tag, and the test support built with `-tags wgextest`. They are linked into `WGEXEngineTest.xcframework` and developer tests, never into production archives. Licence texts below come from the vendored tree.
 
 ### github.com/google/btree
 

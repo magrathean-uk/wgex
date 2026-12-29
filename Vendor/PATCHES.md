@@ -86,10 +86,10 @@ licence here must agree with it.
 
 | Go module | Version | Licence | Reach |
 |---|---|---|---|
-| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | `-tags wgextest` only |
-| `golang.org/x/exp` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | `-tags wgextest` only |
-| `golang.org/x/time` | `v0.16.0` | BSD-3-Clause | `-tags wgextest` only |
-| `gvisor.dev/gvisor` | `v0.0.0-20261207201845-820ace4e285a` | Apache-2.0 (the licence file also carries an MIT grant and, for some files, a BSD-3-Clause one, both reproduced with it) | `-tags wgextest` only |
+| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | engine tests, and test support built with `-tags wgextest` |
+| `golang.org/x/exp` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | engine tests, and test support built with `-tags wgextest` |
+| `golang.org/x/time` | `v0.16.0` | BSD-3-Clause | engine tests, and test support built with `-tags wgextest` |
+| `gvisor.dev/gvisor` | `v0.0.0-20261207201845-820ace4e285a` | Apache-2.0 (the licence file also carries an MIT grant and, for some files, a BSD-3-Clause one, both reproduced with it) | engine tests, and test support built with `-tags wgextest` |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | MIT | Windows builds only, never built by WGEX |
 
 ## Explicitly excluded (never vendor)

@@ -45,7 +45,7 @@ LEDGER = VENDOR / "PATCHES.md"
 OWN_MODULE_PREFIX = "github.com/magrathean-uk/wgex"
 GO_TEMPLATE = "{{range .}}{{.Name}}\t{{.Version}}\t{{.LicenseName}}\t{{.LicenseURL}}\n{{end}}"
 
-# Default go-licenses reports omit these build-tag-only dependencies.
+# go-licenses reads the default build without tests, so its reports omit these test-only dependencies.
 TEST_MODULES = {
     "gvisor.dev/gvisor": ("Apache-2.0", "0fbab5c58efbdf6d31e8085214f2dd821659c03d73cff3ed2b08e98826ea1cd9"),
     "github.com/google/btree": ("Apache-2.0", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
@@ -464,11 +464,12 @@ def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> s
 
 
 def engine_test_section() -> str:
-    """Explicit notices for wgextest-only modules omitted by go-licenses' default build."""
+    """Explicit notices for test-only modules, which go-licenses omits because it reads the default build without tests."""
     module_dir = ROOT / "Engine/go"
     versions = dict(vendored_versions(module_dir))
     out = ["## Go engine test support (not distributed)\n",
-           "These vendored modules are reached only with `-tags wgextest`. They are linked "
+           "Two routes reach these vendored modules: the ordinary tests of `Engine/go/engine`, which need no build tag, "
+           "and the test support built with `-tags wgextest`. They are linked "
            "into `WGEXEngineTest.xcframework` and developer tests, never into production archives. "
            "Licence texts below come from the vendored tree.\n"]
     for module, (licence, digest) in sorted(TEST_MODULES.items()):

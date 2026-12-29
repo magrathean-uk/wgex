@@ -1256,6 +1256,29 @@ class ToolingTests(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(expected, problems[0])
 
+    def test_ledger_and_notices_name_both_routes_to_the_test_modules(self):
+        """The ordinary engine tests and the tagged test support each reach every test-only module; the shipped bridge reaches none."""
+        notices = self.module("Tools/lint/notices.py")
+        module_dir = ROOT / "Engine/go"
+        env = notices.go_env(module_dir) | {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1"}
+        modules = set(notices.TEST_MODULES)
+        for arguments, expected in ((["-test", "./engine"], modules), (["-tags", "wgextest", "./bridge"], modules), (["./bridge"], set())):
+            with self.subTest(arguments=arguments):
+                listed = subprocess.run(["go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", *arguments], cwd=module_dir, env=env,
+                                        capture_output=True, text=True, timeout=120)
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                found = set(listed.stdout.split())
+                self.assertIn("golang.zx2c4.com/wireguard", found)
+                self.assertEqual(found & modules, expected)
+        reach = dict(re.findall(r"^\| `([^`]+)` \| `v[^`]+` \| [^|]+ \| ([^|]+) \|$", notices.LEDGER.read_text(), re.M))
+        self.assertLessEqual(modules, set(reach))
+        for module in modules:
+            with self.subTest(module=module):
+                self.assertEqual(reach[module], "engine tests, and test support built with `-tags wgextest`")
+        preface = notices.engine_test_section().partition("\n### ")[0]
+        self.assertIn("the ordinary tests of `Engine/go/engine`, which need no build tag, and the test support built with `-tags wgextest`", preface)
+        self.assertIn(preface, (ROOT / "THIRD_PARTY_NOTICES.md").read_text())
+
     def test_vendor_ledger_refuses_wrong_pins_and_copied_files(self):
         """Upstream files are only linked, so the offline check holds each link to the pins and Vendor/ to licences and notices."""
         notices = self.module("Tools/lint/notices.py")
