@@ -207,21 +207,6 @@ internal extension WGEXCLICore {
         )
     }
 
-    /// The tunnel an export names, as the saved list has it.
-    private func savedTunnel(_ argument: String, json: Bool) -> Result<TunnelProfile, CLIResult> {
-        switch tunnelID(argument, json: json) {
-        case let .failure(result): return .failure(result)
-        case let .success(id):
-            guard let profile = (try? catalog.read())?.tunnels.first(where: { $0.id == id }) else {
-                return .failure(render(
-                    ["error": "tunnelNotFound", "id": id.uuidString], json: json,
-                    text: "tunnelNotFound: no saved tunnel has that UUID; run wgex list\n", code: TunnelExit.notFound,
-                ))
-            }
-            return .success(profile)
-        }
-    }
-
     /// The flags of `wgex export`; nil for anything it does not know.
     private struct ExportOptions {
         var all = false, stdout = false, withKeys = false

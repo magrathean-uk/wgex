@@ -109,6 +109,23 @@ private struct CLITunnelCommandTests {
         await client.disconnect()
     }
 
+    @Test(arguments: [["export", "Home"], ["killswitch", "Home", "off"]])
+    func `a named export or unchanged kill switch resolves and loads from one reading`(_ arguments: [String]) async throws {
+        let (_, _, _, client) = clientFixture()
+        let first = try Sample.tunnel("Home"), renamed = try Sample.tunnel("Work", id: first.id)
+        let other = try Sample.tunnel("Home")
+        let reads = Mutex(0)
+        let catalog = CLITunnelCatalog {
+            let count = reads.withLock { $0 += 1; return $0 }
+            return CLITunnelReading(tunnels: count == 1 ? [first] : [renamed, other])
+        }
+        let result = await cli(client: client, catalog: catalog).run(arguments + ["--json"])
+        #expect(result.exitCode == 0)
+        #expect(result.output.contains(first.id.uuidString))
+        #expect(reads.withLock { $0 } == 1)
+        await client.disconnect()
+    }
+
     // MARK: the store is only read
 
     @Test
