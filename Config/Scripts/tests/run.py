@@ -1307,6 +1307,23 @@ class ToolingTests(unittest.TestCase):
             for origin in notices.parse_origins():
                 self.assertIn(f"### {origin}\n", section)
 
+    def test_wireguard_go_notice_carries_the_copyright_of_the_apple_sources(self):
+        """The licence file of WireGuard Go names no copyright holder; the notices add what the linked sources say."""
+        notices = self.module("Tools/lint/notices.py")
+        module = "golang.zx2c4.com/wireguard"
+        found = notices.apple_copyrights(module)
+        self.assertEqual(len(found), 1, found)
+        section = (ROOT / "THIRD_PARTY_NOTICES.md").read_text().partition("\n## Go modules (distributed)\n")[2]
+        block = section.partition(f"\n#### {module}\n")[2].partition("\n#### ")[0]
+        self.assertIn(f"`{found.pop()}`\n\n```text\nPermission is hereby granted", block)
+        notices.check_go_copyrights()
+        with patch.object(notices, "GO_COPYRIGHTS", {module: "Copyright (C) 2017-2024 WireGuard LLC. All Rights Reserved."}):
+            with self.assertRaisesRegex(notices.LedgerError, "differ from GO_COPYRIGHTS.*2017-2025"):
+                notices.check_go_copyrights()
+        self.assertEqual(notices.go_copyright("example.invalid/new", "Copyright 2009 The Go Authors.\n"), [])
+        with self.assertRaisesRegex(notices.LedgerError, "example.invalid/new has no copyright notice"):
+            notices.go_copyright("example.invalid/new", "Permission is hereby granted, free of charge\n")
+
     def test_every_app_with_an_engine_extension_bundles_the_notices(self):
         """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""
         targets = dict(re.findall(r"^  (WGEX[\w-]*):\n((?:    .*\n|\n)+)", (ROOT / "project.yml").read_text(), re.M))

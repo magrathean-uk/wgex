@@ -21,6 +21,8 @@ Sources:
     (test-only, listed separately as not distributed). If the module is absent
     or go-licenses fails, a clearly marked placeholder section is emitted and
     the exit status stays 0.
+  * GO_COPYRIGHTS, for a distributed Go module whose licence file has no copyright notice, compared with the module's
+    source files in the Apple builds.
 
 Standard library only. The output is deterministic (no timestamps).
 """
@@ -72,6 +74,16 @@ LICENCE_DIR = ROOT / "Config" / "Licences"
 # golang.org/x/* licence files; the digest below is the Go distribution's LICENSE.
 GO_STDLIB_DIGEST = "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
 GO_STDLIB_SOURCE = "Engine/go/vendor/golang.org/x/sys/LICENSE"
+
+# The copyright notice of a distributed module whose licence file has none, as the headers of the source files in the Apple
+# builds give it. The generator compares it with those files (check_go_copyrights).
+GO_COPYRIGHTS = {
+    "golang.zx2c4.com/wireguard": "Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.",
+}
+COPYRIGHT_LINE = re.compile(r"(?m)^[ \t/*#]*(Copyright\b.*\b(?:19|20)\d\d\b.*?)[ \t*/]*$")
+# The package and the targets of the shipped archives (Engine/scripts/lib.sh); the tvOS slices use GOOS=ios too.
+APPLE_PACKAGE = "./bridge"
+APPLE_SYSTEMS = ("darwin", "ios")
 
 # Vendored modules compiled only for Windows targets (never linked into a shipped product).
 WINDOWS_MODULES = {
@@ -403,6 +415,44 @@ def swift_section(resolved: Path = RESOLVED) -> str:
     return "\n".join(out)
 
 
+def go_copyright(module: str, licence_text: str) -> list[str]:
+    """The line that adds a distributed module's copyright notice when its licence file has none."""
+    if COPYRIGHT_LINE.search(licence_text):
+        return []
+    if module not in GO_COPYRIGHTS:
+        raise LedgerError(f"licence file of distributed Go module {module} has no copyright notice; add the one in its source headers to GO_COPYRIGHTS")
+    return [f"- Copyright notice in the module's source files (the licence file has none): `{GO_COPYRIGHTS[module]}`"]
+
+
+def apple_copyrights(module: str) -> set[str]:
+    """Every copyright notice in the files of a module that the macOS, iOS and tvOS engine archives compile."""
+    module_dir = ROOT / "Engine/go"
+    template = ("{{if .Module}}{{if eq .Module.Path \"" + module + "\"}}{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}\n{{end}}"
+                "{{range .CgoFiles}}{{$d}}/{{.}}\n{{end}}{{range .CFiles}}{{$d}}/{{.}}\n{{end}}"
+                "{{range .HFiles}}{{$d}}/{{.}}\n{{end}}{{range .SFiles}}{{$d}}/{{.}}\n{{end}}{{end}}{{end}}")
+    files: set[str] = set()
+    for system in APPLE_SYSTEMS:
+        env = go_env(module_dir) | {"GOOS": system, "GOARCH": "arm64", "CGO_ENABLED": "1"}
+        try:
+            proc = subprocess.run(["go", "list", "-deps", "-f", template, APPLE_PACKAGE], cwd=module_dir, env=env,
+                                  capture_output=True, text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise LedgerError(f"go list could not run: {type(exc).__name__}") from exc
+        found = set(proc.stdout.split("\n")) - {""}
+        if proc.returncode != 0 or not found:
+            raise LedgerError(f"go list names no {system} source file of {module}")
+        files |= found
+    return {notice for name in files for notice in COPYRIGHT_LINE.findall(Path(name).read_text(encoding="utf-8"))}
+
+
+def check_go_copyrights() -> None:
+    """Hold GO_COPYRIGHTS to the sources in the Apple builds: no other notice may be there, and none may be out of date."""
+    for module, notice in GO_COPYRIGHTS.items():
+        found = apple_copyrights(module)
+        if found != {notice}:
+            raise LedgerError(f"copyright notices in the Apple sources of {module} differ from GO_COPYRIGHTS: {sorted(found)}")
+
+
 def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
     """Full licence text of each distributed Go module, plus the Go standard library."""
     out = ["### Licence texts\n"]
@@ -414,8 +464,9 @@ def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
         path = ROOT / url
         if not path.is_file():
             raise LedgerError(f"licence file for distributed Go module {name} not found: {url}")
-        out += [f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`\n",
-                "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+        text = path.read_text(encoding="utf-8").rstrip("\n")
+        out += [f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`",
+                *go_copyright(name, text), "", "```text\n" + text + "\n```\n"]
     std = ROOT / GO_STDLIB_SOURCE
     if sha256(std) != GO_STDLIB_DIGEST:
         raise LedgerError("Go standard library licence digest changed; review before updating it")
@@ -433,6 +484,7 @@ def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> s
     else:
         out.append(go_table(rows))
         if texts:
+            check_go_copyrights()
             out.append(go_texts(rows))
         if any(r[2] == "Unknown" for r in rows):
             out.append("> **Warning:** at least one package above has an unidentified licence; resolve before release.\n")

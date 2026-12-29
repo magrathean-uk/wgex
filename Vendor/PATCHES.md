@@ -79,6 +79,13 @@ licence copied unchanged into `Config/Licences/`. The
 pin bumps add a line to the history below after the pin-bump checklist in
 `Engine/README.md`.
 
+The licence file of `golang.zx2c4.com/wireguard` has no copyright notice, but the
+headers of its source files do. The notices therefore give that line above the
+licence text, which stays unchanged. It is separate from the `wireguard-apple`
+notice, which covers other files and years. `GO_COPYRIGHTS` in `notices.py` holds
+the line, and regenerating the notices fails unless it is the only copyright notice
+in the module's files that the macOS, iOS and tvOS engine archives compile.
+
 The Go modules below are reached only through test builds, or only on
 Windows, and are not in the go-licenses report of the shipped engine.
 `THIRD_PARTY_NOTICES.md` reproduces each licence text in full; the version and
@@ -112,6 +119,7 @@ licence here must agree with it.
 | 2026-12-26 | Go modules in `Engine/go` (with its vendored copy) and `Tools/testpeer`: `golang.org/x/crypto` to `v0.62.0`, `golang.org/x/time` to `v0.16.0` and `gvisor.dev/gvisor` to `v0.0.0-20261207201845-820ace4e285a` on its `go` branch. Later gvisor commits move `tcpip.Address` to `net/netip`, which the `golang.zx2c4.com/wireguard` netstack does not compile against, so the pin stops before that change. That gvisor needs `go 1.27.4` and adds `golang.org/x/exp` (BSD-3-Clause, test builds only). Its licence file gained a BSD-3-Clause section. The `golang.zx2c4.com/wireguard` pin is unchanged. |
 | 2026-12-26 | `wombat-vpn` moved to release `v1.4.15` and `firezone` to release `gui-client-1.5.23`. Changed upstream: `NERules.swift`, `ReviewAndStatsTests.swift`, `VPNConfigurationManager.swift` and its tests, copied verbatim. Nothing was ported: the changes belong to wombat's local-discovery setting and preshared-key review note, and to Firezone's managed-profile (MDM) repair, none of which WGEX adapts. |
 | 2026-12-26 | The 20 source files left the repository. The licence texts and the pins stay, and each file is now linked at its pinned commit. Nothing in WGEX changed. |
+| 2026-12-29 | The headers of `golang.zx2c4.com/wireguard` at the pinned commit were compared with its notice. In each Apple build (`GOOS=darwin` and `GOOS=ios`), 40 of the 44 module files carry `Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.`; the other 4 carry no notice. The generated notices now give that line. The pin is unchanged. |
 
 ## Adaptations
 
