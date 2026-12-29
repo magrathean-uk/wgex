@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MIN_MACOS = 26
 MIN_FREE_BYTES = 2 * 1024 ** 3
 SCOPES = ("docs", "deps", "tooling", "lab-scripts", "lab-python", "build")
+# What `all` stands for: the scopes a fresh checkout can meet, so neither lab-python nor build.
+ALL_SCOPES = ("docs", "deps", "tooling", "lab-scripts")
 # scope -> tools it needs, beyond python3, bash, git and the scratch root which every scope needs.
 TOOLS = {
     "docs": (),
@@ -215,16 +217,16 @@ def run(scopes, env=None, lock_path=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--scope", action="append", choices=SCOPES + ("all",), help="repeatable; default all")
+    parser.add_argument("--scope", action="append", choices=SCOPES + ("all",), help="repeatable; default all, which is %s" % ", ".join(ALL_SCOPES))
     parser.add_argument("--list", action="store_true", help="print the tools each scope needs")
     args = parser.parse_args(argv)
     if args.list:
         for scope in SCOPES:
             print("%s: %s" % (scope, ", ".join(("python3", "bash", "git") + TOOLS[scope])))
         return 0
-    scopes = [s for s in (args.scope or ["all"])]
+    scopes = args.scope or ["all"]
     if "all" in scopes:
-        scopes = ["docs", "deps", "tooling", "lab-scripts"]
+        scopes = [*ALL_SCOPES, *(s for s in scopes if s != "all" and s not in ALL_SCOPES)]
     report = run(scopes)
     for line in report.passed:
         print("ok   " + line)

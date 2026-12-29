@@ -122,6 +122,42 @@ class PrereqTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             P.main(["--scope", "nonsense"])
 
+    def main_with_stubs(self, *arguments):
+        """(exit code, stdout, stderr) of main on the stubbed host."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, self.env(), clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = P.main(list(arguments))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_all_keeps_an_explicit_build_scope_in_either_order(self):
+        self.stub("xcode-select", "/Library/Developer/CommandLineTools")
+        for order in (("all", "build"), ("build", "all")):
+            with self.subTest(order=order):
+                code, out, err = self.main_with_stubs("--scope", order[0], "--scope", order[1])
+                self.assertEqual(code, 3, out)
+                self.assertIn("not a full Xcode", err)
+                self.assertIn("missing for docs, deps, tooling, lab-scripts, build;", err)
+                self.assertNotIn("PASS", out)
+
+    def test_all_keeps_an_explicit_lab_python_scope_in_either_order(self):
+        with mock.patch.object(P, "check_helpers", side_effect=lambda report: report.fail("guest helpers", "not published", "publish them")):
+            for order in (("all", "lab-python"), ("lab-python", "all")):
+                with self.subTest(order=order):
+                    code, out, err = self.main_with_stubs("--scope", order[0], "--scope", order[1])
+                    self.assertEqual(code, 3, out)
+                    self.assertIn("FAIL guest helpers: not published", err)
+                    self.assertIn("missing for docs, deps, tooling, lab-scripts, lab-python;", err)
+
+    def test_no_argument_and_all_alone_check_only_the_fresh_checkout_scopes(self):
+        self.stub("xcode-select", "/Library/Developer/CommandLineTools")
+        with mock.patch.object(P, "check_helpers") as helpers:
+            for arguments in ((), ("--scope", "all"), ("--scope", "all", "--scope", "docs")):
+                with self.subTest(arguments=arguments):
+                    code, out, err = self.main_with_stubs(*arguments)
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("prereq: PASS (docs, deps, tooling, lab-scripts;", out)
+        helpers.assert_not_called()
+
     def test_lab_python_needs_the_published_guest_helpers(self):
         report = P.Report()
         fake_state = mock.Mock(guest_binaries=lambda: {"leakprobe": self.tmp / "absent", "foreign-utun": self.tmp / "absent2"})
