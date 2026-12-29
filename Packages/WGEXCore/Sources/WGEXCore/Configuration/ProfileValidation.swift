@@ -59,12 +59,11 @@ private struct ProfileValidator {
     let carrierActive: Bool
     let publicKeysInUse: Set<PublicKey>
     private var diagnostics: [ConfigDiagnostic] = []
-    private var routes: [IPAddressRange] {
-        profile.peers.flatMap(\.allowedIPs)
-    }
+    private let routes: [IPAddressRange]
 
     init(profile: TunnelProfile, carrierActive: Bool, publicKeysInUse: Set<PublicKey>) {
         self.profile = profile; self.carrierActive = carrierActive; self.publicKeysInUse = publicKeysInUse
+        routes = profile.peers.flatMap(\.allowedIPs)
     }
 
     mutating func run() -> [ConfigDiagnostic] {
