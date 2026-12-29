@@ -8,11 +8,17 @@ import WGEXCore
 /// In-memory links have no timeout of their own; the limit turns a stalled exchange into a failure.
 @Suite(.timeLimit(.minutes(1)))
 private struct PairingV2ReceiverTests {
-    /// single-peer-full-tunnel.conf is left out: the shared parser gate refuses an IPv4-only full tunnel without an
-    /// IPv6 policy (ipv6PolicyRequired), in v1 and v2 alike.
-    @Test(arguments: [("multi-peer-split.conf", 2, 1), ("server-two-peers.conf", 2, 1), ("ipv6-dual-stack.conf", 1, 0)])
+    @Test(arguments: [
+        ("single-peer-full-tunnel.conf", 1, 1), ("multi-peer-split.conf", 2, 1), ("server-two-peers.conf", 2, 1),
+        ("ipv6-dual-stack.conf", 1, 0),
+    ])
     func `an accepted profile keeps every PSK and every omission`(name: String, peers: Int, keyed: Int) async throws {
         let original = try PairingFixtures.profile(name)
+        // Only the IPv4-only full tunnel has its IPv6 blocked by the parser, with one warning and no error.
+        let blocked = name == "single-peer-full-tunnel.conf"
+        #expect(original.diagnostics.filter { $0.code == .ipv6BlockedIPv4Only }.count == (blocked ? 1 : 0))
+        #expect((original.profile.protection.ipv6Policy == .blockOutside) == blocked)
+        #expect(!original.diagnostics.contains { $0.severity == .error })
         let fingerprints = try pairingPSKFingerprints(original)
         let flags = Dictionary(uniqueKeysWithValues: original.profile.peers.map { ($0.publicKey, $0.hasPresharedKey) })
         #expect(flags.count == peers); #expect(fingerprints.count == keyed)
