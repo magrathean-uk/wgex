@@ -69,6 +69,7 @@ PEER_ADDRESS = "10.77.0.1"
 # Issue 13: Export All Tunnels' menu command and its confirmation, and the title the command carries (MacStrings.exportAllTunnels).
 EXPORT_COMMAND = "wgex.main.exportAllCommand"
 EXPORT_CONFIRM = "wgex.export.confirmAll"
+IMPORT_KEEP = "wgex.importReview.keepFile"
 EXPORT_TITLE = "Export All Tunnels\u2026"
 HANDSHAKE_LIMIT = 120
 # The clock comes last and only after a successful wg, so its line also proves that the list is complete.
@@ -80,6 +81,7 @@ SERVICE_RUNNING = "Running"
 INSTALL_VERIFIED = "Verified"
 # Bounds (seconds). The approval waits match AUTH-REAL and the UNINSTALL row.
 APP_SECONDS = 60
+QUIT_SECONDS = 20
 SERVICE_SECONDS = 180
 ADMIN_SECONDS = 300
 TUNNEL_SECONDS = 90
@@ -465,6 +467,42 @@ class Rows:
         self.session.lab("gui", "activate", "WGEX")
         if not self.wait("main window", APP_SECONDS, lambda: "AXWindow" in self.dump("wgex.main.surface")):
             raise RuntimeError("WGEX showed no window after open -a")
+
+    def quit_app(self):
+        """Quit WGEX and see it exit: open_app would only bring a running one to the front. App-state decides, not the quit
+        request's own exit code (a refused quit is an error there). An app that was gone before the request or still runs at
+        the bound is a product failure; a reading that is neither running nor exited says nothing about it: a driver fault."""
+        def state():
+            return self.session.uninstall_fields("app-state").get("app")
+
+        def require(ok, value, failure):
+            if not ok and value not in ("running", "exited"):
+                raise RuntimeError(f"whether WGEX runs could not be read (app-state {value})")
+            if not ok:
+                self.checks.append(check("appQuit", False, failure))
+                raise ProductFailure(failure)
+
+        before = state()
+        require(before == "running", before, "WGEX had already exited before it was asked to quit")
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit', check=False)
+        readings = []
+
+        def exited():
+            readings.append(state())
+            return readings[-1] == "exited"
+
+        gone = self.wait("app exited", QUIT_SECONDS, exited)
+        require(gone, readings[-1], f"WGEX still ran {QUIT_SECONDS} s after it was asked to quit")
+        self.checks.append(check("appQuit", True, "the app exits when it is asked to quit"))
+
+    def keep_import_source(self):
+        """Answer the import sheet's question about the added file with Keep File and see it go: after Add the sheet stays for
+        it (MacAppModel.offerTrashForAddedSources), and AppKit refuses to quit an app with a sheet attached."""
+        if not self.await_id(IMPORT_KEEP):
+            raise RuntimeError(f"the import sheet did not ask about the added file ({IMPORT_KEEP})")
+        self.press(IMPORT_KEEP)
+        if not self.wait("import sheet closed", SHEET_SECONDS, lambda: not self.shown(IMPORT_KEEP)):
+            raise RuntimeError("the import sheet stayed open after Keep File")
 
     def dump(self, identifier=None, window="1"):
         """One dump of the main window (sheets included): the helper's targeted walk for identifier (the AXWindow line and
@@ -1233,9 +1271,9 @@ class Rows:
         restored = [bool(self.wait("restored", 30, lambda n=n: self.profile_id(n))) for n in names]
         self.checks.append(check("restoredAll", all(restored), f"{sum(restored)} of {len(names)} tunnels of the row are stored again"))
         self.checks.append(check("restoredCount", len(self.tunnels()) == total, f"the sidebar lists {len(self.tunnels())} tunnels, {total} before the export"))
-        # 4. Restart the app and the service.
-        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit')
-        self.wait("app exited", 20, lambda: self.session.uninstall_fields("app-state").get("app") == "exited")
+        # 4. Restart the app and the service, once the import sheet is gone.
+        self.keep_import_source()
+        self.quit_app()
         self.session.ssh(shlex.join(["bash", script, "restart-service"]), deadline=180)
         # A pid in launchctl is not proof; the service must answer a real status request.
         if not self.wait("service answering", SERVICE_SECONDS, lambda: self.service_running() and self.protection() is not None, interval=3):

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("m07_rows", ROOT / "Tools/lab/m07/m07-rows.py")
@@ -348,6 +349,161 @@ class ExportRestoreTests(unittest.TestCase):
         self.assertTrue({"menu-item.applescript", "export-restore.sh"} <= staged)
         for folder, name in M.GUEST_HELPERS:
             self.assertTrue((ROOT / "Tools/lab" / folder / name).is_file(), name)
+
+
+class RestartSession:
+    """A guest for M07-EXPORT-RESTORE in which every step works; the app-state readings are scripted (the last one repeats)
+    and the steps from the quit on are recorded. As in AppKit, a quit with the import sheet open is refused: the request
+    fails and the app keeps running."""
+    stage = "/stage"
+
+    def __init__(self, *states):
+        self.states, self.steps, self.handshake, self.sheet = list(states), [], 1700000000, False
+
+    def lab(self, *args, **kw):
+        if args[-1] == 'tell application "WGEX" to quit':
+            self.steps.append("quit")
+            if self.sheet:
+                self.states = ["running"]
+            if self.states == ["running"] and kw.get("check", True):
+                raise RuntimeError("command failed: User canceled. (-128)")
+        return b"menu-item=clicked" if M.EXPORT_COMMAND in args else b""
+
+    def uninstall_fields(self, action):
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return {} if state is None else dict(app=state)
+
+    def ssh(self, command, **kw):
+        if "restart-service" in command:
+            self.steps.append("restart")
+        if " up " in command:
+            self.steps.append("connect")
+            self.handshake += 100
+        for part, answer in (("test -s", "yes"), ("archive-check", "archive entries=3 confs=3 keys=3"),
+                             ("archive-names", "\n".join(f"{name}.conf" for name in RestartRows.NAMES)),
+                             ("log-scan", "log-secret-hits 0 lines 42")):
+            if part in command:
+                return answer.encode()
+        return b""
+
+    def peer(self, *args, **kw):
+        return (str(self.handshake + 5) if args[0] == "date" else f"AAAA\t{self.handshake}").encode()
+
+    def guest_action(self, *args, **kw):
+        return b""
+
+    def keystroke(self, text, command=False):
+        pass
+
+
+class RestartRows(M.Rows):
+    """The real row over RestartSession; the window and the store list the row's three tunnels until the page removes them."""
+    closes = True
+    NAMES = [M.LAB_TUNNEL, M.tunnel_name("exp-a", 1), M.tunnel_name("exp-b", 1)]
+
+    def __init__(self, session):
+        super().__init__(session, SimpleNamespace(GUEST_USER="admin", CLI="wgex"), None, 1)
+        self.stored, self.selected = list(self.NAMES), None
+
+    def activation_precondition(self):
+        return M.LAB_TUNNEL
+
+    def ensure_tunnel(self, base, start):
+        return self.name(base), self.name(base)
+
+    def open_app(self):
+        self.session.steps.append("open")
+
+    def tunnels(self, dump=None):
+        return list(self.stored)
+
+    def profile_id(self, name):
+        return name if name in self.stored else None
+
+    def select_tunnel(self, uuid, name):
+        self.selected = uuid
+
+    def press(self, identifier):
+        if identifier == "wgex.main.confirmDelete":
+            self.stored.remove(self.selected)
+        elif identifier == "wgex.importReview.addAll":
+            self.stored, self.session.sheet = list(self.NAMES), True
+        elif identifier == M.IMPORT_KEEP and self.closes:
+            self.session.sheet = False
+
+    def await_id(self, identifier, seconds=0, prefix=False):
+        return None if identifier == M.IMPORT_KEEP and not self.session.sheet else identifier
+
+    def shown(self, identifier):
+        return self.await_id(identifier) is not None
+
+    def service_running(self):
+        return True
+
+    def protection(self):
+        return "protected"
+
+
+class RestartTests(unittest.TestCase):
+    """Issue 851: the row restarts the service and opens the app again only after it saw the app exit."""
+
+    def run_row(self, *states):
+        """(session, verdict record) of the whole row when app-state answers states."""
+        session, clock, error = RestartSession(*states), [0.0], None
+        rows = RestartRows(session)
+        time = SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        with mock.patch.object(M, "time", time):
+            try:
+                M.RUNS["M07-EXPORT-RESTORE"](rows)
+            except (M.ProductFailure, RuntimeError) as caught:
+                error = caught
+        record = M.verdict("M07-EXPORT-RESTORE", 1, rows.checks, error, {}, {}, {})
+        with tempfile.TemporaryDirectory() as directory:
+            M.write(Path(directory), record, rows.gaps)
+        return session, record
+
+    def quit_check(self, record):
+        return [item["met"] for item in record["checks"] if item["name"] == "appQuit"]
+
+    def test_an_observed_exit_reaches_the_restored_connection_checks(self):
+        for states in (["running", "exited"], ["running", "running", "unknown", None, "exited"]):
+            with self.subTest(states=states):
+                session, record = self.run_row(*states)
+                self.assertEqual(session.steps, ["open", "quit", "restart", "open", "connect"])
+                self.assertEqual((record["result"], record["firstCause"], record["liveAcceptance"]), ("passed", None, True))
+                self.assertEqual(self.quit_check(record), [True])
+                self.assertLessEqual({"restoredConnects", "peerHandshake", "keysNotInLogs"}, {item["name"] for item in record["checks"]})
+
+    def test_an_app_that_keeps_running_is_a_failed_quit_and_stops_the_row(self):
+        for states in (["running"], ["running", "unknown", "running"]):
+            with self.subTest(states=states):
+                session, record = self.run_row(*states)
+                self.assertEqual(session.steps, ["open", "quit"])
+                self.assertEqual((record["result"], record["liveAcceptance"]), ("failed", False))
+                self.assertIn("still ran", record["firstCause"])
+                self.assertEqual(self.quit_check(record), [False])
+
+    def test_an_unreadable_app_state_is_a_driver_fault_and_stops_the_row(self):
+        for states, steps in ((["unknown"], ["open"]), ([None], ["open"]), (["running", "unknown"], ["open", "quit"]),
+                              (["running", "running", None], ["open", "quit"])):
+            with self.subTest(states=states):
+                session, record = self.run_row(*states)
+                self.assertEqual(session.steps, steps)
+                self.assertEqual((record["result"], record["rowCompleted"], record["liveAcceptance"]), ("driverFault", False, False))
+                self.assertIn("could not be read", record["firstCause"])
+                self.assertEqual(self.quit_check(record), [], "no verdict on the app itself")
+
+    def test_an_app_that_was_gone_before_the_quit_is_not_a_clean_exit(self):
+        session, record = self.run_row("exited")
+        self.assertEqual(session.steps, ["open"])
+        self.assertEqual((record["result"], self.quit_check(record)), ("failed", [False]))
+
+    def test_an_import_sheet_that_stays_open_stops_the_row_before_the_quit(self):
+        with mock.patch.object(RestartRows, "closes", False):
+            session, record = self.run_row("running", "exited")
+        self.assertEqual(session.steps, ["open"])
+        self.assertEqual((record["result"], record["liveAcceptance"]), ("driverFault", False))
+        self.assertIn("stayed open", record["firstCause"])
 
 
 if __name__ == "__main__":
