@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,6 +243,13 @@ func (p Profile) ImportedCopy(id UUID, mac MacOptions) Profile {
 	c.Interface.ListenPort = clonePtr(p.Interface.ListenPort)
 	c.Interface.MTU = clonePtr(p.Interface.MTU)
 	c.Hooks = append([]HookLine(nil), p.Hooks...)
+	for i := range c.Hooks {
+		proposals := slices.Clone(c.Hooks[i].Classification.Proposals)
+		for j := range proposals {
+			proposals[j].Values = slices.Clone(proposals[j].Values)
+		}
+		c.Hooks[i].Classification.Proposals = proposals
+	}
 	c.Peers = append([]Peer(nil), p.Peers...)
 	for i := range c.Peers {
 		c.Peers[i].AllowedIPs = append([]IPRange(nil), p.Peers[i].AllowedIPs...)

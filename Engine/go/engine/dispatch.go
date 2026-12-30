@@ -152,17 +152,26 @@ func (d *dispatcher) run() {
 		case it := <-d.events:
 			d.deliverEvent(it)
 		case it := <-d.logs:
+			// Both may have been ready: a line taken after the stop is part of
+			// the drain and its budget.
+			select {
+			case <-d.quit:
+				d.drain(&it)
+				return
+			default:
+			}
 			d.deliverLog(it)
 		case <-d.quit:
-			d.drain()
+			d.drain(nil)
 			return
 		}
 	}
 }
 
 // drain delivers the events queued before stop and up to drainLogs log
-// lines, without waiting for more; the remaining lines are dropped.
-func (d *dispatcher) drain() {
+// lines, without waiting for more; the remaining lines are dropped. taken is a
+// line already received but not delivered.
+func (d *dispatcher) drain(taken *logItem) {
 	logs := 0
 	for {
 		select {
@@ -176,6 +185,12 @@ func (d *dispatcher) drain() {
 			d.deliverEvent(it)
 			continue
 		default:
+		}
+		if taken != nil {
+			d.deliverLog(*taken)
+			taken = nil
+			logs++
+			continue
 		}
 		select {
 		case it := <-d.logs:

@@ -34,13 +34,14 @@ imports as the Clang module `CWGEXEngine`.
 
 `wgex.h` is the only declaration of the ABI (02-architecture §6.2);
 `bridge/abi_test.go` fails if the header and the `//export` set
-differ, and every packaged slice exports exactly those 19 symbols.
+differ or if the set it pins changes, and every packaged slice exports exactly
+that set.
 
 | Function | Behaviour |
 |---|---|
-| `wgex_configure_process` | Memory limit, GC percent, queue profile (256-deep queues and pools under `GOOS=ios`; constants on macOS). Applied at once, only before the first `wgex_create`; an identical repeat returns `WGEX_OK`, different values or a call after a create return `WGEX_ESTATE`. |
+| `wgex_configure_process` | Memory limit, GC percent, queue profile (under `GOOS=ios` the constrained queue, staged-packet and buffer-pool sizes of `engine/memgov.go`; constants on macOS). Applied at once, only before the first `wgex_create`. A repeat with the accepted values returns `WGEX_OK`, also after a create, and applies nothing; different values, or a first call after a create, return `WGEX_ESTATE`. |
 | `wgex_create` | `tun_kind` 0: NE utun descriptor through `tun.CreateTUNFromFile`, `mtu` must be 0 (`WGEX_EINVAL` otherwise). 1: packet descriptor (`tun/packetfd_unix.go`). 2: `tun.CreateTUN` (root; not exercised by tests). The descriptor is duplicated and set non-blocking; the caller keeps its own. `transport_json` NULL or `{"kind":"udp"}`; anything else `WGEX_EINVAL`. The device starts down. |
-| `wgex_set_config` | Full replace: the document must contain `private_key`, `listen_port`, `replace_peers=true` and only known keys (`WGEX_EINVAL` before wireguard-go sees it). Read through a `bytes.Reader` over the caller's memory, never a Go string in WGEX code. On an `IpcSetOperation` failure the last good document is re-applied (`WGEX_ECONFIG`, device running); with no good document, or if re-applying fails, the device is closed and only `wgex_destroy` remains useful. The engine's copy of the last good document is wiped when superseded and on destroy. |
+| `wgex_set_config` | Full replace: the document must contain `private_key`, `listen_port`, `replace_peers=true` and only known keys (`WGEX_EINVAL` before wireguard-go sees it). Read through a `bytes.Reader` over the caller's memory, never a Go string in WGEX code. On an `IpcSetOperation` failure the last good document is re-applied (`WGEX_ECONFIG`, device running); with no good document, or if re-applying fails, the device is closed (`WGEX_EDEVICECLOSED`, also from later live operations): `wgex_down` still returns `WGEX_OK`, and only `wgex_destroy` remains useful. The engine's copy of the last good document is wiped when superseded and on destroy. |
 | `wgex_update_endpoints` | Only `public_key`, `update_only=true` (directly after each key) and one literal `endpoint`; sessions are kept. |
 | `wgex_up`, `wgex_down` | `device.Up` / `device.Down`. |
 | `wgex_destroy` | Idempotent. Returns once no callback of the engine is in flight. Called from inside a callback (detected with a C thread-local depth counter set around every callback), it starts the teardown and returns `WGEX_OK` at once; no further callback starts after the current one returns. |
@@ -52,7 +53,7 @@ differ, and every packaged slice exports exactly those 19 symbols.
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
 | `wgex_free_os_memory` | `debug.FreeOSMemory`. |
-| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
+| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order; a reply still truncated over TCP moves on to the next. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
@@ -255,7 +256,7 @@ go vet ./... && staticcheck ./... && govulncheck ./...   # also with -tags wgext
 | Area | Tests |
 |---|---|
 | RT-10 | `cabi`: 8 goroutines, 1000 create/set_config/up/stats/bump/destroy cycles (Go callbacks); `-tags wgexcabitest`: 400 cycles through `wgex_create_params` and C callbacks with packet-descriptor tuns. Goroutine and descriptor counts return to the baseline. |
-| RT-11 | `engine`: a failing first `set_config` closes the device; operations return `WGEX_ESTATE`; no goroutine leaks after destroy. |
+| RT-11 | `engine`: a failing first `set_config` closes the device; it and later live operations return `WGEX_EDEVICECLOSED`, `down` succeeds; no goroutine leaks after destroy. |
 | RT-12 | `engine`: a bump stuck in its retry wait (bad interface index) is cancelled by destroy well inside 100 ms. |
 | RT-07 | `engine`: statistics of a live engine with private and preshared keys contain neither; `FuzzPublicStatsNoSecrets` fuzzes the `IpcGet` parser. |
 | RT-03 (Go) | `engine`: three rejected documents (bad allowed IP, port in use, keepalive out of range) restore the previous configuration and the pair keeps passing traffic. |

@@ -153,7 +153,12 @@ func (b *Boot) SetEnabled(ctx context.Context, p ports.Principal, id contract.Pr
 		if payload != nil {
 			// Record the prospective bundle before publication so crash replay can
 			// find it even when the subsequent boot-flag commit is lost.
-			e.Owner, e.Revision = p.Owner, revision
+			// An enabled entry stays on its committed revision until the new
+			// bundle is published, or a failed update would start under it.
+			e.Owner = p.Owner
+			if !e.Enabled {
+				e.Revision = revision
+			}
 			if !e.Enabled && !e.Claim.Intended && !e.Claim.Armed && e.Claim.TransientUntil.IsZero() {
 				e.PendingDelete = true
 			}

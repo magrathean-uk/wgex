@@ -133,6 +133,12 @@ func (c *Cutover) Start(ctx context.Context, id, profile string, owner uint32, w
 		c.mu.Unlock()
 		return err
 	}
+	// The save took awake time too: the trial ends at the recorded deadline.
+	remaining := r.AwakeDeadline - c.clock.Now()
+	if remaining <= 0 {
+		c.mu.Unlock()
+		return errors.Join(ErrCutoverTimeout, c.rollback(context.Background(), id, CutoverTimeoutReason))
+	}
 	c.starting = true
 	startCtx, startCancel := context.WithCancel(ctx)
 	c.startCancel = startCancel
@@ -140,7 +146,7 @@ func (c *Cutover) Start(ctx context.Context, id, profile string, owner uint32, w
 	c.timerCancel = cancel
 	c.mu.Unlock()
 	go func() {
-		if c.clock.Sleep(timerCtx, window) == nil {
+		if c.clock.Sleep(timerCtx, remaining) == nil {
 			_ = c.Expire(context.Background(), id)
 		}
 	}()

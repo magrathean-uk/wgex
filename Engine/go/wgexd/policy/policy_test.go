@@ -98,6 +98,8 @@ func TestSystemResolverRoute(t *testing.T) {
 		{[]string{"192.0.2.53"}, map[string]string{"192.0.2.53": "utun9"}, DNSTunnel},
 		{[]string{"192.0.2.53", "192.0.2.54"}, map[string]string{"192.0.2.53": "utun9", "192.0.2.54": "en0"}, DNSOutside},
 		{[]string{"fe80::1%en0"}, nil, DNSOutside}, {[]string{"169.254.1.1"}, nil, DNSOutside},
+		{[]string{"bad%en0"}, nil, ""}, {[]string{"%en0"}, nil, ""},
+		{[]string{"192.0.2.53", "bad%en0"}, map[string]string{"192.0.2.53": "utun9"}, ""}, {[]string{"2001:db8::53%en0"}, nil, DNSOutside},
 		{[]string{"fe80::1%utun9"}, nil, ""}, {[]string{"bad"}, nil, ""}, {[]string{"192.0.2.53"}, nil, ""}, {nil, nil, ""},
 	}
 	if len(cases) == 0 {

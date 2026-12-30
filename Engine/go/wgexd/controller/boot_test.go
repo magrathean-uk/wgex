@@ -17,6 +17,7 @@ type bootFake struct {
 	records              map[contract.ProfileID]contract.Registration
 	secrets              map[string][]byte
 	failSave, failDelete bool
+	failPut              bool
 }
 
 func (f *bootFake) Load(context.Context) ([]byte, error) { return bytes.Clone(f.state), nil }
@@ -45,6 +46,9 @@ func (f *bootFake) GetSecret(_ context.Context, o contract.OwnerID, k string) ([
 	return bytes.Clone(b), nil
 }
 func (f *bootFake) PutSecret(_ context.Context, o contract.OwnerID, k string, b []byte) error {
+	if f.failPut {
+		return errors.New("put failed")
+	}
 	f.secrets[string(o)+k] = bytes.Clone(b)
 	return nil
 }
@@ -174,5 +178,32 @@ func TestBootFailureKeepsStateAndSecrets(t *testing.T) {
 	}
 	if len(f.secrets) != 1 {
 		t.Fatal("deleted on unreadable state")
+	}
+}
+
+func TestBootFailedReplacementStaysStale(t *testing.T) {
+	ctx := context.Background()
+	b, f, p := bootFixture(t)
+	if err := b.SetEnabled(ctx, p, "a", 1, true, []byte("synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	f.records["a"] = contract.Registration{ProfileID: "a", Owner: "owner", Revision: 2}
+	f.failPut = true
+	if err := b.SetEnabled(ctx, p, "a", 2, true, []byte("synthetic")); err == nil {
+		t.Fatal("publication failure missing")
+	}
+	f.failPut = false
+	restarted, err := NewBoot(f, f, f, b.validate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restarted.Select(ctx, nil, "", false); !errors.Is(err, ErrBootStale) {
+		t.Fatal("unpublished revision selected", got, err)
+	}
+	if err := restarted.SetEnabled(ctx, p, "a", 2, true, []byte("synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restarted.Select(ctx, nil, "", false); err != nil || got.Revision != 2 {
+		t.Fatal(got, err)
 	}
 }

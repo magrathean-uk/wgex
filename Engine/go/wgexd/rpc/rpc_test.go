@@ -86,8 +86,18 @@ func TestVersionAndExpiry(t *testing.T) {
 	}
 	var a SecretAdmissions
 	q := contract.Request{ProtocolVersion: contract.ProtocolVersion, RequestID: "expired", Operation: contract.StartIntent}
-	if err := a.Grant(ports.Principal{Owner: "fixture"}, q, "fixture", time.Now().Add(-time.Second)); !errors.Is(err, ErrDenied) {
+	// Eligible, so that only the deadline can refuse it.
+	owner := ports.Principal{Owner: "fixture", ConsoleEligible: true}
+	live := q
+	live.RequestID = "live"
+	if err := a.Grant(owner, live, "fixture", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Grant(owner, q, "fixture", time.Now().Add(-time.Second)); !errors.Is(err, ErrDenied) {
 		t.Fatal("expired grant accepted")
+	}
+	if _, pending := a.pending[q.RequestID]; pending || len(a.pending) != 1 {
+		t.Fatal("expired grant left pending")
 	}
 }
 

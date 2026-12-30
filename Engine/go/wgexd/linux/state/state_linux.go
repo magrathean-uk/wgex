@@ -67,11 +67,10 @@ func Open(path string) (*Store, error) {
 				unix.Close(fd)
 				return nil, err
 			}
-			if err == nil {
-				if err = unix.Fsync(fd); err != nil {
-					unix.Close(fd)
-					return nil, err
-				}
+			// Also when it exists: the sync after an earlier mkdir may have failed.
+			if err = fsync(fd); err != nil {
+				unix.Close(fd)
+				return nil, err
 			}
 		}
 		next, e := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -147,10 +146,8 @@ func (s *Store) subdir(name string) (int, error) {
 	if err != nil && !errors.Is(err, unix.EEXIST) {
 		return -1, err
 	}
-	if err == nil {
-		if err = unix.Fsync(s.root); err != nil {
-			return -1, err
-		}
+	if err = fsync(s.root); err != nil {
+		return -1, err
 	}
 	fd, err := unix.Openat(s.root, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {

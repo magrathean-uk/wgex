@@ -195,3 +195,23 @@ func TestLoopGenerationExhaustion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoopReportsEveryAdmittedMutationDuringClose(t *testing.T) {
+	for range 200 {
+		l := NewLoop(1)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ran := false
+				err := l.Do(context.Background(), func(*Lane) { ran = true; go l.Close() })
+				if ran != (err == nil) || (!ran && !errors.Is(err, ErrClosed)) {
+					t.Errorf("ran %v, returned %v", ran, err)
+				}
+			}()
+		}
+		wg.Wait()
+		l.Close()
+	}
+}

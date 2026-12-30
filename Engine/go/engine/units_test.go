@@ -5,6 +5,7 @@ package engine
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -88,29 +89,54 @@ func FuzzPublicStatsNoSecrets(f *testing.F) {
 		if bytes.Contains(out, []byte("private_key")) || bytes.Contains(out, []byte("preshared_key")) {
 			t.Fatalf("secret field name in %s", out)
 		}
-		publics := map[string]bool{}
-		for _, line := range bytes.Split(dump, []byte{'\n'}) {
-			if k, v, ok := bytes.Cut(line, []byte{'='}); ok && string(k) == "public_key" {
-				publics[strings.ToLower(string(v))] = true
-			}
-		}
-		for _, line := range bytes.Split(dump, []byte{'\n'}) {
-			k, v, ok := bytes.Cut(line, []byte{'='})
-			if !ok || (string(k) != "private_key" && string(k) != "preshared_key") || len(v) == 0 {
-				continue
-			}
-			if publics[strings.ToLower(string(v))] {
-				continue // the same bytes also appear as a public key
-			}
-			if len(v) >= 8 && bytes.Contains(out, v) {
-				t.Fatalf("secret value leaked: %s", out)
-			}
-			if raw, err := hex.DecodeString(string(v)); err == nil && len(raw) == 32 &&
-				bytes.Contains(out, []byte(base64.StdEncoding.EncodeToString(raw))) {
-				t.Fatalf("secret value leaked as base64: %s", out)
-			}
+		// Looking for a secret value in the output would also find fixed field
+		// names and public values that happen to be the same text.
+		if ignoredLinesShow(dump, fuzzStats) {
+			t.Fatalf("a secret line reached the output: %s", out)
 		}
 	})
+}
+
+func fuzzStats(dump []byte) []byte {
+	out, err := publicStatsJSON(parseUAPIGet(dump), "", time.Unix(0, 0))
+	if err != nil {
+		return []byte(err.Error())
+	}
+	return out
+}
+
+// ignoredLinesShow reports that removing the private_key and preshared_key
+// lines of dump, and nothing else, changes what stats returns.
+func ignoredLinesShow(dump []byte, stats func([]byte) []byte) bool {
+	var rest []byte
+	for _, line := range bytes.SplitAfter(dump, []byte{'\n'}) {
+		k, _, ok := bytes.Cut(line, []byte{'='})
+		if !ok || (string(k) != "private_key" && string(k) != "preshared_key") {
+			rest = append(rest, line...)
+		}
+	}
+	return !bytes.Equal(stats(dump), stats(rest))
+}
+
+func TestIgnoredLinesShow(t *testing.T) {
+	secret, public := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	for _, dump := range []string{
+		"private_key=sampled_at\n",
+		"private_key=" + secret + "\npublic_key=" + public + "\npreshared_key=rx_bytes\n",
+		"public_key=" + public + "\nendpoint=192.0.2.1:1\npreshared_key=192.0.2.1:1",
+	} {
+		if ignoredLinesShow([]byte(dump), fuzzStats) {
+			t.Errorf("false leak for %q", dump)
+		}
+	}
+	// A collector that did copy a secret line must be caught.
+	leaky := func(dump []byte) []byte {
+		_, value, _ := bytes.Cut(dump, []byte("private_key="))
+		return append(fuzzStats(dump), value...)
+	}
+	if !ignoredLinesShow([]byte("private_key="+secret+"\n"), leaky) {
+		t.Error("copied secret not seen")
+	}
 }
 
 func TestValidateFullConfig(t *testing.T) {
@@ -126,15 +152,29 @@ func TestValidateFullConfig(t *testing.T) {
 			t.Errorf("ValidateFullConfig(%q) = %v", d, err)
 		}
 	}
+	// Each document differs from a valid one in the one thing it is named for.
+	const replace = "replace_peers=true\n"
+	device := "private_key=" + k + "\nlisten_port=0\n"
+	base, peer := device+replace, "public_key="+k+"\n"
+	for _, control := range []string{base, base + peer} {
+		if err := ValidateFullConfig([]byte(control)); err != nil {
+			t.Fatalf("control refused: %v", err)
+		}
+	}
 	bad := []string{
-		"", "listen_port=1\n", "replace_peers=yes\n", "replace_peers=true\nbogus=1\n",
-		"replace_peers=true\npublic_key=" + k + "\nlisten_port=1\n", // device key in a peer section
-		"replace_peers=true\npublic_key=" + k + "\nupdate_only=true\n",
-		"replace_peers=true\npublic_key=" + k + "\nremove=true\n",
-		"replace_peers=true\npublic_key=xyz\n",
-		"replace_peers=true\n\nlisten_port=1\n",
-		"private_key\nreplace_peers=true\n",
-		"public_key=" + k + "\nreplace_peers=true\n",
+		"",
+		"listen_port=0\n" + replace,         // no private_key
+		"private_key=" + k + "\n" + replace, // no listen_port
+		device,                              // no replace_peers
+		device + "replace_peers=yes\n" + replace,
+		base + "bogus=1\n",
+		base + peer + "listen_port=1\n", // device key in a peer section
+		base + peer + "update_only=true\n",
+		base + peer + "remove=true\n",
+		base + "public_key=xyz\n",
+		base + "\n" + peer,
+		base + "private_key\n",
+		base + peer + replace,
 	}
 	for _, d := range bad {
 		err := ValidateFullConfig([]byte(d))
@@ -339,12 +379,12 @@ func TestRedactKeys(t *testing.T) {
 }
 
 func TestParseTransport(t *testing.T) {
-	for _, ok := range []string{"", "  ", `{"kind":"udp"}`} {
+	for _, ok := range []string{"", "  ", `{"kind":"udp"}`, " {\"kind\":\"udp\"} \n\t"} {
 		if k, err := ParseTransport([]byte(ok)); err != nil || k != "udp" {
 			t.Errorf("ParseTransport(%q) = %q, %v", ok, k, err)
 		}
 	}
-	for _, bad := range []string{`{"kind":"vless"}`, `{}`, `[]`, `{"kind":"udp","extra":true}`, `{"kind":"udp"}x`} {
+	for _, bad := range []string{`{"kind":"vless"}`, `{}`, `[]`, `{"kind":"udp","extra":true}`, `{"kind":"udp"}x`, `{"kind":"udp"}}`, `{"kind":"udp"} ]`, `{"kind":"udp"} {}`} {
 		if _, err := ParseTransport([]byte(bad)); CodeOf(err) != EINVAL {
 			t.Errorf("ParseTransport(%q) = %v, want EINVAL", bad, err)
 		}
@@ -377,5 +417,22 @@ func TestConstrainedProfileLeavesBuffersForLivePeers(t *testing.T) {
 	}
 	if waiting := ConstrainedSilentPeers * ConstrainedStagedSize; waiting+ConstrainedQueueSize > ConstrainedPoolSize {
 		t.Fatalf("%d waiting packets and a full queue exceed the pool of %d", waiting, ConstrainedPoolSize)
+	}
+}
+
+func TestIdleHealthSampleEncodesNoPeerKey(t *testing.T) {
+	const peers = 1024
+	st := uapiState{Peers: make([]uapiPeer, peers)}
+	for i := range st.Peers {
+		binary.BigEndian.PutUint16(st.Peers[i].PublicKey[:], uint16(i))
+	}
+	t0 := time.Unix(1000, 0)
+	h := newHealthTracker(15*time.Second, 5*time.Second, t0)
+	h.observe(t0, st, func(EventKind, any) {})
+	allocs := testing.AllocsPerRun(10, func() {
+		h.observe(t0.Add(time.Second), st, func(EventKind, any) { t.Error("event on an idle sample") })
+	})
+	if allocs >= peers {
+		t.Fatalf("%.0f allocations for %d idle peers", allocs, peers)
 	}
 }

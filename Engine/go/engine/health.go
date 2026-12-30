@@ -125,12 +125,13 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		seen[p.PublicKey] = true
 		hs := p.lastHandshake()
 		ph, ok := h.peers[p.PublicKey]
-		key := p.publicKeyBase64()
+		// Encoded only for a peer that has an event: idle samples have none.
+		key := p.publicKeyBase64
 		if !ok || p.TxBytes < ph.tx || p.RxBytes < ph.rx {
 			nph := &peerHealth{tx: p.TxBytes, rx: p.RxBytes, att: p.SendAttempts, hs: hs, endpoint: p.Endpoint}
 			h.peers[p.PublicKey] = nph
 			if !hs.IsZero() && hs.After(h.lastSeen) {
-				emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
+				emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key(), At: rfc3339(hs)})
 			}
 			switch {
 			case p.RxBytes > 0:
@@ -141,7 +142,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 			continue
 		}
 		if hs.After(ph.hs) {
-			emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
+			emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key(), At: rfc3339(hs)})
 		}
 		ph.hs = hs
 		// Attempts are per endpoint: a new endpoint's counter says nothing
@@ -151,7 +152,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		attGrew := p.SendAttempts > ph.att || (p.SendAttempts < ph.att && p.SendAttempts > 0)
 		attGrew = attGrew && !delivered[p.Endpoint]
 		if p.Endpoint != "" && p.Endpoint != ph.endpoint {
-			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key, Endpoint: p.Endpoint})
+			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key(), Endpoint: p.Endpoint})
 			attGrew = false
 		}
 		ph.endpoint = p.Endpoint
@@ -167,7 +168,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		}
 		if !ph.txSince.IsZero() && (now.Sub(ph.txSince) >= time.Duration(ph.windows+1)*h.window) {
 			ph.windows++
-			emit(EventTxWithoutRx, txWithoutRxEvent{Kind: "txWithoutRx", Peer: key, Since: rfc3339(ph.txSince), Window: ph.windows})
+			emit(EventTxWithoutRx, txWithoutRxEvent{Kind: "txWithoutRx", Peer: key(), Since: rfc3339(ph.txSince), Window: ph.windows})
 		}
 	}
 	for k := range h.peers {
@@ -203,6 +204,52 @@ func attachSendStats(st *uapiState, b *transport.SwitchBind) {
 			ss := b.SendStatsFor(ap)
 			st.Peers[i].SendAttempts, st.Peers[i].SendFailStreak = ss.Attempts, ss.FailStreak
 			st.Peers[i].SendLast = ss.Last
+			st.Peers[i].SendFailures = ss.Failures
+		}
+	}
+}
+
+// sendWarning is a logged streak of failing sends: the destination it was seen
+// on, and how many sends to it had succeeded by then.
+type sendWarning struct {
+	endpoint  string
+	succeeded uint64
+}
+
+// sendWarnings holds the peers whose failing-send streak was logged.
+type sendWarnings map[[32]byte]sendWarning
+
+// observe logs each streak once, and its end only when a send has succeeded
+// since. A streak that a socket bump reset, or that belongs to another
+// endpoint or a removed peer, is forgotten without a line.
+func (w sendWarnings) observe(peers []uapiPeer, logf func(string, ...any)) {
+	seen := make(map[[32]byte]bool, len(w))
+	for _, p := range peers {
+		succeeded := p.SendAttempts - p.SendFailures
+		if old, ok := w[p.PublicKey]; ok {
+			switch {
+			case old.endpoint != p.Endpoint:
+				delete(w, p.PublicKey)
+			case p.SendFailStreak == 0:
+				if succeeded > old.succeeded {
+					logf("sends succeeding again for a peer")
+				}
+				delete(w, p.PublicKey)
+			case succeeded > old.succeeded:
+				delete(w, p.PublicKey) // it ended between two samples
+			}
+		}
+		if _, ok := w[p.PublicKey]; !ok && p.SendFailStreak >= SendFailLogStreak {
+			w[p.PublicKey] = sendWarning{p.Endpoint, succeeded}
+			logf("sends failing: %d in a row for a peer", p.SendFailStreak)
+		}
+		if _, ok := w[p.PublicKey]; ok {
+			seen[p.PublicKey] = true
+		}
+	}
+	for k := range w {
+		if !seen[k] {
+			delete(w, k)
 		}
 	}
 }
@@ -212,7 +259,8 @@ func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healt
 	defer e.bg.Done()
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	logged := make(map[[32]byte]bool) // peers whose failing-send streak was logged
+	warned := sendWarnings{}
+	logf := func(format string, args ...any) { e.logf(LogInfo, format, args...) }
 	for {
 		select {
 		case <-ctx.Done():
@@ -224,16 +272,7 @@ func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healt
 			}
 			// Wall clock, comparable with wireguard-go's handshake times.
 			attachSendStats(&st, e.bind)
-			for _, p := range st.Peers {
-				switch {
-				case p.SendFailStreak >= SendFailLogStreak && !logged[p.PublicKey]:
-					logged[p.PublicKey] = true
-					e.logf(LogInfo, "sends failing: %d in a row for a peer", p.SendFailStreak)
-				case p.SendFailStreak == 0 && logged[p.PublicKey]:
-					delete(logged, p.PublicKey)
-					e.logf(LogInfo, "sends succeeding again for a peer")
-				}
-			}
+			warned.observe(st.Peers, logf)
 			h.observe(time.Now(), st, e.disp.event)
 		}
 	}

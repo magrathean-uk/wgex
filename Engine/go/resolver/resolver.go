@@ -83,6 +83,9 @@ func ParseServers(doc []byte) ([]netip.AddrPort, time.Duration, error) {
 		if err := dec.Decode(&d); err != nil {
 			return nil, 0, err
 		}
+		if _, err := dec.Token(); err != io.EOF {
+			return nil, 0, errors.New("trailing data")
+		}
 	}
 	if len(d.Servers) == 0 || len(d.Servers) > maxServers {
 		return nil, 0, fmt.Errorf("need 1...%d servers, got %d", maxServers, len(d.Servers))
@@ -98,11 +101,9 @@ func ParseServers(doc []byte) ([]netip.AddrPort, time.Duration, error) {
 	if d.TimeoutMS < 0 {
 		return nil, 0, errors.New("negative timeout_ms")
 	}
-	t := time.Duration(d.TimeoutMS) * time.Millisecond
-	if t > maxAttemptTimeout {
-		t = maxAttemptTimeout
-	}
-	return out, t, nil
+	// Clamp before the conversion: a large count of milliseconds overflows it.
+	ms := min(d.TimeoutMS, int(maxAttemptTimeout/time.Millisecond))
+	return out, time.Duration(ms) * time.Millisecond, nil
 }
 
 func parseServer(s string) (netip.AddrPort, error) {
@@ -122,7 +123,8 @@ func parseServer(s string) (netip.AddrPort, error) {
 // Resolve looks up the A and AAAA records of host. An IP literal is returned
 // as-is. Each query tries the servers in order (UDP, then TCP when the UDP
 // answer is truncated) and stops at the first server that answers with
-// NOERROR or NXDOMAIN; A and AAAA run concurrently. The worst case is
+// NOERROR or NXDOMAIN; a reply still truncated over TCP counts as none. A and
+// AAAA run concurrently. The worst case is
 // len(Servers) × 2 attempts × AttemptTimeout.
 func Resolve(ctx context.Context, host string, opt Options) Result {
 	res := Result{A: []string{}, AAAA: []string{}}
@@ -219,6 +221,10 @@ func query(ctx context.Context, name dnsmessage.Name, qt dnsmessage.Type, opt Op
 		resp, err := exchange(ctx, "udp", server, ifindex, q, opt.AttemptTimeout)
 		if err == nil && resp.header.Truncated {
 			resp, err = exchange(ctx, "tcp", server, ifindex, q, opt.AttemptTimeout)
+			// Still cut short: an incomplete answer says nothing about the name.
+			if err == nil && resp.header.Truncated {
+				err = fmt.Errorf("server %s: truncated over TCP", server)
+			}
 		}
 		if err != nil {
 			lastErr = err

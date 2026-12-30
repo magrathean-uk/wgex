@@ -350,7 +350,8 @@ func (v *validator) checkExclusions() {
 		if r, err := ParseIPRange(peer.Endpoint.Host); err == nil {
 			own = append(own, r)
 		}
-		endpointNames[strings.ToLower(peer.Endpoint.Host)] = true
+		// The stored exclusion names carry no final dot.
+		endpointNames[strings.TrimSuffix(strings.ToLower(peer.Endpoint.Host), ".")] = true
 	}
 	overlap := anyString(x.HostNames, func(h string) bool { return endpointNames[h] })
 	for _, address := range own {
@@ -360,6 +361,10 @@ func (v *validator) checkExclusions() {
 	}
 	if overlap {
 		v.issue(CodeInvalidCIDR, SeverityError, MsgExclusionOverlapsTunnel)
+	}
+	// With Table = off no route is installed, so there is no route plan to bound.
+	if p.Interface.InstallsNoRoutes {
+		return
 	}
 	// The Mac plan also carries ::/0 for blockOutside without IPv6 routes.
 	planned := v.routes

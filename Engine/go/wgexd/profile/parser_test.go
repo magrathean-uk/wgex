@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -714,5 +715,29 @@ func TestAdaptedWombatFullConfiguration(t *testing.T) {
 		fmt.Sprint(p.Interface.SearchDomains) != "[corp.example]" || *p.Interface.MTU != 1420 || !p.Peers[0].HasPresharedKey ||
 		len(p.Peers[0].AllowedIPs) != 2 || p.Peers[0].Endpoint.Host != "vpn.example.test" || *p.Peers[0].PersistentKeepalive != 25 || len(c.Diagnostics) != 0 {
 		t.Fatalf("%+v %+v", p, c.Diagnostics)
+	}
+}
+
+func TestConstructedLimitsAreChecked(t *testing.T) {
+	for i := range 6 {
+		for _, value := range []int{-1, 0, math.MaxInt} {
+			l := DefaultLimits
+			reflect.ValueOf(&l).Elem().Field(i).SetInt(int64(value))
+			if _, err := Parse(nil, &l); err != ErrInvalidLimits {
+				t.Fatal(i, value, err)
+			}
+			if _, err := ParseNamed(nil, "name", &l); err != ErrInvalidLimits {
+				t.Fatal("named", i, value, err)
+			}
+			for _, parse := range []func([]byte) error{
+				func(b []byte) error { _, err := ParseWiping(b, &l); return err },
+				func(b []byte) error { _, err := ParseNamedWiping(b, "name", &l); return err },
+			} {
+				data := []byte("fixture")
+				if err := parse(data); err != ErrInvalidLimits || !zeroed(data) {
+					t.Fatal("wiping", i, value, err)
+				}
+			}
+		}
 	}
 }

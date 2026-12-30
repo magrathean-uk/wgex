@@ -64,12 +64,12 @@ func (m *Maintenance) Status() (MaintenanceProtection, time.Time) {
 }
 
 // expireLocked drops the verdict and the pending request once their tunnel was
-// stopped or replaced: neither says anything about the state after that.
+// stopped or replaced, or the lane moved past its generation: neither says anything about the state after that.
 func (m *Maintenance) expireLocked() {
 	c := m.lifecycle
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.active != nil && c.active.Fence == m.fence && !c.stopping {
+	if c.active != nil && c.active.Fence == m.fence && !c.stopping && m.fence.Generation == c.loop.generation() {
 		return
 	}
 	m.protection = MaintenanceUnknown
@@ -281,6 +281,7 @@ func (m *Maintenance) run(ctx context.Context, r LifecycleRecord, q MaintenanceR
 	if err := c.ports.Routes.Apply(ctx, q.Routes); err != nil {
 		return fail(err)
 	}
+	result.record.resolverRemoved = false
 	if err := c.save(ctx, &result.record, "maintenance-resolver"); err != nil {
 		return fail(err)
 	}

@@ -46,8 +46,9 @@ var reg = registry{live: map[int64]*entry{}, closing: map[int64]*entry{}}
 func code(c engine.Code) int32 { return int32(c) }
 
 // ConfigureProcessParams applies process-wide settings once, before the
-// first engine exists. A repeat with identical values succeeds; different
-// values, or any call after an engine was created, return ESTATE.
+// first engine exists. A repeat with the accepted values succeeds, also after
+// an engine was created, and applies nothing. Different values, or a first
+// call after an engine was created, return ESTATE.
 func ConfigureProcessParams(p engine.ProcessParams) int32 {
 	if err := p.Validate(); err != nil {
 		return code(engine.EINVAL)

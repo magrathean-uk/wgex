@@ -97,6 +97,10 @@ func TestPairWithoutConfiguration(t *testing.T) {
 	if p.ListenPorts != [2]uint16{} || p.UAPI != [2]string{} {
 		t.Fatalf("unconfigured pair has state: %+v", p)
 	}
+	if extra, err := CreatePair([]byte(`{"configure":false} {}`), nil, nil); err == nil {
+		DestroyPair(extra.ID)
+		t.Fatal("trailing data accepted")
+	}
 	if _, err := CreatePair([]byte(`{"bogus":1}`), nil, nil); err == nil {
 		t.Fatal("unknown field accepted")
 	}

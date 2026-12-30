@@ -27,6 +27,7 @@ type uapiPeer struct {
 	SendAttempts   uint64
 	SendFailStreak uint64
 	SendLast       time.Time // of the latest send attempt
+	SendFailures   uint64
 }
 
 // uapiState is the secret-free subset of an IpcGetOperation dump.

@@ -29,7 +29,10 @@ func (c *Configuration) Release() { c.Secrets.Release() }
 
 // Parse parses borrowed wg-quick bytes under the default name "Tunnel". limits may be nil.
 func Parse(data []byte, limits *Limits) (*Configuration, error) {
-	l := limitsOrDefault(limits)
+	l, err := limitsOrDefault(limits)
+	if err != nil {
+		return nil, err
+	}
 	name := "Tunnel"
 	if r := []rune(name); len(r) > l.MaximumNameCharacters {
 		name = string(r[:l.MaximumNameCharacters])
@@ -39,7 +42,11 @@ func Parse(data []byte, limits *Limits) (*Configuration, error) {
 
 // ParseNamed parses borrowed bytes under a profile name.
 func ParseNamed(data []byte, name string, limits *Limits) (*Configuration, error) {
-	return parse(data, name, limitsOrDefault(limits))
+	l, err := limitsOrDefault(limits)
+	if err != nil {
+		return nil, err
+	}
+	return parse(data, name, l)
 }
 
 // ParseWiping parses and then wipes data on success and failure. Give it uniquely owned storage.
@@ -54,11 +61,15 @@ func ParseNamedWiping(data []byte, name string, limits *Limits) (*Configuration,
 	return ParseNamed(data, name, limits)
 }
 
-func limitsOrDefault(l *Limits) Limits {
+// limitsOrDefault checks a caller's limits as NewLimits does: the struct can be built without it.
+func limitsOrDefault(l *Limits) (Limits, error) {
 	if l == nil {
-		return DefaultLimits
+		return DefaultLimits, nil
 	}
-	return *l
+	if !l.valid() {
+		return Limits{}, ErrInvalidLimits
+	}
+	return *l, nil
 }
 
 type pfield struct {

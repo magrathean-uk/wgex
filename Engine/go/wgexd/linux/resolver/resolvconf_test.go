@@ -5,6 +5,7 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -164,4 +165,41 @@ func TestResolvConfManagedLinkAndLostLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	code(t, r.Apply(ctx, intent), contract.HostUnsupportedPlatform)
+}
+
+func TestResolvConfRetryNeedsADurableRename(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "resolv.conf")
+	original := []byte("# Managed by WGEX\nnameserver 192.0.2.1\n")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	ledger := &confLedger{}
+	r := NewResolvConf(path, ledger, func(context.Context, ports.Resource) (bool, error) { return true, nil })
+	intent := ports.ResolverIntent{Resource: resource("7", "link"), DefaultRoute: true, Servers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}}
+	actual, broken := syncDir, true
+	syncDir = func(dir string) error {
+		if broken {
+			return errors.New("injected sync failure")
+		}
+		return actual(dir)
+	}
+	defer func() { syncDir = actual }()
+	for range 2 {
+		if r.Apply(ctx, intent) == nil {
+			t.Fatal("applied without a sync")
+		}
+	}
+	for range 2 {
+		if r.Remove(ctx, intent.Resource) == nil || ledger.record == nil {
+			t.Fatal("removed without a sync")
+		}
+	}
+	broken = false
+	if err := r.Remove(ctx, intent.Resource); err != nil || ledger.record != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != string(original) {
+		t.Fatalf("restore %q", b)
+	}
 }

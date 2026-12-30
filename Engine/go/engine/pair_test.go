@@ -94,7 +94,7 @@ func TestForceHandshakeKeepsRoamedEndpoint(t *testing.T) {
 	waitFor(t, 5*time.Second, "a new handshake initiated by B", func() bool {
 		st := p.b.stats(t).Peers[0]
 		return p.b.rec.count(logSentInit) > sentB && p.a.rec.count(logRecvInit) > recvA &&
-			st.LastHandshakeTime > before.LastHandshakeTime
+			laterHandshake(st.LastHandshakeTime, before.LastHandshakeTime)
 	})
 	after := p.b.stats(t)
 	if len(after.Peers) != 1 || after.Peers[0].Endpoint != roamed {
@@ -209,13 +209,19 @@ func TestSetConfigErrorRestoresPrevious(t *testing.T) {
 	})
 
 	// Shape errors are rejected before wireguard-go sees the document.
+	// Complete but for the one fault, so that no other rule can refuse it.
+	device := "private_key=" + hexKey(p.a.key.priv) + "\nlisten_port=0\n"
+	complete := device + "replace_peers=true\n"
+	if err := ValidateFullConfig([]byte(complete)); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range [][]byte{
-		[]byte("private_key=" + hexKey(p.a.key.priv) + "\npublic_key=" + hexKey(p.b.key.pub) + "\n"), // no replace_peers
-		[]byte("replace_peers=true\nupdate_only=true\n"),
-		[]byte("replace_peers=true\nprivate_key\n"),
-		[]byte("replace_peers=false\n"),
-		[]byte("replace_peers=true\n\nlisten_port=1\n"),
-		[]byte("replace_peers=true\npublic_key=zz\n"),
+		[]byte(device), // no replace_peers
+		[]byte(complete + "update_only=true\n"),
+		[]byte(complete + "private_key\n"),
+		[]byte(device + "replace_peers=false\nreplace_peers=true\n"),
+		[]byte(complete + "\nlisten_port=1\n"),
+		[]byte(complete + "public_key=zz\n"),
 		{},
 	} {
 		if err := p.a.e.SetConfig(bad); CodeOf(err) != EINVAL {
@@ -378,4 +384,28 @@ func waitQuiet(t *testing.T, s *side, quiet time.Duration) {
 		}
 		return time.Since(since) >= quiet
 	})
+}
+
+// laterHandshake compares instants: RFC3339Nano trims trailing zeroes, so the
+// strings do not sort by time.
+func laterHandshake(a, b string) bool {
+	at, errA := time.Parse(time.RFC3339Nano, a)
+	bt, errB := time.Parse(time.RFC3339Nano, b)
+	return errA == nil && errB == nil && at.After(bt)
+}
+
+func TestLaterHandshake(t *testing.T) {
+	const tenth, later = "2026-01-01T00:00:00.1Z", "2026-01-01T00:00:00.12Z"
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{later, tenth, true}, {tenth, later, false}, {tenth, tenth, false},
+		{"2026-01-01T00:00:00.1Z", "2026-01-01T00:00:00Z", true},
+		{"", tenth, false}, {tenth, "", false},
+	} {
+		if laterHandshake(tc.a, tc.b) != tc.want {
+			t.Errorf("laterHandshake(%q, %q) != %v", tc.a, tc.b, tc.want)
+		}
+	}
 }

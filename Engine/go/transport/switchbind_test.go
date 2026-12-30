@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -333,5 +334,74 @@ func TestSendStatsTableEvictsOnlyIdleEntries(t *testing.T) {
 	send(addr(2000))
 	if len(sb.stats) != maxSendStats+1 || sb.SendStatsFor(current).Attempts != 2 {
 		t.Fatalf("recent entries evicted: size %d", len(sb.stats))
+	}
+}
+
+// joiningInner waits for its reader on Close, as UDP does.
+type joiningInner struct {
+	fakeInner
+	wg       sync.WaitGroup
+	refused  atomic.Int32
+	overflow int // packets the reader delivers on its first open
+}
+
+func (j *joiningInner) Open(port uint16, r *Receiver) (uint16, error) {
+	n := j.overflow
+	j.overflow = 0
+	j.wg.Add(1)
+	go func() {
+		defer j.wg.Done()
+		for range n {
+			if !r.Deliver(r.Get()) {
+				j.refused.Add(1)
+				return
+			}
+		}
+	}()
+	return j.fakeInner.Open(port, r)
+}
+func (j *joiningInner) Close() error {
+	j.wg.Wait()
+	return j.fakeInner.Close()
+}
+
+func TestSwitchBindSwapWithAFullReceiveQueue(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		a := &joiningInner{fakeInner: fakeInner{kind: "a"}, overflow: receiveQueue + 1}
+		b := &fakeInner{kind: "b", failOpen: fail}
+		sb := New(a)
+		fns, _, err := sb.Open(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for len(sb.recv.ch) < receiveQueue {
+			time.Sleep(time.Millisecond)
+		}
+		swapped := make(chan error, 1)
+		go func() { swapped <- sb.Swap(b) }()
+		select {
+		case err = <-swapped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("swap waits for the consumer")
+		}
+		if (err != nil) != fail || a.refused.Load() != 1 {
+			t.Fatal(err, a.refused.Load())
+		}
+		for range receiveQueue {
+			if _, _, err := recvOne(t, fns[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		active := b
+		if fail {
+			active = &a.fakeInner
+		}
+		active.inject(t, "after", netip.MustParseAddrPort("192.0.2.1:51820"))
+		if got, _, err := recvOne(t, fns[0]); err != nil || got != "after" {
+			t.Fatalf("receive after swap = %q %v", got, err)
+		}
+		if err := sb.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
