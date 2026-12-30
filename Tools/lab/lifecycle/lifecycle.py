@@ -467,6 +467,7 @@ class Lab:
         if not conf.endswith(f"{name}.conf"):
             raise RuntimeError(f"the guest did not write the synthetic conf for {name}")
         rows.open_app()
+        rows.keep_import_source(required=False)  # an earlier run's question holds back this file
         # The product's own `wgex import` hands the file to the running app (its review still asks); the click route stays as the
         # fallback so a first run that finds the CLI route unusable still sets up, and says so.
         sent = self.fields("cli-import", conf)
@@ -480,6 +481,7 @@ class Lab:
         ident = rows.wait("tunnel stored", 30, lambda: rows.profile_id(name))
         if not ident:
             raise RuntimeError(f"the synthetic tunnel {name} was not stored")
+        rows.keep_import_source()
         return ident.upper()
 
     def create_draft(self, name):

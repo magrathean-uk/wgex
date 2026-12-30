@@ -116,6 +116,9 @@ _iperf3_spec.loader.exec_module(IPERF3)
 _harness_spec = importlib.util.spec_from_file_location("live_lab_harness", ROOT / "Tools/lab/harness.py")
 HARNESS = importlib.util.module_from_spec(_harness_spec)
 _harness_spec.loader.exec_module(HARNESS)
+_sheet_spec = importlib.util.spec_from_file_location("live_lab_import_sheet", ROOT / "Tools/lab/import_sheet.py")
+SHEET = importlib.util.module_from_spec(_sheet_spec)
+_sheet_spec.loader.exec_module(SHEET)
 # M03-T03. M5.3-07 is the one row that installs a different bundle on purpose (check-verdicts.UPDATE_ROW; a test keeps the
 # two equal): its end-of-row installed re-measure is replaced by the update bundle's own hashes and receipt.
 UPDATE_ROW = "M5.3-07"
@@ -3415,7 +3418,34 @@ class Session:
         if "id=wgex.importReview.duplicate |" in dump:
             self.click("Replace")
         self.click_id("wgex.importReview.importAndConnect" if connect else "wgex.importReview.importLabel")
+        self.keep_import_source()
         self.select_profile(profile)
+
+    def keep_import_source(self):
+        """Keep File on the import sheet's question about the added file (import_sheet). A read that shows no window says
+        nothing, so it never counts as the sheet gone."""
+        state = {}
+
+        def shown(identifier):
+            try:
+                dump = self.read_dump("1", identifier=identifier, targeted=True, check=False)
+            except RuntimeError:
+                dump = ""
+            present = dump_carries(dump, identifier)
+            state["read"] = present or "AXWindow" in dump
+            return present
+
+        def until(probe):
+            deadline = self.runner.monotonic() + HARNESS.seconds("GUI_IMPORT_REVIEW")
+            while True:
+                value = probe()
+                if value and state["read"]:
+                    return value
+                if self.runner.monotonic() >= deadline:
+                    return None
+                self.pause(0.5)
+
+        SHEET.keep_file(shown, self.click_id, until)
 
     def endpoint_name_step(self, action, *args, **kwargs):
         return self.ssh(shlex.join(["bash", self.stage + "/endpoint-name.sh", action, *args]), **kwargs)

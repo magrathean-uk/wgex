@@ -136,6 +136,8 @@ class RecordedRunner:
         # wgex.main.profiles element, so only the helper's window fallback can press keys (L17).
         self.title_status, self.profiles_identifier = None, True
         self.names, self.importing_name = {}, None
+        # The import sheet's Keep File / Move to Trash question: while it is shown the window takes nothing else.
+        self.asking = False
         self.guest_files = {}
         self.corrupt_guest_copy = False
         self.diagnostics_tail = ("start failed, type: DaemonPortError case: system code: 5\n" * 50).encode()
@@ -357,11 +359,15 @@ class RecordedRunner:
             if self.review_remaining:
                 self.review_remaining -= 1
                 controls = [c for c in controls if not c[1].startswith("wgex.importReview.") and c[0] != "Replace"]
+            if self.asking:
+                controls = controls + [["Keep File", "wgex.importReview.keepFile", 220, 10]]
             lines = [f'{"AXRadioGroup" if identifier == "wgex.importReview.duplicate" else "AXRadioButton" if name == "Replace" else "AXStaticText" if identifier.startswith("wgex.main.tunnel.") else "AXButton"} | name={name} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true' for name,identifier,x,y in controls]
             # ax-dump.applescript leads with the window; its title is the selected profile name.
             lines.insert(0, f"AXWindow | name={self.title()} | value= | desc= | id= | pos=0,0 size=800x600 en=")
             return self.reply(argv, ("\n".join(lines) + "\n").encode())
         if args[:2] == ["gui", "keys"]:
+            if self.asking:
+                raise AssertionError("keys sent behind the import sheet's Keep File question")
             # args: gui keys APP WINDOW IDENTIFIER up|down COUNT [fallback]; SwiftUI rows follow arrow keys only.
             path = b"path=identifier\n"
             if args[4] == "wgex.main.profiles" and not self.profiles_identifier:
@@ -382,6 +388,12 @@ class RecordedRunner:
         if args[:2] in (["gui", "click"], ["gui", "press"]):
             # gui press APP WINDOW IDENTIFIER press X Y ROLE [LABEL]: the element path actuates the control at its fallback point.
             xy = press_point(args)
+            if self.asking and xy != (230, 20):
+                raise AssertionError("a press behind the import sheet's Keep File question")
+            if xy == (230, 20):
+                self.asking = False
+            if xy in [(35, 20), (30, 20)]:
+                self.asking = True
             if xy == (35, 20):
                 # The Import and Connect review button selects the profile being imported.
                 self.imported()
@@ -401,6 +413,8 @@ class RecordedRunner:
                 raise AssertionError("sidebar row clicks do not select in SwiftUI (L14)")
             return self.reply(argv, b"path=element\n" if args[1] == "press" else b"")
         if args[:2] == ["gui", "run"] and args[2:5] == ["open", "-a", "WGEX"] and len(args) > 5:
+            if self.asking:
+                raise AssertionError("a file opened while the import sheet waits for Keep File")
             self.review_remaining = self.review_delay
             profile = Path(args[-1]).stem
             self.importing_name = profile
