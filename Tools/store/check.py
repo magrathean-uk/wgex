@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -130,8 +131,24 @@ def check_listing(listing_path, banned_path):
 
 
 def read_plist(path):
+    """The root of the property list; OSError or ValueError (InvalidFileException is one) when it cannot be read."""
     with open(path, "rb") as handle:
-        return plistlib.load(handle)
+        try:
+            return plistlib.load(handle)
+        except ExpatError as error:  # broken or truncated XML
+            raise ValueError(f"invalid XML: {error}") from error
+
+
+def check_export_key(path, shown):
+    try:
+        plist = read_plist(path)
+    except (OSError, ValueError) as error:
+        return [f"export: cannot read {shown}: {error}"]
+    if not isinstance(plist, dict):
+        return [f"export: {shown} is not a dictionary"]
+    if not isinstance(plist.get(EXPORT_KEY), bool):
+        return [f"export: {shown} has no boolean {EXPORT_KEY}"]
+    return []
 
 
 def accessed_api_entries(manifest):
@@ -145,7 +162,7 @@ def check_manifest_content(path):
     """A manifest must say: no tracking, no tracking domains, no collected data, and only known API reasons."""
     try:
         manifest = read_plist(path)
-    except (OSError, plistlib.InvalidFileException, ValueError) as error:
+    except (OSError, ValueError) as error:
         return [f"manifest: {path} is not a readable property list: {error}"]
     if not isinstance(manifest, dict):
         return [f"manifest: {path} is not a dictionary"]
@@ -189,7 +206,7 @@ def check_user_defaults(root):
         return []
     try:
         entries, _ = accessed_api_entries(read_plist(Path(root) / APP_MANIFEST))
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except (OSError, ValueError):
         return []  # check_sources reports a missing or unreadable manifest.
     if any(entry.get("NSPrivacyAccessedAPIType") == _CATEGORY + "UserDefaults" for entry in entries):
         return []
@@ -205,14 +222,7 @@ def check_sources(root):
         else:
             errors += check_manifest_content(path)
     for source in EXPORT_PLISTS:
-        path = Path(root) / source
-        try:
-            value = read_plist(path).get(EXPORT_KEY)
-        except (OSError, plistlib.InvalidFileException, ValueError) as error:
-            errors.append(f"export: cannot read {source}: {error}")
-            continue
-        if not isinstance(value, bool):
-            errors.append(f"export: {source} has no boolean {EXPORT_KEY}")
+        errors += check_export_key(Path(root) / source, source)
     return errors
 
 
@@ -231,13 +241,7 @@ def check_archived(app):
         if (app / relative).is_file():
             errors += check_manifest_content(app / relative)
     for relative in ("Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"):
-        try:
-            value = read_plist(app / relative).get(EXPORT_KEY)
-        except (OSError, plistlib.InvalidFileException, ValueError) as error:
-            errors.append(f"export: cannot read {app / relative}: {error}")
-            continue
-        if not isinstance(value, bool):
-            errors.append(f"export: {app / relative} has no boolean {EXPORT_KEY}")
+        errors += check_export_key(app / relative, app / relative)
     return errors
 
 
