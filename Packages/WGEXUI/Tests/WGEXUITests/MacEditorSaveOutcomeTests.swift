@@ -18,6 +18,7 @@
             var installed: [UUID: TunnelProfile] = [:]
             var refusesStartup = false
             var refusesRevocation = false
+            var loginItem = false
             /// Hook requests, each with the tunnel calls made before it.
             var hookCalls: [(String, [FakeTunnelBackend.Call])] = []
         }
@@ -40,7 +41,7 @@
                     service.installed[profile.id] = profile
                     if service.refusesStartup, option != .off { throw TunnelError.permissionDenied }
                 },
-                setLoginItem: { _ in },
+                setLoginItem: { service.loginItem = $0 },
                 saveDocument: { try await persistence.store.save($0) }, loadProfiles: { try await persistence.store.list() },
             )
             let hooks = MacHookOperations(
@@ -101,6 +102,7 @@
             #expect(try await rig.app.profileStore.load(original.id) == original)
             #expect(rig.app.shell.profiles == [original])
             #expect(rig.service.installed[original.id]?.interface.dns == original.interface.dns)
+            #expect(!rig.service.loginItem)
             #expect(try rig.app.repository.pendingRepairs().isEmpty)
 
             // Accepted, the same edit is stored whole.

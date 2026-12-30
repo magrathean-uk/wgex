@@ -13,6 +13,11 @@
         private let loadProfiles: () async throws -> [TunnelProfile]
         private let keepsLoginItem: () async -> Bool
 
+        /// True while a save of the tunnel changes startup: the caller's profile then holds the options to go back to, and the
+        /// stored document is the one that save wrote and will undo itself.
+        // swiftformat:disable:next redundantInternal
+        @TaskLocal internal nonisolated static var isSavingTunnel = false
+
         /// Injects daemon, login-item and storage operations.
         public init(
             saveDaemon: @escaping (TunnelProfile, MacStartupOption) async throws -> Void,
@@ -30,7 +35,7 @@
             // One list answers both what is stored now and which other tunnels connect at login.
             let profiles = try await loadProfiles()
             // The option goes onto the stored document: a caller's cached copy may be older, and must not undo what is newer.
-            // A failure puts it back. Inside a save of the tunnel this is the document that save wrote, and the save undoes it.
+            // A failure puts it back.
             let stored = profiles.first { $0.id == profile.id } ?? profile
             var updated = stored
             updated.macOptions = option.profileOptions
@@ -42,9 +47,11 @@
                 try await applyLoginItem(otherLogin || option == .login)
                 try await saveDocument(updated)
             } catch {
-                let previous = MacStartupOption(options: profile.macOptions)
                 var restored = stored
-                restored.macOptions = profile.macOptions
+                if Self.isSavingTunnel {
+                    restored.macOptions = profile.macOptions
+                }
+                let previous = MacStartupOption(options: restored.macOptions)
                 try? await saveDaemon(restored, previous)
                 try? await applyLoginItem(otherLogin || previous == .login)
                 try? await saveDocument(stored)

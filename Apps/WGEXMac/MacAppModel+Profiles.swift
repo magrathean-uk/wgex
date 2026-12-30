@@ -128,11 +128,7 @@
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
                     if restarts { try await self.shell.installRunningEdit(saved) }
                     try await self.withdrawHooksConsent(hookEditor, of: saved.id)
-                    if previous?.macOptions != saved.macOptions {
-                        var startupProfile = saved
-                        startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
-                        try await self.shell.persistStartup(startupProfile, option: option)
-                    }
+                    try await self.changeStartup(of: saved, from: previous, to: option)
                 }
                 if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
                     shell.profiles[index] = saved
@@ -154,6 +150,16 @@
                 }
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
+        }
+
+        /// The startup part of an editor save: the controller gets the earlier options as the ones to go back to.
+        private func changeStartup(of saved: TunnelProfile, from previous: TunnelProfile?, to option: MacStartupOption) async throws {
+            guard previous?.macOptions != saved.macOptions else { return }
+            var startupProfile = saved
+            startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
+            try await MacStartupController.$isSavingTunnel.withValue(true) {
+                try await shell.persistStartup(startupProfile, option: option)
+            }
         }
 
         /// A replaced key has a fresh reference (keys are copy-on-write), so the documents tell whether the service still holds
