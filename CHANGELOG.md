@@ -49,6 +49,7 @@ without leading zeros), as the [release steps](docs/release.md#per-release) desc
 
 ### Fixed
 
+- Mac: the main window could look empty before the first tunnel was added and while it asked for the kill switch choice, because its content was laid out taller than the window. It now keeps to the window.
 - Mac: an `MTU` above 1420 in a configuration is used on a network whose frames are large enough for it. Without an `MTU` line it stays at 1420 or less.
 - Mac: the first-connection test no longer fails a quiet tunnel that carries only IPv6. It sends its one-byte datagram into a range of that tunnel.
 - iPhone and iPad: a VPN configuration that you deleted or changed in Settings during a save is no longer created again or replaced when WGEX was ended before it had undone that save.

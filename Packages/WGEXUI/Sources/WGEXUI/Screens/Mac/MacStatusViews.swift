@@ -58,6 +58,9 @@
                     }
                     .padding(.horizontal, 24)
                 }
+                // The split view takes its least height from this column measured without any width, where wrapping text is one
+                // word wide. Without a least width here both columns grow taller than the window and their top is cut off.
+                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar(removing: .title)
                 .navigationTitle(model.showsSettings ? model.settingsTab.title : model.shownProfile?.name ?? MacStrings.appName)
                 .overlay(alignment: .bottom) {
