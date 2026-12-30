@@ -7,7 +7,7 @@ import unittest
 import test_gui_element as element
 
 LIVE = element.LIVE
-WINDOW = "AXWindow | name=Service | value= | desc= | id= | pos=62,30 size=900x738\n"
+WINDOW = "AXWindow | name=Background Service | value= | desc= | id= | pos=62,30 size=900x738\n"
 # The live match (ledger lastDump): AXButton, enabled, frame 170,391 105x24; the title is not the label.
 BUTTON = ("AXButton | name=missing value | value= | desc= | id=" + LIVE.FINISH_UPDATE
           + " | pos=170,391 size=105x24 en=true\n")
@@ -35,6 +35,8 @@ class FinishUpdatePressTests(unittest.TestCase):
         self.assertEqual([argv[3] for argv in element.gui(runner, "press")], [LIVE.FINISH_UPDATE])
 
 
+# The same window before the offer is read: the page's title is the confirmation of the sidebar choice.
+PAGE = WINDOW
 # M03-T17: M5.3-07 lost 1.6 s and 4 s of hand-off probe coverage because the next generator started only once the Settings
 # window was open and its tab selected, and the tab selection alone took about 46 s (six failed lookups before the title press).
 GENERATOR_SECONDS = LIVE.UPDATE_PROBE_ROUNDS * 0.5 - 0.5   # the generator's real window is about 59.7 s
@@ -44,28 +46,24 @@ class SlowTabTests(unittest.TestCase):
     """The real open_settings, select_settings_tab and press_finish_update on a fake clock where every console step is slow."""
 
     def slow_session(self):
-        runner, live = element.session(WINDOW + BUTTON)
+        runner, live = element.session(PAGE + BUTTON)
         starts = []
         live.start_probe = lambda state, role: starts.append(runner.monotonic()) or dict(started=runner.monotonic())
-        real_click, real_lab = live.click, live.lab
+        real_lab = live.lab
 
-        def click(label, identifier=None, window="1", timeout=None):
-            if identifier == LIVE.FINISH_UPDATE:
-                return real_click(label, identifier, window=window, timeout=timeout)
-            runner.clock += 18                      # a lookup that spends its search and then fails
-            if label is None:
-                raise ValueError("missing or ambiguous accessible control")
-            return None
-
-        def press_title(title, window="1", timeout=None, container_role="AXToolbar"):
-            runner.clock += 18
-            raise ValueError("missing or ambiguous accessible control")
+        def sidebar(window, identifier):
+            runner.clock += 24                      # a sidebar step that spends its time and finds no row to act on
+            return False
 
         def lab(*args, **kw):
             runner.clock += 12 if args[:2] == ("gui", "activate") else 1   # a slow window activation
             return real_lab(*args, **kw)
 
-        live.click, live.press_title, live.lab = click, press_title, lab
+        def arrows(window, identifier):
+            runner.clock += 24
+            return True
+
+        live.click_sidebar_page, live.arrow_to_sidebar_page, live.lab = sidebar, arrows, lab
         return runner, live, starts
 
     def keep_probing(self, runner, live, starts):
@@ -138,7 +136,7 @@ class SlowTabTests(unittest.TestCase):
 
     def test_a_failed_tab_selection_still_ticks_before_it_raises(self):
         runner, live, starts = self.slow_session()
-        live.walk_read = lambda window, **kw: WINDOW.replace("name=Service", "name=General")
+        live.walk_read = lambda window, **kw: WINDOW.replace("name=Background Service", "name=General")
         keep_probing = self.keep_probing(runner, live, starts)
         with self.assertRaises(LIVE.RowFailure) as raised:
             live.select_settings_tab("1", "Service", keep_probing)

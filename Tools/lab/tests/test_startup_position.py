@@ -30,7 +30,8 @@ ROW_PRESS = ["press", "WGEX", "1", LIVE.STARTUP_ROW, "press", "641", "607", "AXB
 DONE_PRESS = ["press", "WGEX", "1", LIVE.SHEET_DONE, "press", "703", "461", "AXButton"]
 OPTION_FRAMES = {"off": "frame=619,270,57x16", "login": "frame=619,292,99x16", "boot": "frame=619,315,87x16"}
 SHEET_VALUE = re.compile(r"(AXRadioButton \| name=missing value \| value=)[01]")
-ALLOW_LAN = LIVE.ALLOW_LAN_TOGGLE
+# A recorded Protection toggle to drive Session.toggle_until with. The current Mac app has no Allow local network switch.
+ALLOW_LAN = "wgex.protection.allowLocalNetwork"
 BUTTON = re.compile(r"(AXRadioButton \| name=Connection at startup \| value=)([01])( \| desc=radio button \| id= \| pos=\d+,\d+ )")
 
 
@@ -458,6 +459,21 @@ class AllowLANToggleRunner(run8.Run8Runner):
         return result
 
 
+def read_allow_lan(live):
+    raw = live.guest_action("allow-lan-state", check=False).decode(errors="replace").strip()
+    return {"allowLAN=true": True, "allowLAN=false": False}.get(raw)
+
+
+def switch_allow_lan_off(live, read=None):
+    """Session.toggle_until on the recorded toggle, with a named gap when the guest never reads it off."""
+    current, presses, toggle = live.toggle_until(ALLOW_LAN, read or (lambda: read_allow_lan(live)), False)
+    live.ledger.append(dict(allowLANRequested=False, allowLANReported=current, togglePresses=presses))
+    if current is not False:
+        raise LIVE.RowFailure("allowLANNotApplied", f"the daemon journal reports allowLAN {current} after {presses} press(es) of "
+                              f"{ALLOW_LAN} (toggle value {toggle})")
+    return current
+
+
 def allow_lan_presses(runner):
     return sum(1 for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"] and ALLOW_LAN in argv)
 
@@ -475,7 +491,7 @@ class AllowLANSecondPressTests(unittest.TestCase):
     def test_a_late_journal_with_the_toggle_off_gets_more_time_and_no_second_press(self):
         runner = AllowLANToggleRunner(lag=self.CONFIRM_SECONDS + 5)
         live = LIVE.Session("fixture", {}, runner=runner)
-        self.assertIs(live.set_allow_lan_off(), False)
+        self.assertIs(switch_allow_lan_off(live), False)
         self.assertEqual(allow_lan_presses(runner), 1)
         self.assertFalse(runner.allow_lan, "never pressed back on")
         self.assertEqual(toggle_reads(live), [(1, True), (2, False)])
@@ -489,7 +505,7 @@ class AllowLANSecondPressTests(unittest.TestCase):
         runner = AllowLANToggleRunner(lag=None)
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure) as raised:
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live)
         self.assertEqual(raised.exception.reason, "allowLANNotApplied")
         self.assertIn(f"after 1 press(es) of {ALLOW_LAN} (toggle value False)", str(raised.exception))
         self.assertEqual(allow_lan_presses(runner), 1)
@@ -498,7 +514,7 @@ class AllowLANSecondPressTests(unittest.TestCase):
     def test_a_press_that_did_not_land_is_pressed_again(self):
         runner = AllowLANToggleRunner(misses=1)
         live = LIVE.Session("fixture", {}, runner=runner)
-        self.assertIs(live.set_allow_lan_off(), False)
+        self.assertIs(switch_allow_lan_off(live), False)
         self.assertEqual(allow_lan_presses(runner), 2)
         self.assertEqual(toggle_reads(live), [(1, True), (2, True)])
 
@@ -506,15 +522,14 @@ class AllowLANSecondPressTests(unittest.TestCase):
         runner = AllowLANToggleRunner(misses=1, unreadable=True)
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure) as raised:
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live)
         self.assertEqual(raised.exception.reason, "allowLANNotApplied")
         self.assertEqual(allow_lan_presses(runner), 0, "the journal reads on and the toggle cannot be read: no press")
         self.assertEqual(toggle_reads(live), [(1, None)])
         runner = AllowLANToggleRunner()
         live = LIVE.Session("fixture", {}, runner=runner)
-        live.journal_allow_lan = lambda: None
         with self.assertRaises(LIVE.RowFailure):
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live, lambda: None)
         self.assertEqual(toggle_reads(live), [(1, True), (2, False)], "an unreadable journal reads the toggle before the first press too")
         self.assertEqual(allow_lan_presses(runner), 1, "pressed only while the toggle read on")
         self.assertFalse(runner.allow_lan)
@@ -533,7 +548,7 @@ class CompareAndPressTests(unittest.TestCase):
         runner = AllowLANToggleRunner(shown="0")
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure) as raised:
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live)
         self.assertEqual(raised.exception.reason, "allowLANNotApplied")
         self.assertEqual(allow_lan_presses(runner), 0, "a press on a toggle that reads off would propose on, a loosening change")
         self.assertEqual(toggle_reads(live), [(1, False)])
@@ -542,7 +557,7 @@ class CompareAndPressTests(unittest.TestCase):
         runner = AllowLANToggleRunner(sequence=["1", "0"])
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure) as raised:
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live)
         self.assertEqual(raised.exception.reason, "allowLANNotApplied")
         self.assertEqual(allow_lan_presses(runner), 0)
         moved = next(item for item in live.ledger if "toggleSeen" in item)
@@ -554,14 +569,14 @@ class CompareAndPressTests(unittest.TestCase):
         runner = AllowLANToggleRunner(sequence=["1", "0", "1", "0", "1", "0"])
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure):
-            live.set_allow_lan_off()
+            switch_allow_lan_off(live)
         self.assertEqual(allow_lan_presses(runner), 0)
         self.assertEqual(len(element.gui(runner, "dump")), 4, "read, refused, read, refused: no third attempt")
 
     def test_the_compare_is_made_in_the_dump_the_press_is_taken_from(self):
         runner = AllowLANToggleRunner()
         live = LIVE.Session("fixture", {}, runner=runner)
-        live.set_allow_lan_off()
+        switch_allow_lan_off(live)
         order = [argv[3] for argv in runner.commands if argv[:3] == ["just", "lab", "gui"] and argv[3] in ("dump", "press")]
         self.assertEqual(order[:3], ["dump", "dump", "press"], "the read, the press-time dump, then the press")
         self.assertIsNone(live.toggle_expected, "the expectation never outlives the press")
@@ -576,7 +591,7 @@ class DaemonBackedToggleTests(unittest.TestCase):
     def test_a_slow_daemon_gets_a_second_press_with_the_toggle_reading_on(self):
         runner = AllowLANToggleRunner(lag=self.CONFIRM_SECONDS + 5, daemon_backed=True)
         live = LIVE.Session("fixture", {}, runner=runner)
-        self.assertIs(live.set_allow_lan_off(), False)
+        self.assertIs(switch_allow_lan_off(live), False)
         self.assertEqual(allow_lan_presses(runner), 2)
         self.assertFalse(runner.allow_lan, "both presses proposed off; Allow LAN never came back on")
         self.assertEqual(toggle_reads(live), [(1, True), (2, True)])
@@ -589,7 +604,7 @@ class DaemonBackedToggleTests(unittest.TestCase):
         live = LIVE.Session("fixture", {}, runner=runner)
         for attempt in (1, 2):
             with self.assertRaises(LIVE.RowFailure) as raised:
-                live.set_allow_lan_off()
+                switch_allow_lan_off(live)
             self.assertEqual(raised.exception.reason, "allowLANNotApplied")
             self.assertEqual(allow_lan_presses(runner), LIVE.TOGGLE_PRESS_LIMIT, f"attempt {attempt}: never more than the limit in total")
         self.assertEqual(len(live.toggle_journal[ALLOW_LAN]), LIVE.TOGGLE_PRESS_LIMIT)

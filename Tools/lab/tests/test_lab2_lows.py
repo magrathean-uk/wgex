@@ -15,7 +15,7 @@ import test_reboot_followups as followups
 import test_startup_position as position
 
 LIVE, V = element.LIVE, followups.V
-ALLOW_LAN = LIVE.ALLOW_LAN_TOGGLE
+ALLOW_LAN = position.ALLOW_LAN
 DUMP = element.OFFSCREEN.splitlines(keepends=True)
 LOCKDOWN_LINE = next(line for line in DUMP if "id=wgex.protection.lockdown " in line)
 ALLOW_LAN_LINE = next(line for line in DUMP if "id=" + ALLOW_LAN + " " in line)
@@ -58,7 +58,7 @@ class PressAttemptJournalTests(unittest.TestCase):
         reasons = []
         for _ in range(3):
             with self.assertRaises(LIVE.RowFailure) as raised:
-                live.set_allow_lan_off()
+                position.switch_allow_lan_off(live)
             reasons.append(raised.exception.reason)
         self.assertEqual(position.allow_lan_presses(runner), LIVE.TOGGLE_PRESS_LIMIT, "at most the limit in total, the failed reply included")
         self.assertEqual(reasons, ["guiActionFailed:" + ALLOW_LAN, "allowLANNotApplied", "allowLANNotApplied"])
@@ -78,7 +78,7 @@ class PressAttemptJournalTests(unittest.TestCase):
         runner = position.AllowLANToggleRunner(sequence=["1", "0"])
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure):
-            live.set_allow_lan_off()
+            position.switch_allow_lan_off(live)
         self.assertEqual(live.toggle_journal[ALLOW_LAN], [], "nothing was sent to the helper, so nothing is journalled")
         self.assertEqual(position.allow_lan_presses(runner), 0)
 
@@ -86,7 +86,7 @@ class PressAttemptJournalTests(unittest.TestCase):
         runner = position.AllowLANToggleRunner(unreadable=True)
         live = LIVE.Session("fixture", {}, runner=runner)
         with self.assertRaises(LIVE.RowFailure):
-            live.set_allow_lan_off()
+            position.switch_allow_lan_off(live)
         self.assertEqual(live.toggle_journal[ALLOW_LAN], [])
 
 

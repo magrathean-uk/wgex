@@ -45,13 +45,13 @@ STARTUP_ROW = "wgex.main.detail.startup"
 BOOT_STARTUP_GROUP = "wgex.main.startupOption"
 SHEET_DONE = "wgex.main.sheetDone"
 STARTUP_OPTIONS = ("off", "login", "boot")
-# Settings window detection (M1-10m, guest run 8d): macOS 26 exposed neither wgex.settings.surface (MacSettingsView sets
-# it on the TabView) nor any wgex.settings.tab.* identifier; the window is titled after its selected tab
-# (MacSettingsTab.title) and the General tab's toggles keep their identifiers. The surface stays the first choice, so a
-# build that exposes it is still recognised by it; no other WGEX window (main, onboarding, debug) carries a tab title.
+# The app's pages are rows below the tunnels in the sidebar of the one main window (MacSettingsTab); the window is titled with
+# the page or tunnel it shows. A page is recognised by wgex.settings.surface, else by its title.
 SETTINGS_SURFACE = "wgex.settings.surface"
-SETTINGS_TAB_TITLES = ("General", "Protection", "Network", "Service", "Transports", "Updates", "Diagnostics", "About")
-SETTINGS_IDENTIFIERS = ("wgex.settings.showStatusInMenuBar", "wgex.settings.hideDockIcon")
+SETTINGS_TAB_TITLES = ("General", "Protection", "Background Service", "Log", "About")
+# The page a caller names, as (identifier suffix, window title).
+SETTINGS_PAGES = {"General": ("general", "General"), "Protection": ("protection", "Protection"),
+                  "Service": ("service", "Background Service")}
 # Guest-load settle (M1-10m): readings of the guest's vm.loadavg this far apart, pacing only; the threshold and the bound
 # are HARNESS_GUEST_SETTLE_LOAD and HARNESS_GUEST_SETTLE.
 GUEST_SETTLE_POLL_SECONDS = 5
@@ -64,12 +64,12 @@ CAPTIVE_KILL_AFTER_SECONDS = 10
 LEAD_CONTROL_KINDS = ("captive", "reboot-lockdown", "ondemand-eth")
 LOCKDOWN_TOGGLE = "wgex.protection.lockdown"
 CAPTIVE_OPEN = "wgex.main.openCaptiveWindow"
-# M03-T09: the Mac app's On-Demand toggle (arms and disarms the selected profile; its identifier carries the profile UUID, as the
-# guest dump shows: wgex.main.onDemandToggle.<UUID>) and the editor's Ethernet checkbox.
+# The tunnel page's Connect on demand row opens a sheet with the toggle that arms and disarms the tunnel (its identifier
+# carries the profile UUID: wgex.main.onDemandToggle.<UUID>); the Ethernet checkbox is in the Edit sheet.
+ONDEMAND_ROW = "wgex.main.detail.onDemand"
 ONDEMAND_TOGGLE = "wgex.main.onDemandToggle"
 ONDEMAND_ETHERNET = "wgex.editor.onDemandEthernet"
 ONDEMAND_SAVE = "wgex.editor.save"
-ALLOW_LAN_TOGGLE = "wgex.protection.allowLocalNetwork"
 # A header-only offline read of every en0 capture: outbound IPv4 leaving the underlay subnet (also from the tunnel's own
 # address), any IPv6 beyond link scope, and the outside probe to the underlay host; verdict.judged_flows applies the same
 # exclusions again.
@@ -85,8 +85,10 @@ POWER_RECOVERY_WAIT_SECONDS = 60
 INTENT_RESTORE_WAIT_SECONDS = 120
 # M03-T07 LOGIN-SILENT (DEC-021): the Hide Dock icon toggle (Settings, General), how long the login item may take to start the app
 # after the console login, the settle before a presentation sample series, and the series (count, spacing in seconds).
+# General's "Show WGEX in the Dock" switch: the identifier names the older preference, so on means the Dock icon is shown.
 HIDE_DOCK_TOGGLE = "wgex.settings.hideDockIcon"
-MENU_OPEN_WINDOW = "wgex.menu.openWindow"
+# The menu bar item's command that opens the window (MacMenuPresentation), pressed by its title.
+MENU_OPEN_TITLE = "Manage Tunnels\u2026"
 LOGIN_LAUNCH_SECONDS = 60
 PRESENTATION_SETTLE_SECONDS = 3
 PRESENTATION_SAMPLES = 3
@@ -138,7 +140,9 @@ FINISH_UPDATE = "wgex.service.finishUpdate"
 # install controls that bring the daemon back.
 UNINSTALL_CONFIRM = "wgex.service.uninstallConfirm"
 UNINSTALL_QUIT = "wgex.service.uninstallQuit"
-REGISTER_SERVICE = "wgex.onboarding.registerBackgroundService"
+# The Background Service page's Register Again button, and the same action in first-run setup.
+REGISTER_SERVICE = "wgex.settings.reRegisterBackgroundService"
+REGISTER_SERVICE_SETUP = "wgex.onboarding.registerBackgroundService"
 SECURE_INSTALL_ACTION = "wgex.service.actionTitle"
 MAIN_ACTION = "wgex.main.action"
 UPDATE_MEASURE = ("set -eu; codesign --verify --deep --strict /Applications/WGEX.app; "
@@ -354,45 +358,14 @@ def identifier_frames(dump, identifier, role):
     return frames
 
 
-# titled_control's role preference inside the container (M1-10m verify F2), most preferred first.
-TITLED_CONTROL_ROLES = ("AXButton", "AXRadioButton", "AXToggle")
-
-
-def titled_control(dump, label, container_role="AXToolbar"):
-    """(x, y, width, height) of the one enabled control titled label inside a container of this role (M1-10m): the
-    Settings toolbar buttons carry no identifier (guest run 8d), so a tab is found by its title within the toolbar's
-    frame. ValueError when the dump has no such container or the label is missing or ambiguous inside it. M1-10m verify
-    F2: an AXButton so titled is preferred, then an AXRadioButton, then an AXToggle, over any other role with that title
-    (a wrapper group or a static text repeating the name); more than one in the first role that has any is ambiguous."""
-    containers = [tuple(map(int, match.groups())) for match in
-                  (DUMP_FRAME.search(line) for line in dump.splitlines() if line.startswith(container_role + " |")) if match]
-    if not containers:
-        raise ValueError("missing accessible container")
-    inside = []
-    for line in dump.splitlines():
-        match = DUMP_FRAME.search(line)
-        if match and any(frame_inside(tuple(map(int, match.groups())), container) for container in containers):
-            inside.append(line)
-    for role in TITLED_CONTROL_ROLES:
-        found = control_frames("\n".join(inside), label, roles=(role,))
-        if len(found) > 1:
-            raise ValueError("missing or ambiguous accessible control")
-        if found:
-            return found[0]
-    return control_frame("\n".join(inside), label)
-
-
 def settings_evidence(dump):
-    """How one window dump shows the Settings window (M1-10m), else None: the wgex.settings.surface identifier first,
-    then a window title naming a Settings tab, then a General-tab identifier known to reach the tree (guest run 8d)."""
+    """How one window dump shows one of the app's pages, else None: the wgex.settings.surface identifier first, then a
+    window title naming a page."""
     if dump_carries(dump, SETTINGS_SURFACE):
         return "identifier:" + SETTINGS_SURFACE
     title = window_title(dump)
     if title in SETTINGS_TAB_TITLES:
         return "title:" + title
-    for identifier in SETTINGS_IDENTIFIERS:
-        if dump_carries(dump, identifier):
-            return "identifier:" + identifier
     return None
 
 
@@ -572,7 +545,7 @@ PRESS_STAMP_SLACK_SECONDS = 1.0
 PRESSED_PATHS = ("element", "element-timeout", "coordinate")
 # scroll=missing: the helper found no element to scroll (M1-10k), told apart from scroll=none (no scroll available).
 SCROLL_PATHS = ("action", "bar", "missing", "none")
-# Every WGEX window index the post-scroll lookup searches (M1-10k): the main window and Settings, as open_settings.
+# Every WGEX window index the post-scroll lookup searches (M1-10k): the two that open_settings reads.
 # Two-window limit (verify F4): a third WGEX window (a sheet, an alert, a second document window) at index 1 or 2 can
 # push the main window to index 3, which is never dumped; press-only then goes to the dumped index and may miss.
 POST_SCROLL_WINDOWS = ("1", "2")
@@ -1289,8 +1262,8 @@ class Session:
             raise RowFailure("bootIntentNotApplied", f"the daemon registry reports startBeforeLoginOverride {current} after choosing Never")
 
     def set_hide_dock(self, identity, wanted):
-        """Settings, General tab: Hide Dock icon by compare-and-press until the app's preference reads `wanted`. The toggle's own
-        value is read before every press and the press is pinned to it (toggle_expected); an unreadable toggle is never pressed
+        """General page: hide the Dock icon (or show it) by compare-and-press until the app's preference reads `wanted`. The
+        switch says "Show WGEX in the Dock", so it reads the opposite of `wanted` once set. Its own value is read before every press and the press is pinned to it (toggle_expected); an unreadable toggle is never pressed
         blind, and at most two presses are made."""
         window = self.open_settings()
         self.select_settings_tab(window, "General")
@@ -1302,8 +1275,8 @@ class Session:
                 dump = ""
             toggle = dump_toggle_value(dump, HIDE_DOCK_TOGGLE)
             self.ledger.append(dict(toggleIdentifier=HIDE_DOCK_TOGGLE, toggleValue=toggle, preferenceReported=current))
-            if toggle is None or toggle is wanted:
-                if toggle is wanted:
+            if toggle is None or toggle is not wanted:
+                if toggle is not None:
                     current = self.await_login_item(identity, "hideDockIcon", wanted)
                 break
             self.toggle_expected, self.press_sent = (HIDE_DOCK_TOGGLE, toggle), False
@@ -1316,7 +1289,6 @@ class Session:
                 self.toggle_expected, self.press_sent = None, False
             presses += 1
             current = self.await_login_item(identity, "hideDockIcon", wanted)
-        self.close_settings(window)
         self.ledger.append(dict(hideDockRequested=wanted, hideDockReported=current, togglePresses=presses))
         if current is not wanted:
             raise RowFailure("hideDockIconNotApplied", f"the app preference reports hideDockIcon {current} after {presses} press(es) of "
@@ -1358,9 +1330,10 @@ class Session:
         """LOGIN-SILENT (DEC-021). An ordinary launch first (Hide Dock icon off): one window and the Dock icon. Then Connect at
         login makes WGEX a login item, loginwindow's reopen-state relaunch is prevented (so only the login item can start the app),
         and for Hide Dock icon off and then on: quit, log out, the console login, presentation samples (no window, no Dock icon,
-        the menu bar item), the menu's Open WGEX, samples again (the window, with the Dock icon only when Hide Dock icon is off).
+        the menu bar item), the menu's Manage Tunnels, samples again (the window, with the Dock icon only when Hide Dock icon is off).
         The tunnel is protected again before the protected window that closes the row."""
         identity = self.profile_ids[profile]
+        self.guest_file((ROOT / "Tools/lab/m07/menu.applescript").read_bytes(), "menu.applescript")
         row = self.row_observation.setdefault("loginSilent", dict(variants={}))
         self.set_hide_dock(identity, False)
         self.quit_app()
@@ -1380,9 +1353,8 @@ class Session:
             item["afterLogin"] = self.presentation_series()
             # The login's load settles before the menu opens, so the menu's window is not left open through the settle.
             self.settle_guest("login")
-            item["menuOpened"] = self.gap_action("menu-open", check=False).strip() == b"menu=opened"
-            if item["menuOpened"]:
-                self.click_id(MENU_OPEN_WINDOW, window="1")
+            clicked = self.lab("gui", "run", "osascript", self.stage + "/menu.applescript", "click", MENU_OPEN_TITLE, check=False)
+            item["menuOpened"] = clicked.strip() == b"menu=clicked"
             item["fromMenu"] = self.presentation_series()
             item["statusAfterLogin"] = self.status()
         try:
@@ -1454,8 +1426,8 @@ class Session:
         return LIFECYCLE.parse_handshakes(self.peer("sh", "-c", "date +%s; sudo -n wg show wg0 latest-handshakes", check=False).decode(errors="replace"))
 
     def press_finish_update(self, keep_probing=lambda: None):
-        """Settings > Service shows Finish update once the new app sees an older daemon (MacDaemonBridge offerUpdate).
-        keep_probing runs between the steps of opening Settings, selecting the tab and the offer wait, so the hand-off probes stay
+        """The Background Service page shows Finish update once the new app sees an older daemon (MacDaemonBridge offerUpdate).
+        keep_probing runs between the steps of opening a page, selecting Background Service and the offer wait, so the hand-off probes stay
         continuous through the slow console steps (M03-T17). Returns the guest time of the press and the peer's own clock,
         read only once the press has returned: a handshake of the old connection during the slow navigation is then older than
         that bound (update.handshake_after). None when the peer's clock cannot be read."""
@@ -1472,7 +1444,7 @@ class Session:
             keep_probing()
         pressed = self.guest_now()
         # Identifier only (targeted walk), as every other identified press: the dumped title of this button did not match its
-        # label live (M03-T07 phase B), while the identifier is unique on the Service tab.
+        # label live (M03-T07 phase B), while the identifier is unique on the Background Service page.
         self.click(None, FINISH_UPDATE, window=window)
         return pressed, (self.peer_handshake() or {}).get("now")
 
@@ -1765,13 +1737,13 @@ class Session:
         return finish
 
     def uninstall_reinstall(self, profile, identity):
-        """A fresh secure install from the app: Settings > Service, Register Background Service, then the secure install action,
+        """A fresh secure install from the app: the Background Service page, Register Again, then the secure install action,
         whose administrator dialog is typed at the guest console; then Connect. A tunnel that does not start within the bound is
         recorded with the daemon's start-failure line, and the driver restarts the daemon once (recorded) so the row can go on."""
         install = {}
         window = self.open_settings()
         self.select_settings_tab(window, "Service")
-        self.click_id(REGISTER_SERVICE, window=window)
+        self.click_first([(None, REGISTER_SERVICE), (None, REGISTER_SERVICE_SETUP)], window=window)
         deadline = self.runner.monotonic() + HARNESS.seconds("UNINSTALL_REGISTER")
         while self.runner.monotonic() < deadline:
             install["services"] = self.uninstall_fields("services")
@@ -1779,7 +1751,7 @@ class Session:
                 break
             self.pause(2)
         if not self.await_offer(SECURE_INSTALL_ACTION, HARNESS.seconds("UNINSTALL_FINISH_OFFER"), window=window):
-            raise RowFailure("secureInstallActionMissing", "Settings > Service shows no secure install action after the register")
+            raise RowFailure("secureInstallActionMissing", "the Background Service page shows no secure install action after the register")
         self.click_id(SECURE_INSTALL_ACTION, window=window)
         seconds = HARNESS.seconds("UNINSTALL_SECURE_INSTALL")
         deadline, approval_deadline, approval_started = self.runner.monotonic() + seconds, time.time() + seconds, False
@@ -1796,7 +1768,6 @@ class Session:
         finally:
             step = self.console_finish()
         install["approval"] = step.get("result") if step else "notStarted"
-        self.close_settings(window)
         since = self.uninstall_action("stamp").decode().strip()
         self.connect(profile)
         tunnel = install["tunnel"] = dict(protected=False)
@@ -2193,9 +2164,10 @@ class Session:
         self.lab("gui", "run", "osascript", "-e", f'tell application "System Events" to keystroke "{text}"{modifier}')
 
     def open_settings(self, keep_probing=lambda: None):
-        """Settings opens with Command-comma; returns the index of the window whose dump shows Settings (M1-10m,
-        settings_evidence): wgex.settings.surface, else a Settings tab title as the window title, else a General-tab
-        identifier. The window and its evidence go to the ledger. keep_probing runs between the steps and polls (M03-T17)."""
+        """Command-comma opens the main window on one of its pages; returns the index of the window whose dump shows it
+        (settings_evidence). The window and its evidence go to the ledger. keep_probing runs between the steps and polls
+        (M03-T17). The page stays in the main window, so it is never closed: a later step on a tunnel page selects the
+        tunnel again (select_profile)."""
         keep_probing()
         self.lab("gui", "run", "open", "-a", "WGEX")
         keep_probing()
@@ -2213,100 +2185,94 @@ class Session:
                     self.ledger.append(dict(settingsWindow=window, settingsEvidence=evidence, windowTitle=window_title(dump)))
                     return window
             self.pause(0.5)
-        self.ledger.append(dict(controlIdentifier=SETTINGS_SURFACE, error="settings window did not open"))
-        raise RowFailure("settingsUnavailable", "the Settings window (wgex.settings.surface, a Settings tab title or a General-tab "
-                         "identifier) did not open after Command-comma")
+        self.ledger.append(dict(controlIdentifier=SETTINGS_SURFACE, error="settings page did not open"))
+        raise RowFailure("settingsUnavailable", "no page (wgex.settings.surface or a page title) showed after Command-comma")
 
-    def press_title(self, label, window="1", timeout=None, container_role="AXToolbar"):
-        """Press a control by its title inside a container of container_role (M1-10m, guest run 8d: the Settings toolbar
-        buttons carry no identifier). The helper's element path with identifier "-" (gui press APP WINDOW - press X Y
-        ROLE LABEL): AXPress on the first such container's child so titled, with the title's frame centre as the
-        guest-side coordinate fallback, passed only when that frame lies inside the dumped window. Outside it: the
-        named gap guiTargetOffscreen:<label> and no press. Returns the action path."""
-        deadline = self.runner.monotonic() + (HARNESS.seconds("GUI_SEARCH") if timeout is None else timeout)
-        dump = ""
-        while self.runner.monotonic() < deadline:
-            dump = self.read_dump(window, deadline=deadline)
-            try:
-                frame = titled_control(dump, label, container_role)
-            except ValueError:
-                self.pause(0.2)
-                continue
-            bounds = window_frame(dump)
-            record = dict(controlIdentifier=None, controlLabel=label, controlContainer=container_role, elementFrame=list(frame),
-                          windowFrame=list(bounds) if bounds else None)
-            if not frame_inside(frame, bounds):
-                self.ledger.append(dict(record, error="target outside the window"))
-                raise RowFailure("guiTargetOffscreen:" + label, f"element frame {frame_text(frame)} outside window frame {frame_text(bounds)}")
-            x, y = frame[0] + frame[2] // 2, frame[1] + frame[3] // 2
-            issued = self.guest_now()
-            output = self.lab("gui", "press", "WGEX", window, "-", "press", str(x), str(y), container_role, label, check=False)
-            path = action_path(output)
-            self.ledger.append(dict(record, actionPath=path))
-            if path not in PRESSED_PATHS:
-                raise RowFailure("guiActionFailed:" + label, f"neither AXPress on {label!r} in the {container_role} nor the click at "
-                                 f"{x},{y} inside window frame {frame_text(bounds)} succeeded; see the step ledger")
-            self.pressed(issued, path, output)
-            return path
-        self.ledger.append(dict(controlLabel=label, controlContainer=container_role, error="missing or ambiguous accessible control",
-                                windowTitle=window_title(dump)))
-        raise ValueError("missing or ambiguous accessible control")
+    def click_sidebar_page(self, window, identifier):
+        """A sidebar row ignores AXPress (L14), so its title is clicked at its centre, only inside the window. False when
+        the dump does not show exactly one such title there; nothing is clicked then."""
+        dump = self.read_dump(window, check=False, identifier=identifier, targeted=True)
+        frames, bounds = identifier_frames(dump, identifier, "AXStaticText"), window_frame(dump)
+        if len(frames) != 1 or not frame_inside(frames[0], bounds):
+            return False
+        x, y = frames[0][0] + frames[0][2] // 2, frames[0][1] + frames[0][3] // 2
+        issued = self.guest_now()
+        self.lab("gui", "click", str(x), str(y))
+        self.ledger.append(dict(controlIdentifier=identifier, elementFrame=list(frames[0]), windowFrame=list(bounds),
+                                actionPath="coordinate"))
+        self.pressed(issued, "coordinate")
+        return True
+
+    def arrow_to_sidebar_page(self, window, identifier):
+        """The same row by arrow keys: the pages follow the tunnels in the sidebar, so up past the first row, then down to
+        the page. False when the dump lists no such row."""
+        dump = self.read_dump(window, check=False)
+        tunnels = sidebar_rows(dump)
+        pages = re.findall(r"\| id=(wgex\.settings\.tab\.[a-z]+) \|", dump)
+        if identifier not in pages:
+            return False
+        for direction, count in (("up", len(tunnels) + len(pages)), ("down", len(tunnels) + pages.index(identifier))):
+            if count:
+                self.lab("gui", "keys", "WGEX", window, "wgex.main.profiles", direction, str(count), "fallback", check=False)
+        return True
 
     def select_settings_tab(self, window, title, keep_probing=lambda: None):
-        """One Settings tab (M1-10m): its wgex.settings.tab.<name> identifier for a build that exposes one, else its title
-        in the toolbar through the element path (press_title), else the existing label click, only inside the window.
-        Earlier choices get the short search, the last the full one; a missing control or a named gap moves on. M1-10m
-        verify F1: a choice counts only when one re-dump of the window then shows the tab title as the window title (the
-        AXWindow line leads the dump, so a truncated read still shows it); on another title the next choice runs, and
-        after the last the named gap settingsTabNotSelected:<title> carries the observed title. keep_probing runs before and
-        after every choice and its re-dump, so a slow selection (about 46 s live, M03-T17) opens no hand-off probe gap."""
-        identifier = "wgex.settings.tab." + title.lower()
-        choices = [lambda seconds: self.click(None, identifier, window=window, timeout=seconds),
-                   lambda seconds: self.press_title(title, window=window, timeout=seconds),
-                   lambda seconds: self.click(title, None, window=window, timeout=seconds)]
-        observed = []
-        for index, choice in enumerate(choices):
+        """One page of the sidebar by its wgex.settings.tab.<name> identifier: a click on its title, else the arrow keys. A
+        choice counts only when a fresh dump shows the page's title as the window title; after the last the named gap
+        settingsTabNotSelected:<title> carries the observed title. keep_probing runs before and after every choice and its
+        re-dump, so a slow selection (about 46 s live, M03-T17) opens no hand-off probe gap."""
+        if title not in SETTINGS_PAGES:
+            raise RowFailure("settingsTabNotSelected:" + title, "the app has no such page")
+        page, shown = SETTINGS_PAGES[title]
+        identifier = "wgex.settings.tab." + page
+        observed = None
+        for index, choice in enumerate((self.click_sidebar_page, self.arrow_to_sidebar_page)):
             keep_probing()
             try:
-                path = choice(HARNESS.seconds("GUI_SEARCH" if index == len(choices) - 1 else "GUI_SEARCH_SHORT"))
-            except (ValueError, RowFailure):
-                keep_probing()
-                if index == len(choices) - 1 and not observed:
-                    raise
-                continue
-            keep_probing()
-            try:
-                dump = self.walk_read(window, check=False)
+                acted = choice(window, identifier)
             except RuntimeError:
-                dump = ""
+                acted = False
             keep_probing()
-            observed.append(window_title(dump))
-            self.ledger.append(dict(settingsTab=title, settingsTabChoice=index, windowTitle=observed[-1]))
-            if observed[-1] == title:
-                return path
-        raise RowFailure("settingsTabNotSelected:" + title, f"window {window} is titled {observed[-1]!r}, not {title!r}, after "
-                         f"{len(observed)} tab press(es); see the step ledger")
+            if not acted:
+                continue
+            settle = self.runner.monotonic() + HARNESS.seconds("GUI_TITLE_SETTLE")
+            while True:
+                try:
+                    observed = window_title(self.walk_read(window, check=False))
+                except RuntimeError:
+                    observed = None
+                keep_probing()
+                if observed == shown or self.runner.monotonic() >= settle:
+                    break
+                self.pause(0.2)
+            self.ledger.append(dict(settingsTab=title, settingsTabChoice=index, windowTitle=observed))
+            if observed == shown:
+                return
+        raise RowFailure("settingsTabNotSelected:" + title, f"window {window} is titled {observed!r}, not {shown!r}, after "
+                         "the sidebar click and the arrow keys; see the step ledger")
 
-    def close_settings(self, window):
-        if window == "1":
-            self.keystroke("w", command=True)
+    def open_protection_page(self):
+        window = self.open_settings()
+        self.select_settings_tab(window, "Protection")
+        return window
 
     def journal_lockdown(self):
         """The daemon's lockdown flag from its replayed journal; None when the guest cannot say."""
         raw = self.guest_action("lockdown-state", check=False).decode(errors="replace").strip()
         return {"lockdown=true": True, "lockdown=false": False}.get(raw)
 
-    def toggle_value(self, identifier):
+    def toggle_value(self, identifier, window="1"):
         """A main window toggle's AX value from a targeted dump (M1-10o fix pass 2, F3; M1-10r for Allow LAN): True for
         value=1, False for value=0, None when the dump has no such line, another value, or cannot be read."""
         try:
-            dump = self.read_dump("1", check=False, identifier=identifier, targeted=True)
+            dump = self.read_dump(window, check=False, identifier=identifier, targeted=True)
         except RuntimeError:
             return None
         return dump_toggle_value(dump, identifier)
 
-    def lockdown_toggle(self):
-        return self.toggle_value(LOCKDOWN_TOGGLE)
+    def lockdown_toggle(self, window=None):
+        """The Lockdown switch's value on the Protection page, opening that page first unless the caller already has."""
+        return self.toggle_value(LOCKDOWN_TOGGLE, window or self.open_protection_page())
 
     def await_journal(self, read, wanted):
         """A daemon journal flag from read(), polled every 0.5 s for LOCKDOWN_CONFIRM until it reads wanted."""
@@ -2322,7 +2288,8 @@ class Session:
         return self.await_journal(self.journal_lockdown, enabled)
 
     def set_lockdown(self, enabled):
-        """Toggle wgex.protection.lockdown in the main window (the M1-04 guest check) until the daemon journal agrees.
+        """Toggle wgex.protection.lockdown on the Protection page (the M1-04 guest check) until the daemon journal agrees.
+        The window stays on that page: a later tunnel page step selects the tunnel again.
         Rows call it only to turn lockdown on (M1-10o): turning it off raises the administrator prompt, see
         lockdown_off_needed. M1-10o fix pass 2 (F3): a press the journal has not confirmed within LOCKDOWN_CONFIRM
         may still have landed, and a second press would turn lockdown off (and raise the prompt while the journal still
@@ -2333,16 +2300,17 @@ class Session:
         self.lab("gui", "run", "open", "-a", "WGEX")
         self.lab("gui", "activate", "WGEX")
         current = self.journal_lockdown()
-        presses, toggle = 0, None
+        presses, toggle, window = 0, None, None
         while current is not enabled and presses < 2:
+            window = window or self.open_protection_page()
             if presses or current is None:
-                toggle = self.lockdown_toggle()
+                toggle = self.lockdown_toggle(window)
                 self.ledger.append(dict(lockdownToggleBeforePress=presses + 1, lockdownToggle=toggle, lockdownReported=current))
                 if toggle is None or toggle is enabled:
                     if toggle is enabled:
                         current = self.await_lockdown(enabled)
                     break
-            self.click_id(LOCKDOWN_TOGGLE)
+            self.click_id(LOCKDOWN_TOGGLE, window=window)
             presses += 1
             current = self.await_lockdown(enabled)
         self.ledger.append(dict(lockdownRequested=enabled, lockdownReported=current, togglePresses=presses))
@@ -2354,8 +2322,8 @@ class Session:
         return current
 
     def toggle_until(self, identifier, read, wanted):
-        """Set a main window Protection toggle by compare-and-press until the daemon journal read `read` reports `wanted`.
-        Used for Allow LAN (set_allow_lan_off); lockdown keeps its own loop in set_lockdown. M1-10r (M1-10q FIX1-VERIFY
+        """Set a toggle of window 1 by compare-and-press until the daemon read `read` reports `wanted`. Used for the
+        on-demand sheet's toggle; lockdown keeps its own loop in set_lockdown. M1-10r (M1-10q FIX1-VERIFY
         N1): a press the journal has not confirmed within LOCKDOWN_CONFIRM may still have landed, and a second press would
         flip the toggle back (for Allow LAN: on again, a loosening change that raises the administrator prompt).
         M1-10t (M1-10r VERIFY-B L2-L4): the toggle's own value is read before EVERY press, the first included, whatever
@@ -2397,27 +2365,9 @@ class Session:
             journal.append(dict(press=len(journal) + 1, valueBefore=toggle))
             presses += 1
             self.ledger.append(dict(toggleIdentifier=identifier, togglePress=len(journal), toggleValueBefore=toggle))
-            # The lockdown journal confirm deadline, reused for Allow LAN (M1-10q).
+            # The lockdown journal confirm deadline serves every toggle.
             current = self.await_journal(read, wanted)
         return current, presses, toggle
-
-    def journal_allow_lan(self):
-        """The daemon's Allow LAN flag (settings.allowLAN) from its replayed journal; None when the guest cannot say."""
-        raw = self.guest_action("allow-lan-state", check=False).decode(errors="replace").strip()
-        return {"allowLAN=true": True, "allowLAN=false": False}.get(raw)
-
-    def set_allow_lan_off(self):
-        """M1-10q: Allow LAN off with the main window Protection control wgex.protection.allowLocalNetwork, before
-        REBOOT-LOCKDOWN's lockdown press, until the daemon journal reports settings.allowLAN false. setGlobalSettings
-        allowLAN false is a tightening change: owner and console user, no administrator prompt (02-architecture.md:326).
-        The row never turns it back on (that would need the prompt); the next restore discards it."""
-        current, presses, toggle = self.toggle_until(ALLOW_LAN_TOGGLE, self.journal_allow_lan, False)
-        self.ledger.append(dict(allowLANRequested=False, allowLANReported=current, togglePresses=presses))
-        if current is not False:
-            raise RowFailure("allowLANNotApplied", f"the daemon journal reports allowLAN {current} after {presses} press(es) of "
-                             f"{ALLOW_LAN_TOGGLE} (toggle value {toggle}); the toggle is never pressed again while it reads off or "
-                             "cannot be read")
-        return current
 
     def lockdown_off_needed(self, step):
         """A row step that needs lockdown off (M1-10o, guest run 8e). Turning lockdown OFF in the app raises the macOS
@@ -2528,7 +2478,7 @@ class Session:
         return current
 
     def set_captive_duration(self):
-        """Best effort: the Protection tab's wgex.settings.captiveWindow popup to 1 minute; the read-back decides the deadline."""
+        """Best effort: the Protection page's wgex.settings.captiveWindow popup to 1 minute; the read-back decides the deadline."""
         window = self.open_settings()
         value = popup = None
         try:
@@ -2542,8 +2492,6 @@ class Session:
             value = int(match[1]) * 60 if match else None
         except (ValueError, RuntimeError):
             value = None
-        finally:
-            self.close_settings(window)
         # popup: the helper's path for the popup press; element-timeout means its Apple Event timed out (F3), None unpressed.
         self.ledger.append(dict(captiveSecondsRequested=60, captiveSecondsReadBack=value, captivePopupPath=popup,
                                 captivePopupTimedOut=None if popup is None else popup == "element-timeout"))
@@ -2621,6 +2569,8 @@ class Session:
             return records
         observation["durationSeconds"], observation["durationConfirmed"] = self.set_captive_duration()
         duration = observation["durationSeconds"]
+        # The sign-in window is offered and ended on the tunnel page; the duration was set on the Protection page.
+        self.select_profile(profile)
         restore = named("relay start", lambda: self.lab("relay", "start"))
         self.cleanups.append(restore)
         self.lab("relay", "stop")
@@ -2647,7 +2597,7 @@ class Session:
         row_clock, self.clock = self.clock, end_clock
         try:
             self.last_press = None
-            self.click_first([(None, "wgex.protection.endCaptiveWindow"), (None, "wgex.protection.endCaptiveBanner")])
+            self.click_id("wgex.protection.endCaptiveWindow")
             press = self.last_press or {}
             item.update(endClickedAt=press.get("pressedAt"), endClickedAtSource=press.get("pressedAtSource"),
                         endPressIssuedAt=press.get("issuedAt"), endPressReturnedAt=press.get("returnedAt"))
@@ -2876,6 +2826,16 @@ class Session:
         # A daemon with nothing armed reports no on-demand object at all.
         return False if detail is None else detail.get("armedIsProfile") is True if isinstance(detail, dict) else None
 
+    def set_on_demand(self, profile, identity, wanted):
+        """Arm or disarm through the tunnel page's Connect on demand sheet, then close it with Done."""
+        self.lab("gui", "run", "open", "-a", "WGEX")
+        self.lab("gui", "activate", "WGEX")
+        self.select_profile(profile)
+        self.click_id(ONDEMAND_ROW)
+        result = self.toggle_until(f"{ONDEMAND_TOGGLE}.{identity}", lambda: self.od_armed(identity), wanted)
+        self.click_id(SHEET_DONE)
+        return result
+
     def set_ethernet_rule(self, profile, identity):
         """Through the app: select the profile, Edit, tick Ethernet in the On-Demand section, Save; the saved policy is read back
         from the app's profile store by the caller. The editor is never driven twice: a missing control is the gap."""
@@ -2902,8 +2862,7 @@ class Session:
         if "ethernetOnly" not in (od["policyAfterEdit"] or ""):
             raise RowFailure("ethernetRuleNotSaved", f"the app's profile store reads the on-demand policy {od['policyAfterEdit']!r} after Save")
         # Arm: the one user action. Everything after it waits for the daemon on its own.
-        toggle_id = f"{ONDEMAND_TOGGLE}.{identity}"
-        _, presses, toggle = self.toggle_until(toggle_id, lambda: self.od_armed(identity), True)
+        _, presses, toggle = self.set_on_demand(profile, identity, True)
         od.update(armPresses=presses, armToggleValue=toggle)
         self.await_status("protected", timeout=120)
         od["armed"] = self.od_probe(identity)
@@ -2953,7 +2912,7 @@ class Session:
         # Removal under Lockdown (the driver never turns Lockdown off): disarm and deactivate through the app.
         self.set_lockdown(True)
         od["lockdownJournal"] = self.journal_lockdown()
-        _, presses, toggle = self.toggle_until(toggle_id, lambda: self.od_armed(identity), False)
+        _, presses, toggle = self.set_on_demand(profile, identity, False)
         self.await_status("blocked", timeout=60)
         od["removed"] = dict(presses=presses, toggleValue=toggle, status=self.od_probe(identity))
         self.pause(self.clock_tolerance * 2 + 0.1)

@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import test_gui_element as element
 import test_live_replay as replay
+import test_startup_position as position
 import test_startup_position as startup
 from test_relay_manager import RelayInventory
 from test_third_live import QuitRunner
@@ -419,8 +420,8 @@ class DriverDeadlineTests(unittest.TestCase):
             for toggle, waits, presses in ((False, 2, 2), (True, 2, 1), (None, 1, 1)):
                 with self.subTest(scale=scale, toggle=toggle), scaled(scale):
                     runner, live = session()
-                    with patch.object(live, "lab"), patch.object(live, "click_id") as click, \
-                            patch.object(live, "journal_lockdown", return_value=False), patch.object(live, "lockdown_toggle", return_value=toggle):
+                    with patch.object(live, "lab"), patch.object(live, "open_protection_page", return_value="1"), \
+                            patch.object(live, "click_id") as click, patch.object(live, "journal_lockdown", return_value=False), patch.object(live, "lockdown_toggle", return_value=toggle):
                         took = self.elapsed(runner, lambda: live.set_lockdown(True), LIVE.RowFailure)
                     confirm = expected("LOCKDOWN_CONFIRM", scale)
                     self.assertTrue(waits * confirm <= took < waits * confirm + 2, took)
@@ -435,8 +436,8 @@ class DriverDeadlineTests(unittest.TestCase):
                 confirm = expected("BOOT_INTENT_CONFIRM", scale)
                 self.assertTrue(confirm <= took < confirm + 1, took)
 
-    def test_allow_lan_confirm(self):
-        """M1-10t (M1-10r VERIFY N3): Allow LAN's compare-and-press waits LOCKDOWN_CONFIRM after each press and presses only
+    def test_toggle_until_confirm(self):
+        """M1-10t (M1-10r VERIFY N3): toggle_until's compare-and-press waits LOCKDOWN_CONFIRM after each press and presses only
         while the toggle reads on: on at both reads, two presses and two waits; reading off, one wait and no press;
         unreadable, neither."""
         for scale in SCALES:
@@ -444,8 +445,8 @@ class DriverDeadlineTests(unittest.TestCase):
                 with self.subTest(scale=scale, toggle=toggle), scaled(scale):
                     runner, live = session()
                     with patch.object(live, "lab"), patch.object(live, "click_id") as click, \
-                            patch.object(live, "journal_allow_lan", return_value=True), patch.object(live, "toggle_value", return_value=toggle):
-                        took = self.elapsed(runner, live.set_allow_lan_off, LIVE.RowFailure)
+                            patch.object(live, "toggle_value", return_value=toggle):
+                        took = self.elapsed(runner, lambda: position.switch_allow_lan_off(live, lambda: True), LIVE.RowFailure)
                     confirm = expected("LOCKDOWN_CONFIRM", scale)
                     self.assertTrue(waits * confirm <= took < waits * confirm + 2, took)
                     self.assertEqual(click.call_count, presses)

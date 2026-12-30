@@ -271,9 +271,11 @@ class TargetCoverageTests(unittest.TestCase):
                     runner = run8.Run8Runner()
                     runner.boot_secret_mode = True
                 runner, _ = run8.run_row(row, runner)
-                self.assertEqual(gui(runner, "click"), [])
+                # A sidebar row ignores AXPress: its title is the one thing clicked.
+                sidebar = {"M5.3-10": 2, "REBOOT-LOCKDOWN": 1, "BOOT-SECRETS": 0}[row]
+                self.assertEqual(gui(runner, "click"), [["click", "360", "310"]] * sidebar, "only the Protection row's title")
                 pressed = {argv[6] for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"]}
-                expected = {"M5.3-10": {LOCKDOWN, "wgex.settings.tab.protection", "wgex.settings.captiveWindow", "wgex.main.openCaptiveWindow",
+                expected = {"M5.3-10": {LOCKDOWN, "wgex.settings.captiveWindow", "wgex.main.openCaptiveWindow",
                                         "wgex.protection.confirmCaptiveWindow", "wgex.protection.endCaptiveWindow"},
                             "REBOOT-LOCKDOWN": {LOCKDOWN},
                             "BOOT-SECRETS": {LIVE.STARTUP_ROW, "-", LIVE.SHEET_DONE}}[row]

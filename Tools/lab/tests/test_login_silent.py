@@ -131,7 +131,7 @@ class Guest:
 
     def action(self, action, *args, check=True, **kw):
         self.calls.append((action,) + args)
-        if action in ("logout", "menu-open"):
+        if action == "logout":
             self.order.append((action,))
         if action == "login-item-state":
             return f"autoConnectAtLogin={'true' if self.auto_login else 'false'}\nhideDockIcon={'true' if self.hide_dock else 'false'}\n".encode()
@@ -148,8 +148,6 @@ class Guest:
             if not self.running:
                 return b"sampledAt=1.0\nprocess=absent\n"
             return (window(not self.hide_dock) if self.window_open else SILENT).encode()
-        if action == "menu-open":
-            return b"menu=opened\n" if self.menu_works else b""
         raise AssertionError("unexpected guest action " + action)
 
 
@@ -173,13 +171,16 @@ def driven(guest, **overrides):
 
     def click(identifier, window="1", timeout=None):
         order.append(("click", identifier, window))
-        if identifier == LIVE.MENU_OPEN_WINDOW:
-            guest.window_open = True
 
     def lab(*args, **kw):
         order.append(("lab",) + args)
         if args[:4] == ("gui", "run", "open", "-a"):
             guest.running = guest.window_open = True
+        if args[:3] == ("gui", "run", "osascript") and args[3].endswith("/menu.applescript"):
+            order.append(("menu-open",) if args[4:] == ("click", "Manage Tunnels\u2026") else ("menu-other",) + args[4:])
+            if guest.menu_works:
+                guest.window_open = True
+                return b"menu=clicked\n"
         return b""
 
     def quit_app():
@@ -187,7 +188,7 @@ def driven(guest, **overrides):
         guest.running = guest.window_open = False
 
     patches = dict(gap_action=guest.action, app_running=lambda: guest.running, open_settings=lambda: "1", select_settings_tab=lambda *a: None,
-                   close_settings=lambda *a: None, select_profile=lambda profile: order.append(("select", profile)),
+                   select_profile=lambda profile: order.append(("select", profile)),
                    select_startup_option=startup, set_hide_dock=hide, quit_app=quit_app,
                    prevent_relaunch=prevent, click_id=click, lab=lab, status=lambda **kw: dict(phase="active", protection="protected"),
                    await_status=lambda *a, **kw: None, connect=lambda *a: order.append(("connect",)),
@@ -212,7 +213,7 @@ class DriverTests(unittest.TestCase):
                          "the ordinary launch quits; each variant quits before its logout, after the one prevention")
         self.assertEqual(order.count(("hideDock", True)), 1)
         self.assertEqual([step for step in order if step[0] == "click"],
-                         [("click", LIVE.STARTUP_ROW, "1"), ("click", LIVE.SHEET_DONE, "1")] + [("click", LIVE.MENU_OPEN_WINDOW, "1")] * 2)
+                         [("click", LIVE.STARTUP_ROW, "1"), ("click", LIVE.SHEET_DONE, "1")], "the menu item is no window control")
         row_press = order.index(("click", LIVE.STARTUP_ROW, "1"))
         self.assertEqual(order[row_press - 3:row_press + 3],
                          [("lab", "gui", "run", "open", "-a", "WGEX"), ("lab", "gui", "activate", "WGEX"), ("select", "full4"),
@@ -288,19 +289,19 @@ class HideDockTests(unittest.TestCase):
             state["presses"] += 1
             state["pref"] = not state["pref"]
 
-        patches = dict(open_settings=lambda: "2", select_settings_tab=lambda *a: None, close_settings=lambda *a: None, read_dump=read_dump,
+        patches = dict(open_settings=lambda: "2", select_settings_tab=lambda *a: None, read_dump=read_dump,
                        click_id=click, login_item_state=lambda identity: dict(autoConnectAtLogin=True, hideDockIcon=state["pref"]))
         return live, state, patches
 
     def test_the_opposite_value_is_pressed_once_and_read_back(self):
-        live, state, patches = self.session(["0"], False)
+        live, state, patches = self.session(["1"], False)
         with patch.multiple(live, **patches):
             live.set_hide_dock(PROFILE, True)
         self.assertEqual(state["presses"], 1)
         self.assertIsNone(live.toggle_expected)
 
     def test_an_already_set_preference_is_not_pressed(self):
-        live, state, patches = self.session(["1"], True)
+        live, state, patches = self.session(["0"], True)
         with patch.multiple(live, **patches):
             live.set_hide_dock(PROFILE, True)
         self.assertEqual(state["presses"], 0)
@@ -313,7 +314,7 @@ class HideDockTests(unittest.TestCase):
         self.assertEqual(state["presses"], 0)
 
     def test_a_press_that_never_reaches_the_preference_stops_after_two(self):
-        live, state, patches = self.session(["0"], False)
+        live, state, patches = self.session(["1"], False)
         def dead(identifier, window="1", timeout=None):
             state["presses"] += 1
         patches["click_id"] = dead
@@ -343,13 +344,15 @@ class GuestActionTests(unittest.TestCase):
         (support / "profiles" / (PROFILE.lower() + ".json")).write_text(json.dumps(dict(profile=dict(macOptions=dict(autoConnectAtLogin=True)))))
         result = self.run_action("login-item-state", PROFILE, home=home)
         self.assertEqual(result.stdout, "autoConnectAtLogin=true\nhideDockIcon=unset\n", result.stderr)
-        (support / "mac-preferences.json").write_text(json.dumps(dict(hideDockIcon=True)))
-        self.assertEqual(self.run_action("login-item-state", PROFILE, home=home).stdout, "autoConnectAtLogin=true\nhideDockIcon=true\n")
-        (support / "mac-preferences.json").write_text(json.dumps(dict(onboardingComplete=True)))
-        self.assertEqual(self.run_action("login-item-state", PROFILE, home=home).stdout, "autoConnectAtLogin=true\nhideDockIcon=false\n",
-                         "an absent key is the app's default, off")
+        # The file holds showDockIcon; the row asks whether the icon is hidden. The old hideDockIcon key is not read by the app.
+        for stored, hidden in ((dict(showDockIcon=True), "false"), (dict(showDockIcon=False), "true"),
+                               (dict(onboardingComplete=True), "true"), (dict(showDockIcon=True, hideDockIcon=True), "false")):
+            with self.subTest(stored=stored):
+                (support / "mac-preferences.json").write_text(json.dumps(stored))
+                self.assertEqual(self.run_action("login-item-state", PROFILE, home=home).stdout,
+                                 f"autoConnectAtLogin=true\nhideDockIcon={hidden}\n")
         other = "00000000-0000-4000-8000-000000000009"
-        self.assertEqual(self.run_action("login-item-state", other, home=home).stdout, "autoConnectAtLogin=unset\nhideDockIcon=false\n")
+        self.assertEqual(self.run_action("login-item-state", other, home=home).stdout, "autoConnectAtLogin=unset\nhideDockIcon=false\n", "the last stored file shows the icon")
         self.assertNotEqual(self.run_action("login-item-state", "not-a-uuid", home=home).returncode, 0)
 
     def stubs(self, console="labuser", running=True, osascript="process=running", app_type='"ApplicationType"="UIElement"'):
@@ -414,19 +417,12 @@ sudo() {{
         self.assertIn("set subroleName to value of attribute \"AXSubrole\" of w", script)
 
     def test_the_session_actions_refuse_another_console_user(self):
-        for name in ("presentation", "menu-open"):
+        for name in ("presentation",):
             with self.subTest(name):
                 self.assertNotEqual(self.run_action(name, stub=self.stubs(console="root")).returncode, 0)
 
-    def test_menu_open_clicks_the_menu_bar_item_in_the_console_session(self):
-        stub = self.stubs() + 'sudo() { printf "%s\\n" "$*" >&2; }\n'
-        result = self.run_action("menu-open", stub=stub)
-        self.assertEqual(result.stdout, "menu=opened\n")
-        self.assertIn("launchctl asuser 501 osascript -e", result.stderr)
-        self.assertIn("click menu bar item 1 of menu bar 2", result.stderr)
-
     def test_the_actions_never_touch_the_network_launchd_jobs_or_the_daemon(self):
-        for name in ("login-item-state", "presentation", "menu-open"):
+        for name in ("login-item-state", "presentation"):
             text = block(name)
             for word in ("pfctl", "route ", "networksetup", "kill", "bootout", "kickstart", "WGEXDaemon", "defaults write"):
                 self.assertNotIn(word, text, name)
