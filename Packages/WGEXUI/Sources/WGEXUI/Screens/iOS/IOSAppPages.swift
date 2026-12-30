@@ -241,7 +241,8 @@
             saving = true
             Task {
                 defer { saving = false }
-                if await model.saveProtection(current.committed, for: current.profileID),
+                let stored = model.profiles.first { $0.id == current.profileID }?.protection
+                if await model.saveProtection(current.committed(over: stored), for: current.profileID),
                    let profile = model.profiles.first(where: { $0.id == current.profileID })
                 {
                     draft = IOSProtectionDraft(profile: profile)

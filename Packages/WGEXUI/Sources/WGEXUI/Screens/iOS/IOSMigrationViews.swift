@@ -245,7 +245,7 @@
         private var check: Check {
             Check(
                 observation: model.killSwitchObservation, pending: model.killSwitchPending, untested: model.killSwitchUntested,
-                held: model.isBusy || !isEnabled, began: start.start(for: model.activeProfileID),
+                held: model.isBusy || model.editor != nil || !isEnabled, began: start.start(for: model.activeProfileID),
             )
         }
 
@@ -311,7 +311,9 @@
         }
 
         /// The due tunnel, claimed for this launch before any save begins: the window and the setup screen share the claims.
+        /// Nothing is claimed while an editor is open: the save restarts the tunnel under a draft that predates it.
         func claimKillSwitchDue(connectionStart: Date?) -> UUID? {
+            guard editor == nil else { return nil }
             let due = killSwitchDue(connectionStart: connectionStart, attempted: killSwitchAttempted)
             if let due { killSwitchAttempted.insert(due) }
             return due

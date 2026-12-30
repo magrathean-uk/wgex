@@ -456,6 +456,28 @@ private extension IOSProtectionApplyTests {
     }
 
     @Test
+    func `an editor left open keeps the kill switch from being applied, and its save cannot turn it off`() async throws {
+        let rig = try await rig()
+        let model = rig.model
+        await model.answerFirstTunnelOffer(killSwitch: true, for: [rig.home])
+        try await connectFromApp(rig)
+        let watcher = try await watchHandshake(rig)
+        let opened = model.profiles[0]
+        await model.openEditor(opened)
+        #expect(model.claimKillSwitchDue(connectionStart: .now - 60) == nil)
+        // A save that was already on its way when the editor opened still lands.
+        await model.applyPendingKillSwitch(to: rig.home)
+        #expect(model.profiles.first?.protection.killSwitch == true)
+        let editor = try #require(model.editor)
+        #expect(await model.commitEdit(opened, model: editor) == .saved)
+        #expect(model.profiles.first?.protection.killSwitch == true)
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        watcher.cancel()
+        await watcher.value
+        await rig.finish()
+    }
+
+    @Test
     func `the open Log asks the tunnel for its handshakes and lists them with what the app saw`() async throws {
         let rig = try await rig()
         try await connectFromApp(rig)

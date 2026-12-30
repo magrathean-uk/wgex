@@ -69,3 +69,15 @@ package enum EditorProtectionCopy {
         ProtectionWarnings.alwaysOnLockdownTurnedOn(platform: platform)
     }
 }
+
+public extension ProfileEditorModel {
+    /// The profile this editor saves over `stored`. The app can turn the kill switch on behind an open editor, so a draft
+    /// that left it as the editor opened it takes the stored value; a choice made in the editor stands.
+    func keepingSavedKillSwitch(_ profile: TunnelProfile, stored: TunnelProfile?) -> TunnelProfile {
+        guard let stored, stored.id == profile.id, profile.id == profileID,
+              profile.protection.killSwitch == openedKillSwitch else { return profile }
+        var kept = profile
+        kept.protection.killSwitch = stored.protection.killSwitch
+        return kept
+    }
+}
