@@ -8,7 +8,6 @@ import sys
 import tempfile
 import os
 from types import SimpleNamespace
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -283,7 +282,7 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         receiver = self.receiver()
 
         def control(label):
-            receiver.last_poll = time.monotonic() - 2.0
+            receiver.last_poll = R.time.monotonic() - 2.0
             receiver.poll()
             return True
         with patch.object(receiver, "control", side_effect=control):
