@@ -27,10 +27,13 @@ CONTROLS = {
     "wgex.settings.tab.service": ("AXButton", "Service", (340, 300)),
     "wgex.settings.tab.protection": ("AXButton", "Protection", (350, 300)),
     "wgex.settings.captiveWindow": ("AXPopUpButton", "Captive window", (360, 300)),
-    "": ("AXRadioButton", LIVE.BOOT_STARTUP_LABEL, (370, 300)),
+    LIVE.STARTUP_ROW: ("AXButton", "", (370, 300)),
     "wgex.protection.allowLocalNetwork": ("AXCheckBox", "Allow local network", (390, 300)),
 }
-POSITIONS = {(x + 10, y + 10): identifier or name for identifier, (_, name, (x, y)) in CONTROLS.items()}
+POSITIONS = {(x + 10, y + 10): identifier for identifier, (_, _, (x, y)) in CONTROLS.items()}
+# The start-up sheet: the radio buttons stand in one column in STARTUP_OPTIONS order, then Done.
+STARTUP_RADIOS = [(400, 400, 57, 16), (400, 422, 99, 16), (400, 445, 87, 16)]
+SHEET_DONE_POINT = (410, 490)
 TYPED = "request failed, type: DaemonPortError case: system code: 754"
 UNTYPED = "request failed, type: UnknownError case: withheld code: -1"
 
@@ -47,6 +50,8 @@ class Run8Runner(replay.RecordedRunner):
         self.allow_lan, self.allow_lan_works = True, True
         self.boot_intent = False
         self.boot_choice_works = True
+        # The tunnel page's start-up sheet and the option its radio buttons show as chosen.
+        self.startup_sheet, self.startup_option = False, "off"
         self.popup_value = "5 minutes"
         self.captive_until = None
         self.captive_seconds = 300
@@ -98,13 +103,20 @@ class Run8Runner(replay.RecordedRunner):
     def dump(self):
         lines = [f"AXWindow | name={self.title()} | value= | desc= | id= | pos=0,0 size=800x600 en="]
         lines.append("AXTabGroup | name=Settings | value= | desc= | id=wgex.settings.surface | pos=0,0 size=10x10 en=true")
-        # The startup radio buttons carry no identifier; their group does (M1-10j element path with a child label).
-        lines.append(f"AXRadioGroup | name= | value= | desc=Connection at startup | id={LIVE.BOOT_STARTUP_GROUP} | pos=365,295 size=30x30 en=true")
+        if self.startup_sheet:
+            # As on the guest: only the group has an identifier; a radio button is known by its place.
+            lines.append(f"AXRadioGroup | name=Connect automatically | value=missing value | desc=radio group | id={LIVE.BOOT_STARTUP_GROUP} | pos=400,400 size=99x61 en=true")
+            for option, (x, y, width, height) in zip(LIVE.STARTUP_OPTIONS, STARTUP_RADIOS):
+                lines.append(f"AXRadioButton | name=missing value | value={int(option == self.startup_option)} | desc=radio button | id= | pos={x},{y} size={width}x{height} en=true")
+            x, y = SHEET_DONE_POINT
+            lines.append(f"AXButton | name=missing value | value=missing value | desc=button | id={LIVE.SHEET_DONE} | pos={x - 10},{y - 10} size=20x20 en=true")
         for identifier, (role, name, (x, y)) in CONTROLS.items():
             if self.lockdown and identifier == "wgex.main.openCaptiveWindow" and not self.offers_under_lockdown:
                 continue  # the app offers no sign-in window under Lockdown
             if identifier == {"Protection": "wgex.main.openCaptiveWindow", "tunnel": "wgex.protection.lockdown"}.get(self.page):
                 continue  # on the other page
+            if identifier == LIVE.STARTUP_ROW and self.page == "Protection":
+                continue  # on the tunnel page only
             value = self.popup_value if role == "AXPopUpButton" else ""
             if identifier == "wgex.protection.allowLocalNetwork":
                 value = self.toggle_shown()
@@ -167,8 +179,14 @@ class Run8Runner(replay.RecordedRunner):
                 self.lockdown, self.page = not self.lockdown, "Protection"
             elif target == "wgex.protection.allowLocalNetwork" and self.allow_lan_works:
                 self.allow_lan = not self.allow_lan
-            elif target == LIVE.BOOT_STARTUP_LABEL and self.boot_choice_works:
-                self.boot_intent = True
+            elif target == LIVE.STARTUP_ROW:
+                self.startup_sheet = True
+            elif self.startup_sheet and replay.press_point(args) == SHEET_DONE_POINT:
+                self.startup_sheet = False
+            elif self.startup_sheet and args[-1] in [LIVE.frame_argument(frame) for frame in STARTUP_RADIOS]:
+                self.startup_option = LIVE.STARTUP_OPTIONS[[LIVE.frame_argument(frame) for frame in STARTUP_RADIOS].index(args[-1])]
+                if self.boot_choice_works:
+                    self.boot_intent = self.startup_option == "boot"
             elif target == "wgex.protection.confirmCaptiveWindow":
                 if self.connected:
                     self.captive_until = self.clock + self.captive_seconds
@@ -317,13 +335,18 @@ class BootSecretsTests(unittest.TestCase):
         runner.boot_secret_mode = True
         return runner
 
-    def test_startup_boot_is_chosen_in_settings_and_daemon_held_secrets_pass_without_an_app(self):
+    def test_startup_boot_is_chosen_on_the_tunnel_page_and_daemon_held_secrets_pass_without_an_app(self):
         runner, result = run_row("BOOT-SECRETS", self.runner())
         lines = commands(runner)
         boot = next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh reboot"))
-        choice = next(i for i, c in enumerate(lines) if replay.actuates(c, 380, 310))
-        self.assertLess(choice, boot)
-        self.assertTrue(any("keystroke \",\" using command down" in c for c in lines[:choice]))
+        row = next(i for i, c in enumerate(lines) if replay.actuates(c, 380, 310))
+        choice = next(i for i, c in enumerate(lines) if replay.actuates(c, 443, 453))
+        done = next(i for i, c in enumerate(lines) if replay.actuates(c, *SHEET_DONE_POINT))
+        self.assertLess(row, choice)
+        self.assertLess(choice, done)
+        self.assertLess(done, boot)
+        self.assertEqual((runner.startup_option, runner.startup_sheet), ("boot", False))
+        self.assertFalse(any("keystroke \",\" using command down" in c for c in lines), "Settings is not opened")
         self.assertFalse(any(c.endswith("verdict-actions.sh down") for c in lines[choice:boot]), "an explicit down deletes the bundle")
         self.assertTrue(check(result, "daemonSecretsBeforeApp")["met"])
         self.assertFalse(result["bootObservation"]["appRunningAfterBoot"])

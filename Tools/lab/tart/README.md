@@ -804,7 +804,7 @@ just lab gui dump WGEX 1      # review sheet: wgex.importReview.importAndConnect
 just lab gui click X Y        # its centre; the imported profile is selected and starts, with its kill switch off
 just lab gui dump WGEX 1      # the question about the added file: wgex.importReview.keepFile ("Keep File")
 just lab gui click X Y        # its centre
-just lab gui dump WGEX 1      # main window: wgex.main.action desc=Activate, Cancel or Deactivate
+just lab gui dump WGEX 1      # main window: wgex.main.action: Activate, Cancel or Deactivate (macOS 26 dumps no label)
 just lab gui click X Y        # the dumped centre: Activate starts, Cancel and Deactivate stop
 just lab ssh -- /Applications/WGEX.app/Contents/Helpers/wgex status --json
 ```
@@ -928,7 +928,7 @@ Saving the rule as off while the tunnel runs leaves the tunnel up by design (ADR
 `just lab peer up --variant full4`, then `env WGEX_LAB_VNC_FILE="$TMPDIR/vnc-UNINSTALL.txt" WGEX_LAB_SNAPSHOT=ready11 just lab verdict
 UNINSTALL --report-root Tests/Reports/v2` (allow 4200 s; four administrator approvals, typed at the guest console by
 `console/console.py` as DEC-034 allows). The row imports `full4` without connecting, so its first observation is the pre-tunnel
-baseline (inet routes and the resolver sets, default and scoped). It turns on Connect at login (the app's own login item), then runs two variants, keep
+baseline (inet routes and the resolver sets, default and scoped). It chooses When I log in (the app's own login item) in the tunnel page's Connect automatically sheet, then runs two variants, keep
 (`wgex uninstall --yes`) and purge (`wgex uninstall --purge --yes`), each the same way:
 
 1. Connect `full4` and probe protected; read pf (`com.apple/wgex` rules, tables, nested anchors, references), routes, resolvers,

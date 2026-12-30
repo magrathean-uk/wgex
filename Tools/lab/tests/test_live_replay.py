@@ -383,8 +383,8 @@ class RecordedRunner:
                 controls = [c for c in controls if not c[1].startswith("wgex.importReview.") and c[0] != "Replace"]
             if self.asking:
                 controls = controls + [["Keep File", "wgex.importReview.keepFile", 220, 10]]
-            # The toolbar button carries its label in the description alone, as the app's does.
-            lines = [f'AXButton | name=missing value | value=missing value | desc={name} | id={identifier} | pos={x},{y} size=20x20 en=true'
+            # A macOS 26 guest dumps the app's button with its role description: System Events shows no label for it.
+            lines = [f'AXButton | name=missing value | value=missing value | desc=button | id={identifier} | pos={x},{y} size=20x20 en=true'
                      if identifier == "wgex.main.action" else
                      f'{"AXRadioGroup" if identifier == "wgex.importReview.duplicate" else "AXRadioButton" if name == "Replace" else "AXStaticText" if identifier.startswith("wgex.main.tunnel.") else "AXButton"} | name={name} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true' for name,identifier,x,y in controls]
             # ax-dump.applescript leads with the window; its title is the selected profile name.

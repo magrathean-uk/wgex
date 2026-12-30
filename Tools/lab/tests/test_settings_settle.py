@@ -248,21 +248,17 @@ class Run8dSettingsRunner(run8.Run8Runner):
 
 
 class BootSecretsTests(unittest.TestCase):
-    def test_boot_secrets_reaches_the_startup_radio_group_through_the_service_tab_title(self):
+    def test_boot_secrets_chooses_the_option_in_the_tunnel_page_sheet_and_opens_no_settings(self):
         runner = Run8dSettingsRunner()
         runner.boot_secret_mode = True
         runner, result = run8.run_row("BOOT-SECRETS", runner)
-        self.assertNotIn("settingsUnavailable", " ".join(result["gaps"]))
         presses = gui(runner, "press")
-        service = next(i for i, argv in enumerate(presses) if argv[3:4] == ["-"])
-        self.assertEqual(presses[service][4:], ["press", "350", "310", "AXToolbar", "Service"])
-        startup = next(i for i, argv in enumerate(presses) if argv[3] == LIVE.BOOT_STARTUP_GROUP)
-        self.assertLess(service, startup, "the Service tab first, then the startup radio group")
+        row = next(i for i, argv in enumerate(presses) if argv[3] == LIVE.STARTUP_ROW)
+        self.assertEqual(presses[row + 1][3:6], ["-", "press-only", "AXRadioButton"])
+        self.assertEqual(presses[row + 2][3], LIVE.SHEET_DONE)
         self.assertEqual(gui(runner, "click"), [])
         self.assertTrue(runner.boot_intent)
-        ledger = steps(result)
-        found = [(entry["settingsWindow"], entry["settingsEvidence"]) for entry in ledger if "settingsEvidence" in entry]
-        self.assertEqual(found, [("1", "identifier:wgex.settings.hideDockIcon")])
+        self.assertFalse([entry for entry in steps(result) if "settingsEvidence" in entry])
 
     def test_m5_3_10_selects_the_protection_tab_by_title(self):
         runner, result = run8.run_row("M5.3-10", Run8dSettingsRunner())

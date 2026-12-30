@@ -430,8 +430,7 @@ class DriverDeadlineTests(unittest.TestCase):
         for scale in SCALES:
             with self.subTest(scale=scale), scaled(scale):
                 runner, live = session()
-                with patch.object(live, "open_settings", return_value="2"), patch.object(live, "click_first"), patch.object(live, "click"), \
-                        patch.object(live, "select_settings_tab"), patch.object(live, "boot_intent", return_value=False):
+                with patch.object(live, "choose_startup"), patch.object(live, "boot_intent", return_value=False):
                     took = self.elapsed(runner, lambda: live.set_startup_boot("00000000-0000-0000-0000-000000000000"), LIVE.RowFailure)
                 confirm = expected("BOOT_INTENT_CONFIRM", scale)
                 self.assertTrue(confirm <= took < confirm + 1, took)

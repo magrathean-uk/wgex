@@ -187,7 +187,8 @@ def driven(guest, **overrides):
         guest.running = guest.window_open = False
 
     patches = dict(gap_action=guest.action, app_running=lambda: guest.running, open_settings=lambda: "1", select_settings_tab=lambda *a: None,
-                   close_settings=lambda *a: None, select_startup_option=startup, set_hide_dock=hide, quit_app=quit_app,
+                   close_settings=lambda *a: None, select_profile=lambda profile: order.append(("select", profile)),
+                   select_startup_option=startup, set_hide_dock=hide, quit_app=quit_app,
                    prevent_relaunch=prevent, click_id=click, lab=lab, status=lambda **kw: dict(phase="active", protection="protected"),
                    await_status=lambda *a, **kw: None, connect=lambda *a: order.append(("connect",)),
                    generate=lambda state, **kw: dict(state=state, role=kw.get("role")), settle_guest=lambda stage: order.append(("settle", stage)))
@@ -210,7 +211,12 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(cycle, [("quit",), ("quit",), ("prevent",), *after_logout, ("quit",), *after_logout],
                          "the ordinary launch quits; each variant quits before its logout, after the one prevention")
         self.assertEqual(order.count(("hideDock", True)), 1)
-        self.assertEqual([step for step in order if step[0] == "click"], [("click", LIVE.MENU_OPEN_WINDOW, "1")] * 2)
+        self.assertEqual([step for step in order if step[0] == "click"],
+                         [("click", LIVE.STARTUP_ROW, "1"), ("click", LIVE.SHEET_DONE, "1")] + [("click", LIVE.MENU_OPEN_WINDOW, "1")] * 2)
+        row_press = order.index(("click", LIVE.STARTUP_ROW, "1"))
+        self.assertEqual(order[row_press - 3:row_press + 3],
+                         [("lab", "gui", "run", "open", "-a", "WGEX"), ("lab", "gui", "activate", "WGEX"), ("select", "full4"),
+                          ("click", LIVE.STARTUP_ROW, "1"), ("startup", "login"), ("click", LIVE.SHEET_DONE, "1")])
         self.assertEqual(order.count(("settle", "login")), 2, "the login's load settles once per login, before the menu opens")
         row = live.row_observation["loginSilent"]
         self.assertEqual(sorted(row["variants"]), ["hideDockOff", "hideDockOn"])
@@ -237,7 +243,8 @@ class DriverTests(unittest.TestCase):
         guest = Guest()
         guest.menu_works = False
         live, order, _ = driven(guest)
-        self.assertFalse(any(step[0] == "click" for step in order), "no press without the menu")
+        self.assertEqual([step[1] for step in order if step[0] == "click"], [LIVE.STARTUP_ROW, LIVE.SHEET_DONE],
+                         "the start-up choice only: no press without the menu")
         checks = {item["name"]: item for item in V.row_checks("login-silent", live.row_observation)}
         self.assertFalse(checks["windowFromMenu:hideDockOff"]["met"])
         self.assertTrue(checks["silentAfterLogin:hideDockOff"]["met"])

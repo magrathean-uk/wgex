@@ -23,11 +23,13 @@ VISIBLE = (AX / "run8b-main-lockdown-visible.txt").read_text()
 SETTINGS = (AX / "settings-service-frameless-window.txt").read_text()
 LOCKDOWN = "wgex.protection.lockdown"
 TOGGLE = "pos=286,834 size=82x16"
+# A radio option that carries its own label, for the generic click helper.
+OPTION_LABEL = "Second option"
 STARTUP_WINDOW = "AXWindow | name=Service | value= | desc= | id= | pos=200,100 size=600x500\n"
 STARTUP = (STARTUP_WINDOW +
            f"AXRadioGroup | name=missing value | value= | desc=Connection at startup | id={LIVE.BOOT_STARTUP_GROUP} | pos=300,200 size=260x60 en=true\n"
            "AXRadioButton | name=missing value | value=0 | desc=Off | id=missing value | pos=300,200 size=200x20 en=true\n"
-           f"AXRadioButton | name=missing value | value=0 | desc={LIVE.BOOT_STARTUP_LABEL} | id=missing value | pos=300,240 size=240x20 en=true\n")
+           f"AXRadioButton | name=missing value | value=0 | desc={OPTION_LABEL} | id=missing value | pos=300,240 size=240x20 en=true\n")
 
 
 class DumpRunner(replay.RecordedRunner):
@@ -187,18 +189,18 @@ class ElementPathTests(unittest.TestCase):
 
     def test_a_radio_button_without_identifier_is_pressed_through_its_group(self):
         runner, live = session(STARTUP)
-        live.click(LIVE.BOOT_STARTUP_LABEL, LIVE.BOOT_STARTUP_GROUP, window="2")
+        live.click(OPTION_LABEL, LIVE.BOOT_STARTUP_GROUP, window="2")
         self.assertEqual(gui(runner, "press"), [["press", "WGEX", "2", LIVE.BOOT_STARTUP_GROUP, "press", "420", "250", "AXRadioGroup",
-                                                 LIVE.BOOT_STARTUP_LABEL]])
+                                                 OPTION_LABEL]])
 
     def test_label_only_targets_keep_the_centre_click_inside_the_window_and_are_named_outside(self):
         runner, live = session(STARTUP)
-        live.click(LIVE.BOOT_STARTUP_LABEL)
+        live.click(OPTION_LABEL)
         self.assertEqual(gui(runner, "click"), [["click", "420", "250"]])
         runner, live = session(STARTUP.replace("pos=300,240 size=240x20", "pos=300,640 size=240x20"))
         with self.assertRaises(LIVE.RowFailure) as raised:
-            live.click(LIVE.BOOT_STARTUP_LABEL)
-        self.assertEqual(raised.exception.reason, "guiTargetOffscreen:" + LIVE.BOOT_STARTUP_LABEL)
+            live.click(OPTION_LABEL)
+        self.assertEqual(raised.exception.reason, "guiTargetOffscreen:" + OPTION_LABEL)
         self.assertEqual(gui(runner, "click") + gui(runner, "scroll"), [])
 
     def test_settings_tabs_in_the_toolbar_of_a_frameless_window_are_pressed(self):
@@ -274,7 +276,7 @@ class TargetCoverageTests(unittest.TestCase):
                 expected = {"M5.3-10": {LOCKDOWN, "wgex.settings.tab.protection", "wgex.settings.captiveWindow", "wgex.main.openCaptiveWindow",
                                         "wgex.protection.confirmCaptiveWindow", "wgex.protection.endCaptiveWindow"},
                             "REBOOT-LOCKDOWN": {LOCKDOWN},
-                            "BOOT-SECRETS": {"wgex.settings.tab.service", LIVE.BOOT_STARTUP_GROUP}}[row]
+                            "BOOT-SECRETS": {LIVE.STARTUP_ROW, "-", LIVE.SHEET_DONE}}[row]
                 self.assertTrue(expected <= pressed, sorted(expected - pressed))
 
     def test_import_and_connect_use_the_element_path(self):

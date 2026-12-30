@@ -126,7 +126,7 @@ class SnapshotAndManualPathDocumentationTests(unittest.TestCase):
     def test_readme_documents_the_manual_app_path(self):
         text = README.read_text()
         for needle in ['just lab gui run open -a WGEX "/Users/$guest_user/lab/wgex-lab-dns.conf"', "wgex.importReview.importAndConnect",
-                       '("Add and Activate")', "wgex.importReview.keepFile", "wgex.main.action desc=Activate, Cancel or Deactivate",
+                       '("Add and Activate")', "wgex.importReview.keepFile", "wgex.main.action: Activate, Cancel or Deactivate",
                        "Activate starts, Cancel and Deactivate stop", "wgex.importReview.importLabel", "killswitch wgex-lab-VARIANT on",
                        "Helpers/wgex down"]:
             self.assertIn(needle, text)

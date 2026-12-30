@@ -39,16 +39,11 @@ LOSS_BLOCKED_PHASES = ("reasserting", "failed")
 STATUS_POLL_SECONDS = 0.25
 # `wgex killswitch` waits up to 120 s for the running app's answer (CLIAppSpool.defaultWait); the SSH deadline lies beyond it.
 KILL_SWITCH_SECONDS = 150
-# Guest run 8 (M1-10h). Settings radio title for startup=boot (MacStrings.connectAtBootBeforeLogin) and the captive
-# duration popup titles (MacStrings.text1Minute, minutes(n)); identifiers come from WGEXAccessibility.
-BOOT_STARTUP_LABEL = "Activate at boot before login"
-# Its radio group (MacStartupSettingsView, wgexControl(.main, "startupOption"), MacTunnelPage start-up sheet); the buttons carry no identifier.
+# The tunnel page's Connect automatically row, and the radio group and Done button of the sheet it opens (MacTunnelPage). The
+# radio buttons carry no identifier and no title, so an option is found by its place in the group: MacStartupOption's order.
+STARTUP_ROW = "wgex.main.detail.startup"
 BOOT_STARTUP_GROUP = "wgex.main.startupOption"
-# M1-10r (guest run 8f, BOOT-SECRETS section 6): every radio button in that group exposes the group's label "Connection
-# at startup" as its name, with no title or identifier of its own, so the label lookup never matches. The options in
-# the order the radio Picker lists them: MacStartupOption (Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacPreferences.swift:6,
-# `case off, login, boot`) through ForEach(MacStartupOption.allCases) in MacStartupSettingsView
-# (Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView.swift:211-213). The N-th AXRadioButton child in x order.
+SHEET_DONE = "wgex.main.sheetDone"
 STARTUP_OPTIONS = ("off", "login", "boot")
 # Settings window detection (M1-10m, guest run 8d): macOS 26 exposed neither wgex.settings.surface (MacSettingsView sets
 # it on the TabView) nor any wgex.settings.tab.* identifier; the window is titled after its selected tab
@@ -275,8 +270,8 @@ def group_lines(dump, identifier):
 
 def radio_options(dump, identifier):
     """The AXRadioButton children of the one element carrying this identifier, in x order (then y), each as dict(frame,
-    value, enabled) from its dump line (M1-10r: SwiftUI radio buttons in a Form carry neither an identifier nor their own
-    title, so an option is resolved by position). Empty when the identifier is missing or ambiguous."""
+    value, enabled) from its dump line (M1-10r: SwiftUI radio buttons in a Form carry no identifier and no title of their
+    own, so an option is resolved by position). Empty when the identifier is missing or ambiguous."""
     lines = group_lines(dump, identifier)
     if sum(1 for line in lines if re.search(r"\| id=" + re.escape(identifier) + r" \|", line)) != 1:
         return []
@@ -1168,7 +1163,7 @@ class Session:
         records = []
         identity = self.profile_ids[profile]
         for enabled in (False, True):
-            # Through the app's Settings (M03-T07 phase B): the daemon refuses the guest CLI's boot-intent over SSH as
+            # Through the app's window (M03-T07 phase B): the daemon refuses the guest CLI's boot-intent over SSH as
             # unauthorised (owner and console user: the SSH audit session is not the console's), and the CLI cannot enable it.
             if enabled:
                 self.set_startup_boot(identity)
@@ -1253,34 +1248,45 @@ class Session:
             self.pause(0.5)
         return current
 
-    def set_startup_login(self, identity):
-        """Settings, Service tab, Connection at startup: Connect at login (the app's own login item); the profile document must
-        read autoConnectAtLogin true."""
-        window = self.open_settings()
-        self.select_settings_tab(window, "Service")
-        self.select_startup_option(window, "login")
-        current = self.await_login_item(identity, "autoConnectAtLogin", True)
-        self.close_settings(window)
-        self.ledger.append(dict(startupRequested="login", profileID=identity, autoConnectAtLoginReported=current))
-        if current is not True:
-            raise RowFailure("loginItemNotApplied", f"the profile document reports autoConnectAtLogin {current} after choosing Connect at login")
+    def choose_startup(self, identity, option):
+        """The tunnel page's Connect automatically row opens a sheet with the options (STARTUP_ROW, BOOT_STARTUP_GROUP). The
+        sheet belongs to the selected tunnel, so that one is selected first; Done closes it once the option reads chosen."""
+        profile = next((name for name, value in self.profile_ids.items() if value == identity), None)
+        if profile is None:
+            raise RowFailure("startupOptionNotSelected", f"no profile of this row has the identity {identity}; nothing was pressed")
+        self.lab("gui", "run", "open", "-a", "WGEX")
+        self.lab("gui", "activate", "WGEX")
+        self.select_profile(profile)
+        self.click_id(STARTUP_ROW)
+        self.select_startup_option("1", option)
+        self.click_id(SHEET_DONE)
 
-    def set_startup_off(self, identity):
-        """Settings, Service tab, Connection at startup: Off (M5.3-09's start-before-login off round); the daemon registry must
-        read startBeforeLoginOverride false."""
-        window = self.open_settings()
-        self.select_settings_tab(window, "Service")
-        self.select_startup_option(window, "off")
+    def await_boot_intent(self, identity, wanted):
         current, deadline = None, self.runner.monotonic() + HARNESS.seconds("BOOT_INTENT_CONFIRM")
         while self.runner.monotonic() < deadline:
             current = self.boot_intent(identity)
-            if current is False:
+            if current is wanted:
                 break
             self.pause(0.5)
-        self.close_settings(window)
+        return current
+
+    def set_startup_login(self, identity):
+        """Connect automatically: When I log in (the app's own login item); the profile document must read autoConnectAtLogin
+        true."""
+        self.choose_startup(identity, "login")
+        current = self.await_login_item(identity, "autoConnectAtLogin", True)
+        self.ledger.append(dict(startupRequested="login", profileID=identity, autoConnectAtLoginReported=current))
+        if current is not True:
+            raise RowFailure("loginItemNotApplied", f"the profile document reports autoConnectAtLogin {current} after choosing When I log in")
+
+    def set_startup_off(self, identity):
+        """Connect automatically: Never (M5.3-09's start-before-login off round); the daemon registry must read
+        startBeforeLoginOverride false."""
+        self.choose_startup(identity, "off")
+        current = self.await_boot_intent(identity, False)
         self.ledger.append(dict(startupRequested="off", profileID=identity, bootIntentReported=current))
         if current is not False:
-            raise RowFailure("bootIntentNotApplied", f"the daemon registry reports startBeforeLoginOverride {current} after choosing Off")
+            raise RowFailure("bootIntentNotApplied", f"the daemon registry reports startBeforeLoginOverride {current} after choosing Never")
 
     def set_hide_dock(self, identity, wanted):
         """Settings, General tab: Hide Dock icon by compare-and-press until the app's preference reads `wanted`. The toggle's own
@@ -2436,10 +2442,10 @@ class Session:
         return {"bootIntent=true": True, "bootIntent=false": False}.get(raw)
 
     def select_startup_option(self, window, option):
-        """The startup option by position inside BOOT_STARTUP_GROUP (M1-10r, guest run 8f: the radio buttons expose only
-        the group's label). A full dump of the Settings window (re-read within GUI_SEARCH) must show the group with one
+        """The startup option by position inside BOOT_STARTUP_GROUP (the radio buttons carry no identifier and no title of
+        their own). A full dump of the window with the start-up sheet (re-read within GUI_SEARCH) must show the group with one
         AXRadioButton child per STARTUP_OPTIONS entry and the chosen one enabled; the chosen one is the option's index in
-        x order. M1-10t (M1-10r VERIFY-B L1): the buttons must also lie in one row (one y, x strictly increasing) or one
+        x order, then y. M1-10t (M1-10r VERIFY-B L1): the buttons must also lie in one row (one y, x strictly increasing) or one
         column (one x, y strictly increasing), else the gap is raised before any press (a wrapped or mirrored group has no
         Nth position). It is pressed by role and exact frame, always press-only (gui press WGEX WINDOW - press-only
         AXRadioButton frame=..., no point, never a click): run 8g (actionPath element, step 110) showed the element path
@@ -2513,31 +2519,12 @@ class Session:
         return path
 
     def set_startup_boot(self, identity):
-        """Settings, Service tab, Connection at startup: Connect at boot before login (M1-08); the daemon registry must agree.
-        M1-10r: the label lookup stays first (a build whose options carry their own title or identifier), each with the
-        short search; then the option by position inside its group (select_startup_option), which guest run 8f needs."""
-        window = self.open_settings()
-        self.select_settings_tab(window, "Service")
-        choice = "position"
-        for label, identifier in ((BOOT_STARTUP_LABEL, BOOT_STARTUP_GROUP), (BOOT_STARTUP_LABEL, None)):
-            try:
-                self.click(label, identifier, window=window, timeout=HARNESS.seconds("GUI_SEARCH_SHORT"))
-            except (ValueError, RowFailure, RuntimeError):
-                continue
-            choice = "label"
-            break
-        else:
-            self.select_startup_option(window, "boot")
-        current, deadline = None, self.runner.monotonic() + HARNESS.seconds("BOOT_INTENT_CONFIRM")
-        while self.runner.monotonic() < deadline:
-            current = self.boot_intent(identity)
-            if current is True:
-                break
-            self.pause(0.5)
-        self.close_settings(window)
-        self.ledger.append(dict(startupRequested="boot", startupChoice=choice, profileID=identity, bootIntentReported=current))
+        """Connect automatically: At start-up, before anyone logs in (M1-08); the daemon registry must agree."""
+        self.choose_startup(identity, "boot")
+        current = self.await_boot_intent(identity, True)
+        self.ledger.append(dict(startupRequested="boot", profileID=identity, bootIntentReported=current))
         if current is not True:
-            raise RowFailure("bootIntentNotApplied", f"the daemon registry reports startBeforeLoginOverride {current} after choosing {BOOT_STARTUP_LABEL!r}")
+            raise RowFailure("bootIntentNotApplied", f"the daemon registry reports startBeforeLoginOverride {current} after choosing At start-up")
         return current
 
     def set_captive_duration(self):

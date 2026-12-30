@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: MIT
-"""M1-10r, guest run 8f (wgex-plan/evidence/run8f/REPORT-2026-10-31.txt section 6): in the Settings Service tab every
-startup radio button exposes the group's label "Connection at startup" as its name and carries no title or identifier of
-its own, so BOOT-SECRETS's label lookup never matched. The driver now selects the option by position inside
-wgex.main.startupOption (the order of MacStartupOption), presses it by role and exact frame, and confirms
-the radio values before the daemon state. Separately (M1-10q FIX1-VERIFY N1), the Allow LAN toggle is never pressed a
-second time without reading its value. M1-10t (M1-10r VERIFY N1 and VERIFY-B L1-L4, N6, N8): the position step is always
-press-only, an immediate gap on a press miss, a row or column layout check before any press, capped and filtered gap lines,
-a named gap when the dump fails; Allow LAN is set by compare-and-press with the value read before every press, each press
-journalled and capped over the whole Session. The fixture is the run 8f Service-tab dump (BOOT-SECRETS-settings-service-dump.txt,
-no home path in it). Recorded replies only; never a VM, never osascript."""
+"""The start-up choice: the tunnel page's Connect automatically row, the option in the sheet it opens and Done
+(Session.choose_startup). The radio buttons carry no identifier and no title, so the driver selects the option by position
+inside wgex.main.startupOption (the order of MacStartupOption), presses it by role and exact frame, and confirms the radio
+values before the daemon state. The end-to-end cases serve two dumps recorded on a macOS 26.6.2 guest
+(macos26-tunnel-page.txt and macos26-startup-sheet.txt). The position parser and its refusals are also held to the run 8f
+Settings dump (run8f-settings-service.txt, no home path in it), whose buttons stand in a row and all carry the group's name.
+Separately, the Allow LAN toggle is never pressed a second time without reading its value: it is set by compare-and-press
+with the value read before every press, each press journalled and capped over the whole Session. Recorded replies only;
+never a VM, never osascript."""
 import re
 import unittest
 from unittest.mock import patch
@@ -23,6 +22,14 @@ GROUP = LIVE.BOOT_STARTUP_GROUP
 OFF, LOGIN, BOOT = (466, 744, 40, 16), (522, 744, 120, 16), (659, 744, 195, 16)
 BOOT_FRAME = "frame=659,744,195x16"
 BOOT_PRESS = ["press", "WGEX", "1", "-", "press-only", "AXRadioButton", BOOT_FRAME]
+PAGE = (element.AX / "macos26-tunnel-page.txt").read_text()
+SHEET = (element.AX / "macos26-startup-sheet.txt").read_text()
+# The tunnel the recorded page shows, and the presses at the centres of its row, the sheet's Done and its three options.
+IDENTITY = "00000000-0000-4000-8000-000000000001"
+ROW_PRESS = ["press", "WGEX", "1", LIVE.STARTUP_ROW, "press", "641", "607", "AXButton"]
+DONE_PRESS = ["press", "WGEX", "1", LIVE.SHEET_DONE, "press", "703", "461", "AXButton"]
+OPTION_FRAMES = {"off": "frame=619,270,57x16", "login": "frame=619,292,99x16", "boot": "frame=619,315,87x16"}
+SHEET_VALUE = re.compile(r"(AXRadioButton \| name=missing value \| value=)[01]")
 ALLOW_LAN = LIVE.ALLOW_LAN_TOGGLE
 BUTTON = re.compile(r"(AXRadioButton \| name=Connection at startup \| value=)([01])( \| desc=radio button \| id= \| pos=\d+,\d+ )")
 
@@ -48,18 +55,20 @@ class StartupOrderTests(unittest.TestCase):
         view = (ROOT / "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacTunnelPage.swift").read_text()
         self.assertIn("ForEach(MacStartupOption.allCases) { option in", view)
         self.assertIn('.wgexControl(.main, "startupOption"', view)
-        self.assertIn(f'"{LIVE.BOOT_STARTUP_GROUP}"', (ROOT / "Packages/WGEXUI/Sources/WGEXUI/Presentation/WGEXAccessibility.swift").read_text())
+        self.assertIn('.wgexControl(.main, "sheetDone"', view)
+        identifiers = (ROOT / "Packages/WGEXUI/Sources/WGEXUI/Presentation/WGEXAccessibility.swift").read_text()
+        self.assertIn(f'"{LIVE.BOOT_STARTUP_GROUP}"', identifiers)
+        self.assertIn(f'"{LIVE.SHEET_DONE}"', identifiers)
         self.assertEqual(LIVE.STARTUP_OPTIONS, ("off", "login", "boot"))
-        strings = (ROOT / "Packages/WGEXUI/Sources/WGEXUI/Presentation/MacStrings+Onboarding.swift").read_text()
-        self.assertIn(f'static let connectAtBootBeforeLogin = "{LIVE.BOOT_STARTUP_LABEL}"', strings)
 
 
 class PositionParserTests(unittest.TestCase):
     def test_the_run_8f_label_lookup_cannot_match(self):
+        label = "Activate at boot before login"
         with self.assertRaises(ValueError):
-            LIVE.element_target(SERVICE, GROUP, LIVE.BOOT_STARTUP_LABEL)
+            LIVE.element_target(SERVICE, GROUP, label)
         with self.assertRaises(ValueError):
-            LIVE.control_frame(SERVICE, LIVE.BOOT_STARTUP_LABEL)
+            LIVE.control_frame(SERVICE, label)
 
     def test_the_run_8f_group_has_three_buttons_in_x_order(self):
         options = LIVE.radio_options(SERVICE, GROUP)
@@ -312,43 +321,96 @@ class DumpFailureTests(unittest.TestCase):
         self.assertEqual(live.select_startup_option("1", "boot"), "element")
         self.assertEqual(presses(runner), [BOOT_PRESS])
 
-    def test_a_dump_failure_in_the_label_search_still_reaches_the_position_step(self):
-        runner = FailingDumpRunner([SERVICE])
+    def test_a_dump_failure_in_the_sheet_is_a_named_gap_and_done_is_not_pressed(self):
+        runner = FailingDumpRunner([SHEET])
         live = LIVE.Session("fixture", {}, runner=runner)
-        with patch.object(live, "open_settings", return_value="1"), patch.object(live, "select_settings_tab"), \
-                patch.object(live, "close_settings"), patch.object(live, "boot_intent", return_value=True):
+        live.profile_ids["default"] = IDENTITY
+        with patch.object(live, "select_profile"), patch.object(live, "click_id") as click:
             with self.assertRaises(LIVE.RowFailure) as raised:
-                live.set_startup_boot("00000000-0000-0000-0000-000000000000")
+                live.set_startup_boot(IDENTITY)
         self.assertEqual(raised.exception.reason, "startupOptionNotSelected", "a named gap, not a bare RuntimeError")
+        self.assertEqual([call.args for call in click.call_args_list], [(LIVE.STARTUP_ROW,)])
 
 
-class SetStartupBootTests(unittest.TestCase):
-    def run_boot(self, *dumps):
-        runner, live = element.session(*dumps)
-        with patch.object(live, "open_settings", return_value="1"), patch.object(live, "select_settings_tab"), \
-                patch.object(live, "close_settings"), patch.object(live, "boot_intent", return_value=True):
-            self.assertTrue(live.set_startup_boot("00000000-0000-0000-0000-000000000000"))
-        return runner, live
+class StartupGuest(element.DumpRunner):
+    """The recorded tunnel page until the Connect automatically row is pressed, then the recorded sheet, whose radio values
+    follow the option pressed, and the page again after Done."""
 
-    def test_run_8f_falls_back_from_the_label_to_the_position_and_then_reads_the_daemon(self):
-        runner, live = self.run_boot(SERVICE, SERVICE, SERVICE, SELECTED)
-        self.assertEqual(presses(runner), [BOOT_PRESS])
-        labels = [item for item in live.ledger if item.get("controlLabel") == LIVE.BOOT_STARTUP_LABEL]
-        self.assertEqual([item["controlIdentifier"] for item in labels], [GROUP, None], "the label lookup still runs first")
-        self.assertEqual((live.ledger[-1]["startupChoice"], live.ledger[-1]["bootIntentReported"]), ("position", True))
+    def __init__(self, opens=True):
+        super().__init__([PAGE])
+        self.opens, self.sheet, self.chosen = opens, False, "off"
 
-    def test_a_build_with_distinct_labels_keeps_the_label_path(self):
-        runner, live = self.run_boot(element.STARTUP)
-        self.assertEqual(presses(runner), [["press", "WGEX", "1", GROUP, "press", "420", "250", "AXRadioGroup", LIVE.BOOT_STARTUP_LABEL]])
-        self.assertEqual(live.ledger[-1]["startupChoice"], "label")
+    def shown(self):
+        if not self.sheet:
+            return PAGE
+        values = iter("1" if option == self.chosen else "0" for option in LIVE.STARTUP_OPTIONS)
+        return SHEET_VALUE.sub(lambda match: match[1] + next(values), SHEET)
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        args = argv[2:] if argv[:1] == ["just"] else []
+        if args[:2] == ["gui", "dump"]:
+            self.dumps = [self.shown()]
+        elif args[:2] == ["gui", "press"]:
+            if args[4] == LIVE.STARTUP_ROW and not self.sheet:
+                self.sheet = self.opens
+            elif args[4] == LIVE.SHEET_DONE and self.sheet:
+                self.sheet = False
+            elif args[4] == "-" and self.sheet:
+                self.chosen = next((option for option, frame in OPTION_FRAMES.items() if frame == args[-1]), self.chosen)
+        elif args[:2] == ["ssh", "--"] and " profile-id " in args[2]:
+            self.commands.append(list(argv))
+            self.clock += 0.01
+            return self.reply(argv, (IDENTITY + "\n").encode())
+        return super().run(argv, data, timeout, env)
+
+
+def startup_session(**kw):
+    runner = StartupGuest(**kw)
+    live = LIVE.Session("fixture", {}, runner=runner)
+    live.profile_ids["default"] = IDENTITY
+    return runner, live
+
+
+class ChooseStartupTests(unittest.TestCase):
+    def test_boot_login_and_off_press_the_row_the_option_and_done_in_window_1(self):
+        runner, live = startup_session()
+        expected = []
+        with patch.object(live, "boot_intent", side_effect=lambda identity: runner.chosen == "boot"), \
+                patch.object(live, "await_login_item", side_effect=lambda identity, key, wanted: runner.chosen == "login"):
+            for option, choose in (("boot", live.set_startup_boot), ("login", live.set_startup_login), ("off", live.set_startup_off)):
+                with self.subTest(option=option):
+                    choose(IDENTITY)
+                    expected += [ROW_PRESS, ["press", "WGEX", "1", "-", "press-only", "AXRadioButton", OPTION_FRAMES[option]], DONE_PRESS]
+                    self.assertEqual(presses(runner), expected)
+                    self.assertEqual((runner.chosen, runner.sheet), (option, False))
+                    self.assertEqual(runner.shown(), PAGE)
+        self.assertEqual(element.gui(runner, "click"), [])
+        self.assertFalse([argv for argv in runner.commands if any("using command down" in word for word in argv)],
+                         "Settings is not opened")
+
+    def test_a_sheet_that_never_opens_is_the_named_gap_without_a_radio_press(self):
+        runner, live = startup_session(opens=False)
+        with self.assertRaises(LIVE.RowFailure) as raised:
+            live.set_startup_boot(IDENTITY)
+        self.assertEqual(raised.exception.reason, "startupOptionNotSelected")
+        self.assertIn("did not show 3 radio buttons", str(raised.exception))
+        self.assertEqual(presses(runner), [ROW_PRESS])
+
+    def test_an_identity_no_profile_has_is_refused_without_a_press(self):
+        runner, live = startup_session()
+        with self.assertRaises(LIVE.RowFailure) as raised:
+            live.set_startup_boot("00000000-0000-4000-8000-000000000002")
+        self.assertEqual(raised.exception.reason, "startupOptionNotSelected")
+        self.assertIn("nothing was pressed", str(raised.exception))
+        self.assertEqual(runner.commands, [])
 
     def test_the_daemon_still_has_to_agree(self):
-        runner, live = element.session(SELECTED)
-        with patch.object(live, "open_settings", return_value="1"), patch.object(live, "select_settings_tab"), \
-                patch.object(live, "close_settings"), patch.object(live, "boot_intent", return_value=False):
+        runner, live = startup_session()
+        with patch.object(live, "boot_intent", return_value=False):
             with self.assertRaises(LIVE.RowFailure) as raised:
-                live.set_startup_boot("00000000-0000-0000-0000-000000000000")
+                live.set_startup_boot(IDENTITY)
         self.assertEqual(raised.exception.reason, "bootIntentNotApplied")
+        self.assertEqual(presses(runner)[-1], DONE_PRESS)
 
 
 class AllowLANToggleRunner(run8.Run8Runner):

@@ -57,7 +57,7 @@ class MainActionTests(unittest.TestCase):
     def test_the_button_is_found_by_identifier_with_its_name_missing(self):
         runner = PhaseRunner("idle")
         dump = runner.run(["just", "lab", "gui", "dump", "WGEX", "1"]).stdout.decode()
-        self.assertIn("AXButton | name=missing value | value=missing value | desc=Activate | id=wgex.main.action |", dump)
+        self.assertIn("AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.action |", dump)
         live = connect(runner)
         self.assertEqual(len(indexes(commands(runner), ACTION)), 1)
         self.assertIn(dict(phaseBeforeMainAction="idle"), live.ledger)
