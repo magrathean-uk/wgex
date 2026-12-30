@@ -140,6 +140,7 @@
             MacDaemonBridge.configure(daemon, shell: shell)
             uiWork = MacUIWork(shell: shell)
             installShellHooks()
+            takeUpRestoredPreferences()
             // After an uninstall nothing may write preferences or profiles back on the way out.
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving(); self?.updates.discardForUninstall() }
         }

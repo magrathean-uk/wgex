@@ -49,6 +49,8 @@ without leading zeros), as the [release steps](docs/release.md#per-release) desc
 
 ### Fixed
 
+- iPhone and iPad: if another tunnel came up while the tunnel list or a tunnel page asked to turn one off, agreeing no longer turns off the new one; WGEX asks again with its name.
+- Mac: preferences that cannot be read at launch are no longer overwritten with the defaults shown meanwhile. Nothing is saved until they can be read again, and a damaged preferences file is kept as `mac-preferences.json.unreadable`.
 - Exported key files (single tunnel and archive) no longer keep access-control entries inherited from the folder they are saved in, so their 0600 mode means owner-only.
 - Mac: opening a `.conf` file while WGEX was starting could review it before the saved tunnels were read, so no warning came and it was added beside a tunnel of the same name. Adding now waits for the saved tunnels, and an open review follows every change to them.
 - Mac: the status no longer says system lookups use the tunnel while a resolver for some domains points at another network connection.
