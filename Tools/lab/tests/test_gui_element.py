@@ -281,7 +281,13 @@ class TargetCoverageTests(unittest.TestCase):
         runner, _ = replay.LiveReplayTests().run_recorded("M5.1-08")
         pressed = [argv[6] for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"]]
         self.assertIn("wgex.main.action", pressed, "Connect is the toolbar wgex.main.action")
+        # With a kill switch to turn on first, the row imports and then presses the action button.
         runner, _ = replay.LiveReplayTests().run_recorded("M5.1-04")
+        pressed = [argv[6] for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"]]
+        self.assertEqual(pressed[:2], ["wgex.main.sidebarImport", "wgex.importReview.importLabel"])
+        self.assertIn("wgex.main.action", pressed)
+        self.assertNotIn("wgex.importReview.importAndConnect", pressed)
+        runner, _ = replay.LiveReplayTests().run_recorded("DNS-TUNNEL")
         pressed = [argv[6] for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"]]
         self.assertEqual(pressed[:2], ["wgex.main.sidebarImport", "wgex.importReview.importAndConnect"])
 

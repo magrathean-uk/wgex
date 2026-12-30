@@ -138,6 +138,11 @@ class RecordedRunner:
         self.names, self.importing_name = {}, None
         # The import sheet's Keep File / Move to Trash question: while it is shown the window takes nothing else.
         self.asking = False
+        # The saved kill switch of each imported tunnel by UUID (off after an import), and what the daemon read at the last
+        # start: off, a tunnel that does not carry traffic is reported unprotected. None: no start of an imported tunnel.
+        self.saved_switches, self.switch_at_start = {}, None
+        # The killswitch command's seams: a refusal word, no answer, or a success that is not saved.
+        self.kill_switch_refusal, self.kill_switch_silent, self.kill_switch_unsaved = None, False, False
         self.guest_files = {}
         self.corrupt_guest_copy = False
         self.diagnostics_tail = ("start failed, type: DaemonPortError case: system code: 5\n" * 50).encode()
@@ -208,7 +213,14 @@ class RecordedRunner:
         status.setdefault("activeProfileID", profile["id"] if profile else None)
         return status
 
+    def profile_named(self, name):
+        return next((p["id"] for p in self.fixture["profiles"] if p["name"] == name), None)
+
+    def started(self):
+        self.switch_at_start = self.saved_switches.get(self.profile_named(self.importing_name))
+
     def imported(self):
+        self.saved_switches[self.profile_named(self.importing_name)] = False
         self.names[self.importing_profile] = self.importing_name
         if self.auto_select:
             self.selected = self.importing_profile
@@ -245,6 +257,13 @@ class RecordedRunner:
         (self.host_output / "host.json").write_bytes(V.canonical(self.receiver("outside_tunnel")))
 
     def status(self):
+        reply = self.phase_status()
+        lockdown = getattr(self, "lockdown", False) or self.importing_name == "wgex-lab-lockdown"
+        if self.connected and self.switch_at_start is False and not lockdown and reply["protection"] == "blocked":
+            return dict(reply, protection="unprotected")
+        return reply
+
+    def phase_status(self):
         self.status_calls += 1
         self.clock += self.status_cost
         if self.loss_model and self.connected and self.connect_at is not None and (not self.relay or self.selected == (170, 110)):
@@ -258,6 +277,9 @@ class RecordedRunner:
             return dict(phase="reasserting", protection="blocked")
         if not self.connected:
             return self.fixture["idle"]
+        # The wrong-key profile never completes a handshake.
+        if self.selected == (170, 110) and not self.loss_model:
+            return self.fixture["blocked"]
         if self.boot_status_count is not None:
             self.boot_status_count += 1
             if self.boot_secret_mode and self.boot_status_count > 1:
@@ -361,7 +383,10 @@ class RecordedRunner:
                 controls = [c for c in controls if not c[1].startswith("wgex.importReview.") and c[0] != "Replace"]
             if self.asking:
                 controls = controls + [["Keep File", "wgex.importReview.keepFile", 220, 10]]
-            lines = [f'{"AXRadioGroup" if identifier == "wgex.importReview.duplicate" else "AXRadioButton" if name == "Replace" else "AXStaticText" if identifier.startswith("wgex.main.tunnel.") else "AXButton"} | name={name} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true' for name,identifier,x,y in controls]
+            # The toolbar button carries its label in the description alone, as the app's does.
+            lines = [f'AXButton | name=missing value | value=missing value | desc={name} | id={identifier} | pos={x},{y} size=20x20 en=true'
+                     if identifier == "wgex.main.action" else
+                     f'{"AXRadioGroup" if identifier == "wgex.importReview.duplicate" else "AXRadioButton" if name == "Replace" else "AXStaticText" if identifier.startswith("wgex.main.tunnel.") else "AXButton"} | name={name} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true' for name,identifier,x,y in controls]
             # ax-dump.applescript leads with the window; its title is the selected profile name.
             lines.insert(0, f"AXWindow | name={self.title()} | value= | desc= | id= | pos=0,0 size=800x600 en=")
             return self.reply(argv, ("\n".join(lines) + "\n").encode())
@@ -397,6 +422,7 @@ class RecordedRunner:
             if xy == (35, 20):
                 # The Import and Connect review button selects the profile being imported.
                 self.imported()
+                self.started()
                 self.connected, self.blocked, self.status_calls = True, not self.relay, 0
                 self.connect_at = self.clock
                 self.connect_logged()
@@ -406,6 +432,7 @@ class RecordedRunner:
             if xy == (40, 20):
                 if self.selected is None:
                     raise AssertionError("Connect before explicit profile selection")
+                self.started()
                 self.connected, self.blocked, self.status_calls = True, not self.relay, 0
                 self.connect_at = self.clock
                 self.connect_logged()
@@ -447,6 +474,22 @@ class RecordedRunner:
             if target:
                 self.guest_files[target[1]] = data
             return self.reply(argv)
+        if command.startswith(LIVE.CLI + " killswitch "):
+            identity, value = command.split()[2:4]
+            if self.kill_switch_silent:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if self.kill_switch_refusal:
+                return self.reply(argv, V.canonical(dict(error=self.kill_switch_refusal)), code=1)
+            if value != "on" or identity not in self.saved_switches:
+                raise AssertionError("killswitch for a tunnel that was not imported, or not turned on")
+            if self.saved_switches[identity]:
+                return self.reply(argv, V.canonical(dict(result="unchanged", killSwitch=True, id=identity)))
+            self.saved_switches[identity] = not self.kill_switch_unsaved
+            return self.reply(argv, V.canonical(dict(result="killSwitchOn", id=identity, handledBy="app")))
+        if command == LIVE.CLI + " list --json":
+            tunnels = [dict(id=identity, name="wgex-lab", state="idle", killSwitch=on, onDemand=False)
+                       for identity, on in self.saved_switches.items()]
+            return self.reply(argv, V.canonical(dict(tunnels=tunnels, daemonReachable=True, unreadable=0)))
         if command.endswith(" status --json"):
             return self.reply(argv, V.canonical(self.status_reply()))
         words = shlex.split(command)

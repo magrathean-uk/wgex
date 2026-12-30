@@ -51,6 +51,10 @@ class PrepareTests(unittest.TestCase):
                 if command[-1].endswith("verdict-actions.sh diagnostics-tail"):
                     self.assertEqual(int(env["WGEX_LAB_SSH_DEADLINE"]), LIVE.HARNESS.seconds("DIAGNOSTICS_TAIL"))
                     continue
+                # The kill switch command waits for the running app's answer.
+                if " killswitch " in command[-1]:
+                    self.assertEqual(int(env["WGEX_LAB_SSH_DEADLINE"]), LIVE.KILL_SWITCH_SECONDS)
+                    continue
                 expected = str(600 if "verdict-actions.sh observe" in command[-1] else LIVE.HARNESS.seconds("READINESS_ATTEMPT")
                                if command[-1] == "true" else LIVE.HARNESS.seconds("SSH_COMMAND"))
                 self.assertEqual(env["WGEX_LAB_SSH_DEADLINE"], expected)
@@ -92,6 +96,12 @@ class PrepareTests(unittest.TestCase):
             ["Replace", "", 70, 10],
         ])
         runner, _ = replay.LiveReplayTests().run_recorded("M5.1-04", runner)
+        clicks = replay.actuations(runner.commands)
+        self.assertLess(clicks.index(["80", "20"]), clicks.index(["30", "20"]))
+        # A row without a kill switch to turn on uses Import and Connect.
+        runner = RecordedRunner()
+        runner.fixture["controls"].extend([["Duplicate", "wgex.importReview.duplicate", 60, 10], ["Replace", "", 70, 10]])
+        runner, _ = replay.LiveReplayTests().run_recorded("DNS-TUNNEL", runner)
         clicks = replay.actuations(runner.commands)
         self.assertLess(clicks.index(["80", "20"]), clicks.index(["35", "20"]))
 

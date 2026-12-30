@@ -37,6 +37,8 @@ LOSS_BLOCKED_PHASES = ("reasserting", "failed")
 # Polls are 250 ms apart; a phase shorter than one SSH status query (configuring lasted 0.4 s in run 6) is kept
 # from the daemon's status stream, whose allowlisted tail daemon-log-tail.pl publishes.
 STATUS_POLL_SECONDS = 0.25
+# `wgex killswitch` waits up to 120 s for the running app's answer (CLIAppSpool.defaultWait); the SSH deadline lies beyond it.
+KILL_SWITCH_SECONDS = 150
 # Guest run 8 (M1-10h). Settings radio title for startup=boot (MacStrings.connectAtBootBeforeLogin) and the captive
 # duration popup titles (MacStrings.text1Minute, minutes(n)); identifiers come from WGEXAccessibility.
 BOOT_STARTUP_LABEL = "Activate at boot before login"
@@ -972,6 +974,8 @@ class Session:
         self.prevent_login_relaunch = False
         self.no_install = no_install
         self.rosetta = False
+        # True for a row with killSwitch in rows.json: each import turns the tunnel's kill switch on before any start.
+        self.kill_switch = False
         self.harness_scale = HARNESS.scale()
         self.snapshot = os.environ.get("WGEX_LAB_SNAPSHOT", "ready")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", self.snapshot):
@@ -3046,8 +3050,60 @@ class Session:
 
     def connect(self, profile):
         self.select_profile(profile)
-        # The toolbar action is wgex.main.action labelled Connect (M1-10j element path); the label search stays the fallback.
-        self.click_first([("Connect", "wgex.main.action"), ("Connect", None)])
+        self.await_inactive()
+        # By identifier alone: the button's label follows the tunnel's state.
+        self.click_id(MAIN_ACTION)
+
+    def await_inactive(self):
+        """The main action button also deactivates a running tunnel, so it is pressed only while the daemon reports idle. A stop
+        may still be finishing, so the status is read again for up to GUI_SEARCH; one that cannot be read is not idle."""
+        deadline = self.runner.monotonic() + HARNESS.seconds("GUI_SEARCH")
+        while True:
+            try:
+                phase = self.status(budget=max(1, min(HARNESS.seconds("STATUS_POLL"), deadline - self.runner.monotonic())))["phase"]
+            except (RuntimeError, ValueError, AttributeError):
+                phase = "unreadable"
+            if phase == "idle" or self.runner.monotonic() + STATUS_POLL_SECONDS >= deadline:
+                break
+            self.pause(STATUS_POLL_SECONDS)
+        self.ledger.append(dict(phaseBeforeMainAction=phase))
+        if phase != "idle":
+            raise RowFailure("tunnelNotInactive", f"the daemon phase is {phase}, not idle; {MAIN_ACTION} was not pressed")
+
+    def turn_kill_switch_on(self, profile):
+        """An imported tunnel starts with its kill switch off. The product's own command turns it on, which needs the running app,
+        and the saved value is read back from the tunnel list. Of the list only this tunnel's flag reaches the ledger."""
+        identity = self.profile_ids[profile]
+
+        def ask(arguments, deadline=None):
+            try:
+                data = self.ssh(f"{CLI} {arguments} --json", deadline=deadline, check=False)
+            except RuntimeError:
+                return None, None
+            code = self.ledger[-1].get("exitCode")
+            try:
+                reply = json.loads(data)
+            except ValueError:
+                return code, None
+            return code, reply if isinstance(reply, dict) else None
+
+        code, reply = ask(f"killswitch {identity} on", KILL_SWITCH_SECONDS)
+        word = "noAnswer" if reply is None else reply.get("error", reply.get("result"))
+        if not isinstance(word, str) or not re.fullmatch(r"[A-Za-z]{1,40}", word):
+            word = "unexpectedReply"
+        self.ledger.append(dict(killSwitchRequested=identity, exitCode=code, reply=word))
+        # A change answers killSwitchOn alone; a switch that was on already answers unchanged with the saved value.
+        if code != 0 or not (word == "killSwitchOn" or word == "unchanged" and reply.get("killSwitch") is True):
+            raise RowFailure("killSwitchNotApplied", f"wgex killswitch on answered {word} (exit {code})")
+        code, reply = ask("list")
+        tunnels = reply.get("tunnels") if code == 0 and reply else None
+        found = [tunnel for tunnel in tunnels if isinstance(tunnel, dict) and str(tunnel.get("id")).upper() == identity] \
+            if isinstance(tunnels, list) else []
+        saved = found[0].get("killSwitch") if len(found) == 1 else None
+        self.ledger.append(dict(killSwitchReadBack=identity, matches=len(found), killSwitch=saved is True))
+        if saved is not True:
+            word = "readBackOff" if saved is False else "readBackUnreadable"
+            raise RowFailure("killSwitchNotApplied", f"{word}: wgex list does not show the kill switch on for the imported tunnel")
 
     def status(self, budget=None):
         options = dict(deadline=max(1, min(HARNESS.seconds("STATUS_POLL"), math.ceil(budget))), timeout=budget) if budget is not None else {}
@@ -3417,9 +3473,15 @@ class Session:
         dump = self.import_review()
         if "id=wgex.importReview.duplicate |" in dump:
             self.click("Replace")
-        self.click_id("wgex.importReview.importAndConnect" if connect else "wgex.importReview.importLabel")
+        # With a kill switch to turn on, the import must not start the tunnel: the daemon reads the switch at the start.
+        at_import = connect and not self.kill_switch
+        self.click_id("wgex.importReview.importAndConnect" if at_import else "wgex.importReview.importLabel")
         self.keep_import_source()
         self.select_profile(profile)
+        if self.kill_switch:
+            self.turn_kill_switch_on(profile)
+            if connect:
+                self.connect(profile)
 
     def keep_import_source(self):
         """Keep File on the import sheet's question about the added file (import_sheet). A read that shows no window says
@@ -3777,6 +3839,7 @@ def finish_provenance(session, row_name, row):
 def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, foreign_helper_path=None, no_install=False, iperf3_path=None,
         host_load_start=None, host_load=None):
     session = Session(row_name, controls, runner, probe_path, foreign_helper_path, no_install, iperf3_path)
+    session.kill_switch = row.get("killSwitch", False) is True
     # Capture metadata (M1-10i): host load at capture start and end, beside the captures; evidence only.
     sample_load = host_load or HARNESS.host_load
     load_start = host_load_start or sample_load()

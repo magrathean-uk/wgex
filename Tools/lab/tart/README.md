@@ -733,7 +733,7 @@ when wiring central self-tests. No dependency has been added.
 
 The verdict driver restores ready, builds/installs the current Lab app, quits any old app process, performs guarded guest chown/signature verification and daemon kickstart, and reopens the app. `--no-install` skips build/install/refresh only when the orchestrator explicitly asserts that the restored snapshot already has the current secure Lab build. The verdict records that assertion and the individual install steps. `WGEX_LAB_SNAPSHOT` selects a named snapshot instead of ready; it does not imply current binaries.
 
-After every restore or peer re-key, run `just lab profile default` (or dns/full4/dual/lockdown) and import it again. The driver always regenerates the config from the peer and imports it after restore/install. It opens `wgex.main.sidebarImport`, routes the private guest file with `open -a WGEX PATH`, and presses `wgex.importReview.importAndConnect`; blackhole rows use `importLabel` to save before connecting. A duplicate review selects Replace so an obsolete same-name profile is not reused. Sidebar selection reads the public guest profile document to resolve the exact name to one UUID; sidebar status text is never treated as a profile name. SwiftUI sidebar rows ignore clicks, AXPress and AXSelected (run 5, L14), so selection is by keyboard: the AX dump starts with an `AXWindow | name=<title>` line and the main window titles itself with the selected profile name. AppKit joins the navigation title and subtitle with an en dash, so the title reads either `wgex-lab-VARIANT` or `wgex-lab-VARIANT – <status sentence>` (run 6, L16); both forms select, any other title does not, and the ledger records `titleForm` (`exact` or `statusSuffix`). If the title already names the profile, nothing is pressed; otherwise `just lab gui keys WGEX 1 wgex.main.profiles up N fallback` (N = sidebar rows, ordered by on-screen position) reaches the first row and `down I fallback` reaches the UUID's row, then the title must name `wgex-lab-VARIANT` within 5 s or the row fails with `profileSelectionMismatch` before any Connect. Run 6 found no element carrying `wgex.main.profiles` in the AX tree (L17), so the trailing `fallback` lets `guest/arrow-keys.applescript` take the keyboard path from the window: it focuses the outline, table or list that holds a `wgex.main.tunnel.<UUID>` row (walking AXParent from the row), else the window's first outline, table or list, and presses the same keys. The helper prints `path=identifier` or `path=window`; the ledger records it as `selectionPath` (`none` when no key was needed) and a mismatch names it. Without `fallback`, a missing identifier still fails with error 3. AXRadioGroup/AXGroup/AXRadioButton are included in dumps for the duplicate Replace control.
+After every restore or peer re-key, run `just lab profile default` (or dns/full4/dual/lockdown) and import it again. The driver always regenerates the config from the peer and imports it after restore/install. It opens `wgex.main.sidebarImport`, routes the private guest file with `open -a WGEX PATH`, and presses `wgex.importReview.importAndConnect`; blackhole rows use `importLabel` to save before connecting. An imported tunnel starts with its kill switch off, so for a row with `killSwitch` in `rows.json` every import presses `importLabel`; the driver then turns the switch on (`wgex killswitch UUID on --json`, which needs the running app), reads it back from `wgex list --json`, and only then starts the tunnel, or the row stops with `killSwitchNotApplied`. A connect presses `wgex.main.action`, found by its identifier alone, and only while the daemon phase is `idle`, because the same button deactivates a running tunnel (`tunnelNotInactive` otherwise). A duplicate review selects Replace so an obsolete same-name profile is not reused. Sidebar selection reads the public guest profile document to resolve the exact name to one UUID; sidebar status text is never treated as a profile name. SwiftUI sidebar rows ignore clicks, AXPress and AXSelected (run 5, L14), so selection is by keyboard: the AX dump starts with an `AXWindow | name=<title>` line and the main window titles itself with the selected profile name. AppKit joins the navigation title and subtitle with an en dash, so the title reads either `wgex-lab-VARIANT` or `wgex-lab-VARIANT – <status sentence>` (run 6, L16); both forms select, any other title does not, and the ledger records `titleForm` (`exact` or `statusSuffix`). If the title already names the profile, nothing is pressed; otherwise `just lab gui keys WGEX 1 wgex.main.profiles up N fallback` (N = sidebar rows, ordered by on-screen position) reaches the first row and `down I fallback` reaches the UUID's row, then the title must name `wgex-lab-VARIANT` within 5 s or the row fails with `profileSelectionMismatch` before any Connect. Run 6 found no element carrying `wgex.main.profiles` in the AX tree (L17), so the trailing `fallback` lets `guest/arrow-keys.applescript` take the keyboard path from the window: it focuses the outline, table or list that holds a `wgex.main.tunnel.<UUID>` row (walking AXParent from the row), else the window's first outline, table or list, and presses the same keys. The helper prints `path=identifier` or `path=window`; the ledger records it as `selectionPath` (`none` when no key was needed) and a mismatch names it. Without `fallback`, a missing identifier still fails with error 3. AXRadioGroup/AXGroup/AXRadioButton are included in dumps for the duplicate Replace control.
 
 `just lab peer up --adopt` explicitly adopts an existing dedicated WireGuard wg0 and re-keys it (new keys on every `peer up`; it records only a 12-hex digest of the server key in the lab state, `peer/server-key-hash`, and the live checks, the cutover rehearsal included, compare the running peer with that digest; the fixture key is the expectation only in offline replays). Peer up also persists the same configuration (plus `Address`) to `/etc/wireguard/wg0.conf`, which `wg-quick@wg0` loads at every peer boot, written atomically with mode 0600; the owner's original file is kept once as `/etc/wireguard/wgex-lab/wg0.conf.pre-wgex-lab` (L10). Before the first connect, prepare compares a 12-hex SHA-256 prefix of the live wg0 public key with the fixture `server.pub` and fails the row with `peerKeyMismatch` (run `just lab peer up`) instead of waiting out the 60 s protected deadline; the key itself never leaves the peer. It refuses another interface type. Verify ownership before choosing adoption; the default still refuses an unowned wg0. Prepare checks ownership with an actionable message before scoped fault cleanup. Cleanup of an absent fault, stale marker or vanished interface is idempotent; unrelated qdiscs are retained.
 
@@ -800,21 +800,27 @@ guest_user=labuser
 just lab profile dns          # or default, full4, dual, lockdown
 just lab gui activate WGEX
 just lab gui run open -a WGEX "/Users/$guest_user/lab/wgex-lab-dns.conf"
-just lab gui dump WGEX 1      # review sheet: wgex.importReview.importAndConnect ("Import and connect")
-just lab gui click X Y        # its centre; the imported profile is selected and connects
-just lab gui dump WGEX 1      # main window: wgex.main.action desc=Disconnect, or Connect/Reconnect when idle or failed
-just lab gui click X Y        # Disconnect or Reconnect at the dumped centre
+just lab gui dump WGEX 1      # review sheet: wgex.importReview.importAndConnect ("Add and Activate")
+just lab gui click X Y        # its centre; the imported profile is selected and starts, with its kill switch off
+just lab gui dump WGEX 1      # the question about the added file: wgex.importReview.keepFile ("Keep File")
+just lab gui click X Y        # its centre
+just lab gui dump WGEX 1      # main window: wgex.main.action desc=Activate, Cancel or Deactivate
+just lab gui click X Y        # the dumped centre: Activate starts, Cancel and Deactivate stop
 just lab ssh -- /Applications/WGEX.app/Contents/Helpers/wgex status --json
 ```
 
+For a row with `killSwitch`, press `wgex.importReview.importLabel` instead, turn the switch on with
+`just lab ssh -- /Applications/WGEX.app/Contents/Helpers/wgex killswitch wgex-lab-VARIANT on`, and only then press Activate.
+
 The guest file path is absolute because `gui run` passes arguments as data and
-`~` is not expanded. In a failed state the toolbar offers only Reconnect and
-More; use `just lab ssh -- /Applications/WGEX.app/Contents/Helpers/wgex down`
-to disconnect. Read daemon diagnostics in the guest with the absolute
+`~` is not expanded. The button reads Activate for an idle tunnel, Cancel while
+its start is in flight and Deactivate while it is the running or failed tunnel;
+`just lab ssh -- /Applications/WGEX.app/Contents/Helpers/wgex down` stops it
+without the window. Read daemon diagnostics in the guest with the absolute
 `/usr/bin/log` (the guest login shell is zsh, where `log` is a builtin), for
-example `/usr/bin/log show --last 5m --style compact --predicate 'process ==
-"WGEXDaemon"'`, and keep its output in the guest or a scratch directory, never
-in a report.
+example
+`/usr/bin/log show --last 5m --style compact --predicate 'process == "WGEXDaemon"'`,
+and keep its output in the guest or a scratch directory, never in a report.
 
 ## ready11: reinstalls keep the wrapping key (M01-T04)
 
