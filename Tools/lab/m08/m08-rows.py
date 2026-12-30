@@ -582,6 +582,9 @@ def stamp():
 
 # Live driver.
 
+SHEET = load("m08_import_sheet", LAB / "import_sheet.py")
+
+
 class Rows:
     def __init__(self, session, live, attempt, auth=None):
         self.session, self.live, self.attempt = session, live, attempt
@@ -720,10 +723,16 @@ class Rows:
         return dump
 
     # Tunnel steps.
+    def keep_import_source(self, required=True):
+        """Keep File on the import sheet's question about the added file (import_sheet)."""
+        SHEET.keep_file(self.shown, self.press, lambda probe: self.wait(SHEET_SECONDS, probe), required)
+
     def dismiss_reviews(self):
         """Cancels any Review an earlier row left open. A refused import is never added, so its Review stays; the next
         file then joins it and the sheet shows the several-tunnels list, which has no wgex.importReview.importLabel
-        (M08-T09: run 3 "Review did not open for the profile" after EXCL-HOST)."""
+        (M08-T09: run 3 "Review did not open for the profile" after EXCL-HOST). An added file's Keep File question has no
+        Cancel: it is answered first."""
+        self.keep_import_source(required=False)
         for _ in range(REVIEW_CANCELS):
             if not self.shown("wgex.importReview.cancel"):
                 return
@@ -776,6 +785,7 @@ class Rows:
         uuid = self.wait(30, self.profile_id)
         if not uuid:
             raise ProductFailure("the profile was not stored after Add")
+        self.keep_import_source()
         return uuid
 
     def activate(self, uuid, name="activated"):
@@ -1021,6 +1031,7 @@ class Rows:
             button = self.find(identifier)
             if button and "replace" in " ".join(texts(button)).lower():
                 self.press(identifier)
+                self.keep_import_source()
                 return
         raise ProductFailure("after choosing Replace no button of Review names the replacement")
 
@@ -1102,6 +1113,7 @@ class Rows:
         second_id = self.wait(30, lambda: self.profile_id_of(SECOND_TUNNEL))
         if not second_id:
             raise ProductFailure("the second profile was not stored after Add")
+        self.keep_import_source()
         switched = self.switch_to(second_id)
         self.checks.append(check("switch:switched", switched, "the daemon names the second profile as the active one"))
         if not switched:

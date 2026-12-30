@@ -434,6 +434,7 @@ class FakeGuest:
     def __init__(self, reviews=0, tunnel=True, deletes=True, alert_identified=True, cancels=True):
         self.reviews, self.tunnel, self.deletes = reviews, tunnel, deletes
         self.alert_identified, self.cancels, self.alert, self.log = alert_identified, cancels, False, []
+        self.asking = False  # the import sheet's Keep File question; while shown, a later file waits
 
 
 class FakeSession:
@@ -444,7 +445,7 @@ class FakeSession:
 
     def lab(self, *args, check=True):
         self.guest.log.append(("lab",) + args)
-        if args[:4] == ("gui", "run", "open", "-a") and len(args) == 6:
+        if args[:4] == ("gui", "run", "open", "-a") and len(args) == 6 and not self.guest.asking:
             self.guest.reviews += 1
         return b""
 
@@ -490,19 +491,24 @@ class FakeRows(M.Rows):
             "wgex.importReview.importLabel": self.g.reviews == 1,
             "wgex.importReview.duplicate": self.g.reviews == 1 and self.g.tunnel,
             "wgex.main.confirmDelete": self.g.alert and self.g.alert_identified,
+            "wgex.importReview.keepFile": self.g.asking,
         }
         return {"role": "AXButton"} if visible.get(identifier) else None
 
     def press(self, identifier):
         self.g.log.append(("press", identifier))
-        if identifier == "wgex.importReview.cancel" and self.g.cancels:
+        if self.g.asking and identifier != "wgex.importReview.keepFile":
+            raise AssertionError("a press behind the import sheet's Keep File question")
+        if identifier == "wgex.importReview.keepFile":
+            self.g.asking = False
+        elif identifier == "wgex.importReview.cancel" and self.g.cancels:
             self.g.reviews -= 1
         elif identifier == "wgex.main.deleteTunnel":
             self.g.alert = True
         elif identifier == "wgex.main.confirmDelete" and self.g.deletes:
             self.g.tunnel, self.g.alert = False, False
         elif identifier == "wgex.importReview.importLabel":
-            self.g.reviews, self.g.tunnel = 0, True
+            self.g.reviews, self.g.tunnel, self.g.asking = 0, True, True
 
 
 class InstallProfileTests(unittest.TestCase):
@@ -530,8 +536,15 @@ class InstallProfileTests(unittest.TestCase):
             ("press", "wgex.main.confirmDelete"),
             conf,
             ("press", "wgex.importReview.importLabel"),
+            ("press", "wgex.importReview.keepFile"),
         ])
         self.assertLess(guest.log.index(("select_tunnel",)), guest.log.index(conf))
+
+    def test_a_question_an_earlier_run_left_is_answered_before_the_import(self):
+        guest = FakeGuest(tunnel=False)
+        guest.asking = True
+        self.assertEqual(FakeRows(guest).install_profile("198.51.100.0/24"), FakeGuest.UUID)
+        self.assertFalse(guest.asking)
 
     def test_the_first_row_imports_without_deleting(self):
         guest = FakeGuest(reviews=0, tunnel=False)

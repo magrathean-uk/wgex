@@ -85,9 +85,6 @@ class Guest(M08.Rows):
     def open_app(self):
         pass
 
-    def dismiss_reviews(self):
-        self.review = None
-
     def dump(self, identifier=None):
         return f"AXWindow | name={self.selected}\nAXButton | desc=Connect | id=wgex.main.action\n"
 
@@ -97,11 +94,17 @@ class Guest(M08.Rows):
     def shown(self, identifier):
         if identifier == "wgex.importReview.keepFile":
             return self.asking
+        if identifier == "wgex.importReview.cancel":
+            return self.review is not None and not self.asking
         return identifier == "wgex.importReview.duplicate" and any(
             name == ROUTED or tunnel["fixture"] == self.review["fixture"] for name, tunnel in self.tunnels.items())
 
     def press(self, identifier):
-        if identifier == "wgex.main.confirmDelete":
+        if self.asking and identifier != "wgex.importReview.keepFile":
+            raise AssertionError("a press behind the import sheet's Keep File question")
+        if identifier == "wgex.importReview.cancel":
+            self.review = None
+        elif identifier == "wgex.main.confirmDelete":
             if self.up or self.selected != ROUTED:
                 raise AssertionError("a running or another tunnel was deleted")
             if self.deletes:
@@ -153,6 +156,16 @@ class RoutedEndpointImportTests(unittest.TestCase):
     def test_first_run_imports_the_fixture(self):
         stored, _ = self.run_once(self.guest())
         self.assertEqual((stored["fixture"], stored["endpoint"]), ("first", ADDRESS + ":51830"))
+
+    def test_the_keep_file_question_is_answered_before_the_run_goes_on(self):
+        guest = self.guest()
+        self.run_once(guest)
+        self.assertFalse(guest.asking)
+
+    def test_a_question_an_earlier_run_left_is_answered_before_the_import(self):
+        guest = self.guest()
+        guest.asking = True
+        self.assertEqual(self.run_once(guest)[0]["fixture"], "first")
 
     def test_a_replaced_fixture_at_the_same_endpoint_is_imported_before_the_start(self):
         guest = self.guest()

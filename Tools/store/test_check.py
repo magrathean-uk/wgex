@@ -263,7 +263,7 @@ class StoreCheckTests(unittest.TestCase):
         self.assertIn("source tree only", out.getvalue())
 
     def test_a_failed_build_directory_lookup_is_not_a_missing_build(self):
-        tree = make_tree()
+        tree = self.make_tree()
         resolver = tree / "Config/Scripts/build_root.py"
         resolver.parent.mkdir(parents=True)
         for script, want in (("raise SystemExit('refused')", 1), ("pass", 1), (f"print({str(tree / 'none')!r}, end='')", 0)):
@@ -281,6 +281,51 @@ class StoreCheckTests(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = check.main(["check.py", "archive", str(app)])
         return code, err.getvalue()
+
+    def broken_plists_fail(self, content, source_report, archive_report):
+        """Each plist in turn holds `content`: a failed check names it, in the source tree and in the archived app."""
+        tree = self.make_tree()
+        # The user-defaults scan reads the app manifest too, and must leave the report to the manifest check.
+        (tree / "Apps/WGEXiOS").mkdir(parents=True, exist_ok=True)
+        (tree / "Apps/WGEXiOS/Marker.swift").write_text("let store = UserDefaults.standard\n", encoding="utf-8")
+        write_plist(tree / check.APP_MANIFEST, dict(GOOD_MANIFEST, NSPrivacyAccessedAPITypes=[
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]}
+        ]))
+        app = make_app(tree / "Products")
+        archived = ["Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"]
+        for relative in archived:
+            write_plist(app / relative, {check.EXPORT_KEY: True})
+        self.assertEqual((run(tree)[0], self.archive(app)), (0, (0, "")))
+        for base, names, report in ((tree, source_report[0], source_report[1]), (app, archive_report[0], archive_report[1])):
+            for name in names:
+                with self.subTest(plist=name):
+                    path = base / name
+                    good = path.read_bytes()
+                    path.write_bytes(content)
+                    code, err = self.archive(app) if base == app else run(tree)[::2]
+                    self.assertEqual(code, 1)
+                    self.assertIn(report(path, name), err)
+                    path.write_bytes(good)
+
+    def test_truncated_xml_is_a_failed_check(self):
+        truncated = plistlib.dumps(GOOD_MANIFEST)[:-40]
+        manifests = [source for source, _ in check.MANIFESTS]
+        bundled = [relative for _, relative in check.MANIFESTS]
+        unreadable = "is not a readable property list: invalid XML"
+        self.broken_plists_fail(truncated, (manifests, lambda path, name: f"manifest: {path} {unreadable}"),
+                                (bundled, lambda path, name: f"manifest: {path} {unreadable}"))
+        self.broken_plists_fail(truncated,
+                                (check.EXPORT_PLISTS, lambda path, name: f"export: cannot read {name}: invalid XML"),
+                                (["Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"],
+                                 lambda path, name: f"export: cannot read {path}: invalid XML"))
+
+    def test_an_export_plist_whose_root_is_not_a_dictionary_is_a_failed_check(self):
+        for value in ([check.EXPORT_KEY], "text", True):
+            with self.subTest(value=value):
+                self.broken_plists_fail(plistlib.dumps(value),
+                                        (check.EXPORT_PLISTS, lambda path, name: f"export: {name} is not a dictionary"),
+                                        (["Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"],
+                                         lambda path, name: f"export: {path} is not a dictionary"))
 
     def test_an_archived_app_needs_every_manifest_valid_and_the_export_key(self):
         app = make_app(self.make_tree() / "Products")

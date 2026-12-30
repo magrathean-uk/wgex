@@ -754,6 +754,51 @@ class FakeLab:
         return L.service_view(services())
 
 
+class ImportTunnelSheetTests(unittest.TestCase):
+    """The real Lab.import_tunnel over M07's rows: the sheet's Keep File question never stays for the next step."""
+
+    def test_the_question_is_answered_before_and_after_the_import(self):
+        keep = "wgex.importReview.keepFile"
+        state = dict(asking=True, review=False, stored=False)
+
+        class Rows(load("t_import_m07", LAB / "m07/m07-rows.py").Rows):
+            def __init__(self):
+                pass
+
+            def open_app(self):
+                pass
+
+            def shown(self, identifier):
+                return state["asking"] if identifier == keep else state["review"]
+
+            def await_id(self, identifier, seconds=0, prefix=False):
+                return self.shown(identifier)
+
+            def press(self, identifier):
+                if identifier == keep:
+                    state["asking"] = False
+                elif state["asking"]:
+                    raise AssertionError("a press behind the import sheet's Keep File question")
+                else:
+                    state.update(review=False, asking=True, stored=True)
+
+            def profile_id(self, name):
+                return "a" if state["stored"] else None
+
+            def wait(self, what, seconds, probe, interval=2):
+                return probe() or None
+
+        def fields(action, *args):
+            if action == "make-conf":
+                return {"conf": f"/x/{args[0]}.conf"}
+            state["review"] = not state["asking"]  # a file that arrives behind the question waits
+            return {"importDryRunExit": "0", "importExit": "0"}
+
+        lab = types.SimpleNamespace(rows=Rows(), fields=fields)
+        self.assertEqual(L.Lab.import_tunnel(lab, "wgex-lab-x", 1), "A")
+        self.assertFalse(state["asking"])
+
+
 class RebootTests(unittest.TestCase):
     """The reboot is credited only for a valid boot id that differs from a valid one read before the restart request."""
     SHUTDOWN = "ssh sudo -n shutdown -r now"

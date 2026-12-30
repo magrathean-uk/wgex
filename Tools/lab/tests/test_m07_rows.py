@@ -332,6 +332,71 @@ class FakeRows(M.Rows):
         return DUMP
 
 
+class ImportRows(M.Rows):
+    """The import steps over a guest whose sheet stays after Add until Keep File, holding back a later file."""
+
+    def __init__(self):
+        super().__init__(SimpleNamespace(lab=self.lab), SimpleNamespace(GUEST_USER="admin"), None, 1)
+        self.asking, self.review, self.stored, self.opened = False, False, set(), None
+
+    def lab(self, *args, **kw):
+        if args[:3] == ("gui", "run", "open") and len(args) == 6 and not self.asking:
+            self.review, self.opened = True, Path(args[-1]).stem
+        return b""
+
+    def ensure_service(self):
+        pass
+
+    open_app = ensure_service
+
+    def synthetic(self, names, start):
+        return "/x"
+
+    def profile_id(self, name):
+        return "uuid" if name in self.stored else None
+
+    def find(self, identifier, contains=None, window="1"):
+        shown = self.asking if identifier == M.SHEET.KEEP_FILE else identifier != "wgex.importReview.problems"
+        if identifier == "wgex.importReview.importLabel":
+            shown = self.review
+        return dict(role="AXButton", value="10.77.0.1:1", name=M.LAB_TUNNEL, desc="", title="") if shown else None
+
+    def press(self, identifier):
+        if self.asking and identifier != M.SHEET.KEEP_FILE:
+            raise AssertionError("a press behind the import sheet's Keep File question")
+        if identifier == M.SHEET.KEEP_FILE:
+            self.asking = False
+        elif identifier == "wgex.importReview.importLabel":
+            self.stored.add(self.opened)
+            self.review, self.asking = False, True
+
+
+class ImportSheetTests(unittest.TestCase):
+    def test_a_synthetic_tunnel_leaves_no_question_and_the_next_one_gets_its_review(self):
+        rows = ImportRows()
+        for base in ("first", "second"):
+            name, uuid = rows.ensure_tunnel(base, 1)
+            self.assertEqual((uuid, rows.asking), ("uuid", False), name)
+
+    def test_the_conf_import_row_answers_the_question(self):
+        rows = ImportRows()
+        rows.session.lab = lambda *args, **kw: b"" if args[0] == "profile" else rows.lab(*args, **kw)
+        rows.import_conf()
+        self.assertFalse(rows.asking)
+
+    def test_a_question_an_earlier_run_left_is_answered_before_a_file_is_opened(self):
+        rows = ImportRows()
+        rows.asking = True
+        rows.import_file("/x/left.conf")
+        self.assertEqual((rows.asking, rows.review), (False, True))
+
+    def test_an_import_that_brings_no_question_is_a_driver_fault(self):
+        rows = ImportRows()
+        rows.wait = lambda what, seconds, probe, interval=2: probe() or None
+        with self.assertRaisesRegex(RuntimeError, "did not ask"):
+            rows.keep_import_source()
+
+
 class TypingTests(unittest.TestCase):
     """Issue 863: nothing is typed until the focus is confirmed on the field."""
     NAME = "wgex.editor.field.name"
@@ -534,11 +599,11 @@ class RestartRows(M.Rows):
             self.stored.remove(self.selected)
         elif identifier == "wgex.importReview.addAll":
             self.stored, self.session.sheet = list(self.NAMES), True
-        elif identifier == M.IMPORT_KEEP and self.closes:
+        elif identifier == M.SHEET.KEEP_FILE and self.closes:
             self.session.sheet = False
 
     def await_id(self, identifier, seconds=0, prefix=False):
-        return None if identifier == M.IMPORT_KEEP and not self.session.sheet else identifier
+        return None if identifier == M.SHEET.KEEP_FILE and not self.session.sheet else identifier
 
     def shown(self, identifier):
         return self.await_id(identifier) is not None

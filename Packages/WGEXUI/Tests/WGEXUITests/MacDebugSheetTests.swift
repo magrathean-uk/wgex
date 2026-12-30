@@ -67,8 +67,12 @@
                     let visit = Visit(root: root)
                     (tunnel, service, shell) = (visit.tunnel, visit.service, visit.app.shell)
                     await visit.app.start()
-                    // A look at the service while it is not known yet reads its stream for a moment, too.
-                    try await until("each stream is read once") { tunnel.subscriberCount == 1 && service.subscriberCount == 1 }
+                    // A look at the service while it is not known yet reads its stream for a moment, too, so a count of one
+                    // alone can be that look, before the observer subscribes or before the look begins. Once the shell
+                    // knows the service is enabled no further look starts, and the reader left is the observer.
+                    try await until("each stream is read once") {
+                        visit.app.shell.serviceState == .enabled && tunnel.subscriberCount == 1 && service.subscriberCount == 1
+                    }
                     try await Task.sleep(for: .milliseconds(50))
                     #expect(tunnel.subscriberCount == 1 && service.subscriberCount == 1)
                     visit.app.stopObserving()

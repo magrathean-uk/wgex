@@ -71,7 +71,6 @@ LAB_ENDPOINT = "192.168.64.1:51820"
 # Issue 13: Export All Tunnels' menu command and its confirmation, and the title the command carries (MacStrings.exportAllTunnels).
 EXPORT_COMMAND = "wgex.main.exportAllCommand"
 EXPORT_CONFIRM = "wgex.export.confirmAll"
-IMPORT_KEEP = "wgex.importReview.keepFile"
 EXPORT_TITLE = "Export All Tunnels\u2026"
 HANDSHAKE_LIMIT = 120
 # The clock comes last and only after a successful wg, so its line also proves that the list is complete.
@@ -430,6 +429,9 @@ def stamp():
 
 # Live driver.
 
+SHEET = load("m07_import_sheet", LAB / "import_sheet.py")
+
+
 class Rows:
     def __init__(self, session, live, auth, attempt):
         self.session, self.live, self.auth, self.attempt = session, live, auth, attempt
@@ -504,14 +506,10 @@ class Rows:
         require(gone, readings[-1], f"WGEX still ran {QUIT_SECONDS} s after it was asked to quit")
         self.checks.append(check("appQuit", True, "the app exits when it is asked to quit"))
 
-    def keep_import_source(self):
-        """Answer the import sheet's question about the added file with Keep File and see it go: after Add the sheet stays for
-        it (MacAppModel.offerTrashForAddedSources), and AppKit refuses to quit an app with a sheet attached."""
-        if not self.await_id(IMPORT_KEEP):
-            raise RuntimeError(f"the import sheet did not ask about the added file ({IMPORT_KEEP})")
-        self.press(IMPORT_KEEP)
-        if not self.wait("import sheet closed", SHEET_SECONDS, lambda: not self.shown(IMPORT_KEEP)):
-            raise RuntimeError("the import sheet stayed open after Keep File")
+    def keep_import_source(self, required=True):
+        """Answer the import sheet's question about the added file with Keep File and see it go (import_sheet): after Add
+        the sheet stays for it, and AppKit refuses to quit an app with a sheet attached."""
+        SHEET.keep_file(self.shown, self.press, lambda probe: self.wait("import sheet", SHEET_SECONDS, probe), required)
 
     def dump(self, identifier=None, window="1"):
         """One dump of the main window (sheets included): the helper's targeted walk for identifier (the AXWindow line and
@@ -824,6 +822,7 @@ class Rows:
 
     def import_file(self, path):
         """Hand one file to WGEX as Finder would (onOpenURL routes it to Add a Tunnel and its review)."""
+        self.keep_import_source(required=False)  # an earlier run's question holds back this file
         self.session.lab("gui", "run", "open", "-a", "WGEX", path)
 
     def synthetic(self, names, start):
@@ -848,6 +847,7 @@ class Rows:
         uuid = self.wait("profile stored", 30, lambda: self.profile_id(name))
         if not uuid:
             raise Precondition(f"the synthetic tunnel {name} could not be added")
+        self.keep_import_source()
         return name, uuid
 
     # Rows.
@@ -970,6 +970,8 @@ class Rows:
         self.checks.append(check("tunnelStored", uuid, "Add stores the tunnel"))
         self.checks.append(check("sidebarRow", uuid and self.await_id("wgex.main.tunnel." + str(uuid), 20),
                                  "the sidebar lists the new tunnel"))
+        if uuid:
+            self.keep_import_source()
 
     def import_zip(self):
         self.ensure_service()
