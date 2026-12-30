@@ -60,6 +60,67 @@
             #expect(stored.name == "Reviewed" && stored.interface.mtu == 1280)
         }
 
+        private func openEditor(_ rig: MacRig, on profile: TunnelProfile) async throws -> ProfileEditorModel {
+            rig.app.shell.selectByAction(profile.id)
+            rig.app.openEditor()
+            for _ in 0 ..< 200 where rig.app.editor == nil { try await Task.sleep(for: .milliseconds(10)) }
+            return try #require(rig.app.editor)
+        }
+
+        /// #217: returning to the app reloads the list, so the list alone no longer tells which version the editor shows.
+        @Test func `a reload while the editor is open does not hide a newer document from its save`() async throws {
+            let rig = try MacRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            try rig.importFiles([("Home.conf", RoundTripKit.config(seed: 1))])
+            await rig.addAll()
+            var shown = try #require(rig.app.shell.profiles.first)
+            shown.interface.mtu = 1400
+            try await rig.app.profileStore.save(shown)
+            await rig.app.applicationActivated()
+            #expect(rig.app.shell.profiles == [shown])
+
+            let editor = try await openEditor(rig, on: shown)
+            var newer = shown
+            newer.interface.mtu = 1280
+            try await rig.app.profileStore.save(newer)
+            await rig.app.applicationActivated()
+            #expect(rig.app.shell.profiles == [newer])
+
+            editor.draft.name = "Renamed"
+            await #expect(throws: TunnelError.revisionConflict) { try await editor.save(using: rig.app.saveEditor) }
+            #expect(try await rig.app.profileStore.load(shown.id) == newer)
+            #expect(rig.app.editor === editor && editor.isDirty)
+
+            // Opened again, the editor shows the newer document and the rename keeps it.
+            rig.app.closeEditor()
+            let reopened = try await openEditor(rig, on: shown)
+            reopened.draft.name = "Renamed"
+            try await reopened.save(using: rig.app.saveEditor)
+            let stored = try await rig.app.profileStore.load(shown.id)
+            #expect(stored.name == "Renamed" && stored.interface.mtu == 1280)
+        }
+
+        @Test(arguments: [false, true])
+        func `an ordinary save and a kill switch saved behind the editor are no conflict`(killSwitchChanged: Bool) async throws {
+            let rig = try MacRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            try rig.importFiles([("Home.conf", RoundTripKit.config(seed: 1))])
+            await rig.addAll()
+            let shown = try #require(rig.app.shell.profiles.first)
+            let editor = try await openEditor(rig, on: shown)
+            if killSwitchChanged {
+                var blocking = shown
+                blocking.protection.killSwitch.toggle()
+                try await rig.app.saveProtection(blocking)
+            }
+            editor.draft.name = "Renamed"
+            try await editor.save(using: rig.app.saveEditor)
+            let stored = try await rig.app.profileStore.load(shown.id)
+            #expect(stored.name == "Renamed")
+            #expect(stored.protection.killSwitch == (killSwitchChanged ? !shown.protection.killSwitch : shown.protection.killSwitch))
+            #expect(rig.app.editor == nil)
+        }
+
         @Test func `a tunnel whose document is gone is saved again with its key`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }

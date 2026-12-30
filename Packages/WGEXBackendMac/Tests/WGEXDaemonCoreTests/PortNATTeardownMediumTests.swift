@@ -19,27 +19,6 @@ private struct PortNATTeardownMediumTests {
     typealias JournalFault = TeardownJournalFault
     typealias NATRecordFault = TeardownNATRecordFault
 
-    /// The gate held since call `start` (as M08-T19c's rows check it): no release, the anchor never emptied, the blocking
-    /// text under the held reference and A still journalled.
-    static func expectHeld(_ rig: S.Rig, since start: Int, journal: DaemonJournalDocument? = nil, _ label: String) async {
-        let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
-        let loaded = await rig.system.loaded, enabled = await rig.system.pfEnabled, held = await rig.system.referenceHeld
-        let journal = journal ?? rig.harness.journal.snapshot()
-        #expect(!calls.contains { $0.first == "-X" }, "\(label): no release while the teardown is pending")
-        #expect(!anchors.contains(""), "\(label): the anchor is never emptied while the teardown is pending")
-        #expect(L.isBlocking(loaded) && enabled && held, "\(label): the blocking text under the held reference")
-        #expect(journal.pfToken != nil && journal.pfNATSources == [L.source], "\(label): the reference and A stay journalled")
-    }
-
-    /// Heals the faults, then ticks until the disconnect completes, at most three periodic retries.
-    static func healed(_ rig: S.Rig, _ controller: TunnelController, _ label: String) async {
-        await T.heal(rig)
-        for _ in 0 ..< 3 where await !T.check(rig, controller, translated: true, label) {
-            await T.tick(rig, controller)
-        }
-        #expect(await T.check(rig, controller, translated: true, label), "\(label): the retry completes the disconnect")
-    }
-
     static func lockdown(_ controller: TunnelController) async throws {
         var settings = MacGlobalSettings.defaults; settings.lockdown = true
         try await controller.setGlobalSettings(settings, connectionUID: ControllerHarness.uid)
@@ -59,8 +38,10 @@ private struct PortNATTeardownMediumTests {
         let loaded = await rig.system.loaded, enabled = await rig.system.pfEnabled
         #expect(!L.isBlocking(loaded) || enabled, "no blocking text while pf is disabled")
         await T.check(rig, controller, translated: true, "retry while the reference reads fail")
-        await Self.healed(rig, controller, "reference reads healed")
+        await T.healed(rig, controller, "reference reads healed")
         #expect(await !rig.system.pfEnabled, "the reference is released last")
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
     }
 
     /// Item 2: a journal from before M08-T19c holds no mark for a failed stop's teardown (no intent, the resources and the
@@ -84,10 +65,10 @@ private struct PortNATTeardownMediumTests {
         let start = await rig.system.calls.count
         await next.operationExpired(id: next.operationID)
         let held = await next.journal.snapshot()
-        await Self.expectHeld(rig, since: start, journal: held, "legacy reconciliation watchdog")
+        await T.expectHeld(rig, since: start, journal: held, "legacy reconciliation watchdog")
         await inspect.release()
         await recovery.value
-        await Self.healed(rig, next, "the next process after the watchdog")
+        await T.healed(rig, next, "the next process after the watchdog")
     }
 
     /// Item 3 (stop): with lockdown on, the translating tunnel's stop keeps the NAT record until DNS is removed, then
@@ -145,7 +126,7 @@ private struct PortNATTeardownMediumTests {
         #expect(rig.harness.journal.snapshot().pendingTeardown != nil, "the rollback's mark waits for the release")
         let start = await rig.system.calls.count
         try? await controller.shutdownCleanly()
-        await Self.expectHeld(rig, since: start, "SIGTERM after the failed empty read-back")
+        await T.expectHeld(rig, since: start, "SIGTERM after the failed empty read-back")
         await T.heal(rig)
         let next = try T.restarted(rig)
         try await next.uninstall(purgeState: false)
@@ -198,11 +179,11 @@ private struct PortNATTeardownMediumTests {
         #expect(await !S.stop(rig))
         #expect(!rig.harness.trace.calls.dropFirst(calls).contains("dns.remove"), "nothing removed on an unjournalled mark")
         #expect(await rig.harness.ports.dnsItems[generation] != nil, "the tunnel's DNS is still installed")
-        await Self.expectHeld(rig, since: start, "stop with its mark unjournalled")
+        await T.expectHeld(rig, since: start, "stop with its mark unjournalled")
         #expect(await T.failed(controller.status.phase))
         #expect(await controller.maintenanceState.retryAt != nil, "the failed stop arms the periodic retry")
         fault.on.withLock { $0 = false }
-        await Self.healed(rig, controller, "the retry journals the mark and completes")
+        await T.healed(rig, controller, "the retry journals the mark and completes")
         #expect(await rig.harness.ports.dnsItems[generation] == nil)
     }
 
@@ -305,11 +286,11 @@ private struct PortNATJournalOutageTests {
         #expect(await !next.journal.snapshot().resources.isEmpty, "the tunnel's resources are still journalled")
         let start = await rig.system.calls.count
         try? await next.shutdownCleanly()
-        await M.expectHeld(rig, since: start, journal: next.journal.snapshot(), "shutdown after the failed legacy mark")
+        await T.expectHeld(rig, since: start, journal: next.journal.snapshot(), "shutdown after the failed legacy mark")
         fault.on.withLock { $0 = false }
         let after = try T.restarted(rig)
         try? await after.reconcileAtStartup()
-        await M.healed(rig, after, "the next recovery journals the mark and finishes")
+        await T.healed(rig, after, "the next recovery journals the mark and finishes")
     }
 
     /// Blocker 4 (Policy.swift:273): under lockdown the legacy journal's recovery finishes but the mark's clear fails.

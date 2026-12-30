@@ -365,10 +365,11 @@ simulator_reduce() {
 # simulator_key: the build key's distinguishing part, so concurrent trees never share a simulator device (M1-26). A
 # stable key names the device: CLEAN_DEV_SESSION x-<key> (the orchestrated wrapper), else the last 12 characters of
 # CODEX_THREAD_ID (the whole id when it is shorter; the same rule the routing applies). An interactive session key
-# (c-<hex>) is new for every session, so it would leave a device per session: those runs use the checkout directory name,
-# one device per tree. A key that reduces to nothing falls back to the checkout name too.
+# (c-<hex>) is new for every session, so it would leave a device per session: those runs use the name of the checkout's
+# build folder, <checkout name>-<path digest> (build_root.py), one device per tree even when two trees have the same
+# directory name. A key that reduces to nothing falls back to that name too.
 simulator_key() {
-  local session="${CLEAN_DEV_SESSION:-}" key="" thread="${CODEX_THREAD_ID:-}"
+  local session="${CLEAN_DEV_SESSION:-}" key="" thread="${CODEX_THREAD_ID:-}" root
   case "$session" in
     c-*) ;;
     x-*) key="${session#x-}" ;;
@@ -379,10 +380,9 @@ simulator_key() {
     *) key="$session" ;;
   esac
   key="$(simulator_reduce "$key")"
-  [[ -n "$key" ]] || key="$(simulator_reduce "$(basename "$WGEX_ROOT")")"
   if [[ -z "$key" ]]; then
-    echo "simulator_key: no usable build key" >&2
-    return 1
+    root="$(build_root)" || return
+    key="$(simulator_reduce "${root##*/}")" # never empty: it ends in the 12 hex digits of the path digest
   fi
   printf '%s' "$key"
 }

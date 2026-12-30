@@ -5,8 +5,8 @@ import WGEXCore
 /// Tunnel exclusions in the editor (DEC-087, M08-T03): one entry per line, added through the core's parser and validated with
 /// the core's messages, so any entry form the core accepts (ports from M08-T02 included) is accepted here.
 public extension ProfileEditorModel {
-    /// Inline validation of a typed exclusion before Add: the core's parser, then the core's tunnel checks on the draft with
-    /// the entry added (a default route, the 64-entry limit, the tunnel's own address, DNS server or endpoint).
+    /// Inline validation of a typed exclusion before Add: the core's parser, then the core's tunnel checks on the entry alone
+    /// (a default route, the tunnel's own address, DNS server or endpoint) and on the draft with it added (the limits).
     func exclusionValidation(_ text: String) -> FieldValidation {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return .empty }
@@ -19,9 +19,15 @@ public extension ProfileEditorModel {
         var trial = current
         trial.exclusions.append(entry)
         let before = Set(current.validate(publicKeysInUse: publicKeysInUse).map(\.message))
-        let added = trial.validate(publicKeysInUse: publicKeysInUse).first {
-            Self.exclusionMessages.contains($0.message) && !before.contains($0.message)
-        }
+        // Alone, so that a listed entry with the same problem cannot hide this one's: each problem is reported only once.
+        var alone = current
+        alone.exclusions = TunnelExclusions()
+        alone.exclusions.append(entry)
+        let own = Self.exclusionMessages.subtracting([UserStrings.exclusionLimit, UserStrings.exclusionPortLimit])
+        let added = alone.validate(publicKeysInUse: publicKeysInUse).first { own.contains($0.message) }
+            ?? trial.validate(publicKeysInUse: publicKeysInUse).first {
+                Self.exclusionMessages.contains($0.message) && !before.contains($0.message)
+            }
         return added.map { .invalid($0.message) } ?? .valid
     }
 

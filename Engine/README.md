@@ -32,19 +32,20 @@ imports as the Clang module `CWGEXEngine`.
 
 ## C ABI (P1-01)
 
-`wgex.h` declares the full ABI of 02-architecture §6.2 plus `wgex_resolve`
-(§7.5); `bridge/abi_test.go` fails if the header and the `//export` set
-differ, and every packaged slice exports exactly those 18 symbols.
+`wgex.h` is the only declaration of the ABI (02-architecture §6.2);
+`bridge/abi_test.go` fails if the header and the `//export` set
+differ or if the set it pins changes, and every packaged slice exports exactly
+that set.
 
 | Function | Behaviour |
 |---|---|
-| `wgex_configure_process` | Memory limit, GC percent, queue profile (256-deep queues and pools under `GOOS=ios`; constants on macOS). Applied at once, only before the first `wgex_create`; an identical repeat returns `WGEX_OK`, different values or a call after a create return `WGEX_ESTATE`. |
+| `wgex_configure_process` | Memory limit, GC percent, queue profile (under `GOOS=ios` the constrained queue, staged-packet and buffer-pool sizes of `engine/memgov.go`; constants on macOS). Applied at once, only before the first `wgex_create`. A repeat with the accepted values returns `WGEX_OK`, also after a create, and applies nothing; different values, or a first call after a create, return `WGEX_ESTATE`. |
 | `wgex_create` | `tun_kind` 0: NE utun descriptor through `tun.CreateTUNFromFile`, `mtu` must be 0 (`WGEX_EINVAL` otherwise). 1: packet descriptor (`tun/packetfd_unix.go`). 2: `tun.CreateTUN` (root; not exercised by tests). The descriptor is duplicated and set non-blocking; the caller keeps its own. `transport_json` NULL or `{"kind":"udp"}`; anything else `WGEX_EINVAL`. The device starts down. |
-| `wgex_set_config` | Full replace: the document must contain `private_key`, `listen_port`, `replace_peers=true` and only known keys (`WGEX_EINVAL` before wireguard-go sees it). Read through a `bytes.Reader` over the caller's memory, never a Go string in WGEX code. On an `IpcSetOperation` failure the last good document is re-applied (`WGEX_ECONFIG`, device running); with no good document, or if re-applying fails, the device is closed and only `wgex_destroy` remains useful. The engine's copy of the last good document is wiped when superseded and on destroy. |
+| `wgex_set_config` | Full replace: the document must contain `private_key`, `listen_port`, `replace_peers=true` and only known keys (`WGEX_EINVAL` before wireguard-go sees it). Read through a `bytes.Reader` over the caller's memory, never a Go string in WGEX code. On an `IpcSetOperation` failure the last good document is re-applied (`WGEX_ECONFIG`, device running); with no good document, or if re-applying fails, the device is closed (`WGEX_EDEVICECLOSED`, also from later live operations): `wgex_down` still returns `WGEX_OK`, and only `wgex_destroy` remains useful. The engine's copy of the last good document is wiped when superseded and on destroy. |
 | `wgex_update_endpoints` | Only `public_key`, `update_only=true` (directly after each key) and one literal `endpoint`; sessions are kept. |
 | `wgex_up`, `wgex_down` | `device.Up` / `device.Down`. |
 | `wgex_destroy` | Idempotent. Returns once no callback of the engine is in flight. Called from inside a callback (detected with a C thread-local depth counter set around every callback), it starts the teardown and returns `WGEX_OK` at once; no further callback starts after the current one returns. |
-| `wgex_bump_sockets` | Returns at once. A background attempt sets the new interface indexes and calls `BindUpdate` up to 10 times, 500 ms apart, then `SendKeepalivesToPeersWithCurrentKeypair`; the selected listen port is retained across failed opens; a new call or destroy cancels it. A `wgex_force_handshake` that arrives before the sockets are open again runs right after they are. Outcome: engine event `socketsBumped`. |
+| `wgex_bump_sockets` | Returns at once. A background attempt sets the new interface indexes and calls `BindUpdate` up to 10 times, 500 ms apart, then `SendKeepalivesToPeersWithCurrentKeypair`; the selected listen port is retained across failed opens; a new call replaces it, which then changes and reports nothing more, and destroy cancels it. A `wgex_force_handshake` that arrives before the sockets are open again runs right after they are. Outcome: engine event `socketsBumped`. |
 | `wgex_set_transport` | `{"kind":"udp"}` only: udp→udp rebinds the sockets on the same port with `BindUpdate` and keeps sessions. Other kinds `WGEX_EINVAL` until phase 6. |
 | `wgex_force_handshake` | Per peer (keys from `IpcGetOperation`, peers through `LookupPeer`): `ExpireCurrentKeypairs` then `SendHandshakeInitiation(false)`. Peers and roamed endpoints are kept. |
 | `wgex_force_handshake_peer` | The same for the one peer whose raw 32-byte public key is given, so that one silent server does not cost the others their sessions. An unknown key is ignored, as in `wgex_update_endpoints`; any other length returns `WGEX_EINVAL`. |
@@ -52,11 +53,13 @@ differ, and every packaged slice exports exactly those 18 symbols.
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
 | `wgex_free_os_memory` | `debug.FreeOSMemory`. |
-| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
+| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order; a reply still truncated over TCP moves on to the next. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
-and log lines (queue 1024) are dropped and counted when a queue is full. At
+and log lines (queue 1024) are dropped, uncounted, when their queue is full. The
+fatal `deviceClosed` event has a slot of its own, so other events cannot push it
+out. `callbackDrops` of the Swift package counts only its own streams. At
 synchronous destroy, queued events and at most 16 queued log lines are still delivered.
 An in-callback destroy immediately stops delivery and discards queued callbacks;
 the callback requesting destruction is the last one.
@@ -75,7 +78,7 @@ wireguard-go has no hooks for handshakes or traffic, so each engine samples
 | Kind | Rule |
 |---|---|
 | `handshakeCompleted` (1) | A peer's last handshake time advanced, or a peer seen for the first time (new or replaced by `wgex_set_config`) has a handshake newer than the previous sample. |
-| `txWithoutRx` (2) | `tx_bytes` grew or the bind was handed datagrams for the peer (data, keepalive or handshake initiation; a send that failed counts, but never shortens the wait) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. The daemon forces a handshake at window 1 and declares the peer lost 7 s later (`RekeyTimeout + 2 s`) unless one completes: about 22 to 23 s after the last reply with traffic or failing sends, about k + 22 s idle with PersistentKeepalive k, at the next traffic idle without keepalive. An endpoint change rebases the send-attempt baseline only. |
+| `txWithoutRx` (2) | `tx_bytes` grew or the bind was handed datagrams for the peer (data, keepalive or handshake initiation; a send that failed counts, but never shortens the wait) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. The daemon forces a handshake at window 1 and declares the peer lost 7 s later (`RekeyTimeout + 2 s`) unless one completes: about 22 to 23 s after the last reply with traffic or failing sends, about k + 22 s idle with PersistentKeepalive k, at the next traffic idle without keepalive. An endpoint change rebases the send-attempt baseline only. Send attempts are counted per destination: a new or replaced peer takes over only attempts made since the previous sample, and attempts to a destination where some peer's `tx_bytes` grew are not another peer's. |
 | `rx` (3) | Any peer's `rx_bytes` grew; at most one event per 5 s. |
 | `endpointChanged` (4) | A peer's endpoint changed to a new value (roaming or update). Not rx, not a recovery and not a new peer: a pending `txWithoutRx` window keeps its start. |
 | `engine` (0) | `socketsBumped`, `transportChanged`, `configRestored`, `deviceClosed`. |
@@ -103,7 +106,8 @@ Engine/scripts/smoke-macos.sh
    that compiles to match: the found `go version` output and the Xcode version and build are part of the
    cache key (`toolchain_sha256` in provenance), the `Toolchain.lock` minimums are not. A floor edit never
    rebuilds; a toolchain change rebuilds once, and a reused archive's log line names the tools recorded in
-   its provenance.
+   its provenance. Every slice must also still hold its archive, `wgex.h` and `module.modulemap` as built, or the
+   engine is built again.
 2. Exports `GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off CGO_ENABLED=1
    GOARCH=arm64` and checks with `go env` that they are in effect. A caller's
    own `GOFLAGS`, `GOPROXY` or `GOTOOLCHAIN` is overridden. An import that is
@@ -199,6 +203,7 @@ differs between builds. Editing any source-digest input changes
 `CWGEXEngineTest`: `wgex.h` plus `wgex_test.h`). It contains the full engine
 plus the `wgex_test_*` exports, so a test target links it *instead of*
 `WGEXEngine.xcframework`. Two Go c-archives cannot be linked into one binary.
+Its reuse needs `wgex_test.h` and the test module map as well.
 It is never linked into a product, and it stays macOS-only (the Swift
 loopback tests run on the host).
 
@@ -251,7 +256,7 @@ go vet ./... && staticcheck ./... && govulncheck ./...   # also with -tags wgext
 | Area | Tests |
 |---|---|
 | RT-10 | `cabi`: 8 goroutines, 1000 create/set_config/up/stats/bump/destroy cycles (Go callbacks); `-tags wgexcabitest`: 400 cycles through `wgex_create_params` and C callbacks with packet-descriptor tuns. Goroutine and descriptor counts return to the baseline. |
-| RT-11 | `engine`: a failing first `set_config` closes the device; operations return `WGEX_ESTATE`; no goroutine leaks after destroy. |
+| RT-11 | `engine`: a failing first `set_config` closes the device; it and later live operations return `WGEX_EDEVICECLOSED`, `down` succeeds; no goroutine leaks after destroy. |
 | RT-12 | `engine`: a bump stuck in its retry wait (bad interface index) is cancelled by destroy well inside 100 ms. |
 | RT-07 | `engine`: statistics of a live engine with private and preshared keys contain neither; `FuzzPublicStatsNoSecrets` fuzzes the `IpcGet` parser. |
 | RT-03 (Go) | `engine`: three rejected documents (bad allowed IP, port in use, keepalive out of range) restore the previous configuration and the pair keeps passing traffic. |

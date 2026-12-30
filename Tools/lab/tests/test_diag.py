@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import warnings
 import zipfile
 
 spec = importlib.util.spec_from_file_location("diag", Path(__file__).resolve().parents[1] / "diag.py")
@@ -29,7 +31,7 @@ def line(at, message=FAILED):
     return {"time": stamp(at), "date": int(round(at * 1000)), "category": "daemon", "message": message}
 
 
-def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, started=None, tamper=False):
+def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, started=None, tamper=False, unlisted=False):
     lines = [line(START + 10), line(START + 20)] if lines is None else lines
     files = {"logs/process-0.json": json.dumps(lines).encode()}
     files.update({f"sections/0-{k}-0.txt": v for k, v in (sections or {"pf": b"anchor wgex all\n", "dns": b"resolver #1\n"}).items()})
@@ -39,12 +41,19 @@ def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, start
         manifest["collectorStartedAt"] = stamp(started)
     if tamper:
         files["sections/0-dns-0.txt"] = b"changed after hashing"
+    if unlisted:
+        files["sections/0-extra-0.txt"] = b"not in the manifest"
     files["manifest.json"] = json.dumps(manifest).encode()
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         for name, data in files.items():
             z.writestr(name, data)
     return out.getvalue()
+
+
+def omission(count):
+    """The manifest note of DiagnosticsBundleBuilder for this many log lines left out."""
+    return f"logs: {count} oldest log lines were left out to stay within the size limit"
 
 
 def record(**extra):
@@ -69,8 +78,21 @@ class CompleteArchive(unittest.TestCase):
         result = run("complete", record(), archive(partial=True, notes=["logs: 3 oldest log lines were left out"], omitted=3))
         self.assertFalse(result["outcome-complete"][0])
 
+    def test_a_complete_archive_that_declares_omitted_lines_fails(self):
+        result = run("complete", record(), archive(omitted=3))
+        self.assertEqual({k for k, v in result.items() if not v[0]}, {"outcome-complete", "omission-note-agrees"})
+
+    def test_an_omission_count_that_is_not_a_non_negative_integer_fails(self):
+        for count in (-1, True, False, 0.0, "0", None):
+            with self.subTest(count=count):
+                self.assertFalse(run("complete", record(), archive(omitted=count))["manifest-shape"][0])
+
     def test_an_entry_changed_after_hashing_or_not_listed_fails(self):
+        self.assertTrue(run("complete", record(), archive())["manifest-hashes"][0])
         self.assertFalse(run("complete", record(), archive(tamper=True))["manifest-hashes"][0])
+        ok, detail = run("complete", record(), archive(unlisted=True))["manifest-hashes"]
+        self.assertFalse(ok)
+        self.assertIn("mismatch: []; not listed: ['sections/0-extra-0.txt']", detail)
 
     def test_timestamps_going_backwards_or_a_wrong_time_text_fail(self):
         back = archive([line(START + 20), line(START + 10)])
@@ -88,6 +110,47 @@ class CompleteArchive(unittest.TestCase):
 
     def test_a_connect_that_never_failed_is_reported(self):
         self.assertFalse(run("complete", record(**{"connect-result": "timeout phase=active"}), archive())["connect-failed"][0])
+
+
+class ZipMembers(unittest.TestCase):
+    """zip_files reads each entry once and checks the CRC of each, also when a name is used twice."""
+
+    def zipped(self, *members, compression=zipfile.ZIP_STORED):
+        out = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # zipfile warns about the name that is used twice
+            with zipfile.ZipFile(out, "w", compression) as z:
+                for name, data in members:
+                    z.writestr(name, data)
+        return out.getvalue()
+
+    def test_every_entry_is_opened_once(self):
+        blob = self.zipped(("a.txt", b"first"), ("b.txt", b"other" * 200), ("a.txt", b"second"), compression=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            entries = [info.header_offset for info in z.infolist()]
+        opened, real = [], zipfile.ZipFile.open
+
+        def counting(self, name, *args, **kwargs):
+            opened.append((name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)).header_offset)
+            return real(self, name, *args, **kwargs)
+
+        with mock.patch.object(zipfile.ZipFile, "open", counting):
+            files = D.zip_files(blob)
+        self.assertEqual(opened, entries)
+        self.assertEqual(files, {"a.txt": b"second", "b.txt": b"other" * 200})
+
+    def test_a_member_that_fails_its_crc_is_rejected(self):
+        blob = archive()
+        self.assertEqual(blob.count(b"resolver #1"), 1)
+        ok, detail = run("complete", record(), blob.replace(b"resolver #1", b"resolver #2"))["archive-opens"]
+        self.assertFalse(ok)
+        self.assertIn("CRC", detail)
+
+    def test_a_bad_crc_in_an_earlier_entry_of_the_same_name_is_rejected(self):
+        blob = self.zipped(("a.txt", b"first"), ("a.txt", b"second"))
+        self.assertEqual(blob.count(b"first"), 1)
+        with self.assertRaises(zipfile.BadZipFile):
+            D.zip_files(blob.replace(b"first", b"fIrst"))
 
 
 class KeyScan(unittest.TestCase):
@@ -111,12 +174,35 @@ class PartialArchives(unittest.TestCase):
     wrapped = {"ring-status-lines": 4300, "case-start-epoch": START}
 
     def test_ring_wrap_needs_the_note_the_count_and_a_bounded_recent_log(self):
-        blob = archive([line(START + 90 + i * 0.01) for i in range(512)], True, ["logs: 3788 oldest log lines were left out to stay within the size limit"], 3788)
+        blob = archive([line(START + 90 + i * 0.01) for i in range(512)], True, [omission(3788)], 3788)
         result = run("ring-wrap", record(**self.wrapped), blob)
         self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
 
+    def test_a_malformed_contradictory_missing_or_duplicate_omission_note_fails(self):
+        recent = [line(START + 90 + i * 0.01) for i in range(512)]
+        wrong = {
+            "unknown words": ["logs: unknown"],
+            "no count": [omission("some")],
+            "cut short": ["logs: 3788 oldest log lines were left out"],
+            "text after it": [omission(3788) + "\n"],
+            "leading zero": [omission("03788")],
+            "another count": [omission(3787)],
+            "missing": [],
+            "twice": [omission(3788), omission(3788)],
+            "two counts": [omission(3788), omission(12)],
+            "a second log note": [omission(3788), "logs: unknown"],
+        }
+        for label, notes in wrong.items():
+            with self.subTest(label):
+                result = run("ring-wrap", record(**self.wrapped), archive(recent, True, notes, 3788))
+                failed = {k for k, v in result.items() if not v[0]}
+                self.assertEqual(failed, {"omission-note-agrees"} if notes else {"omission-note-agrees", "outcome-partial-logs"})
+        with self.subTest("note without a count in the manifest"):
+            result = run("ring-wrap", record(**self.wrapped), archive(recent, True, [omission(3788)], 0))
+            self.assertEqual({k for k, v in result.items() if not v[0]}, {"omission-note-agrees", "outcome-partial-logs"})
+
     def test_a_ring_that_did_not_wrap_fails_even_with_the_note(self):
-        blob = archive(None, True, ["logs: 1 oldest log lines were left out"], 1)
+        blob = archive(None, True, [omission(1)], 1)
         self.assertFalse(run("ring-wrap", record(**{"ring-status-lines": 3000}), blob)["ring-wrapped"][0])
 
     def test_an_unreadable_status_count_is_a_failure_not_a_skip(self):
@@ -134,6 +220,13 @@ class PartialArchives(unittest.TestCase):
         blob = archive(None, True, self.OVERSIZE_NOTES, 0, self.oversize_sections())
         result = run("section-oversize", record(**{"pf-section-bytes": 1_300_000}), blob)
         self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
+
+    def test_an_oversize_archive_that_also_dropped_log_lines_needs_the_matching_note(self):
+        for stated, agrees in ((7, True), (8, False)):
+            with self.subTest(stated=stated):
+                blob = archive(None, True, [*self.OVERSIZE_NOTES, omission(stated)], 7, self.oversize_sections())
+                result = run("section-oversize", record(**{"pf-section-bytes": 1_300_000}), blob)
+                self.assertEqual({k for k, v in result.items() if not v[0]}, set() if agrees else {"omission-note-agrees"})
 
     def test_raw_firewall_text_in_place_of_the_sentence_fails(self):
         blob = archive(None, True, self.OVERSIZE_NOTES, 0, self.oversize_sections(pf=b"block drop quick proto udp " * 30))
@@ -239,6 +332,21 @@ class SaveLog(unittest.TestCase):
         self.assertFalse(self.judged(**{"log-target-bytes": 0})["log-saved"][0])
         self.assertFalse(self.judged(**{"log-text": "not-utf8-or-empty"})["log-readable-text"][0])
         self.assertFalse(self.judged(**{"log-failed-lines": 0})["log-has-failure"][0])
+
+    def test_only_a_positive_failed_line_count_and_byte_count_pass(self):
+        for key, check in (("log-failed-lines", "log-has-failure"), ("log-target-bytes", "log-saved")):
+            for value in (None, "", "many", "2 lines", "-1", "0", "00"):
+                with self.subTest(key=key, value=value):
+                    result = self.judged(**{key: value})
+                    self.assertEqual([name for name, (ok, _) in result.items() if not ok], [check])
+            for value in ("1", "12"):
+                with self.subTest(key=key, value=value):
+                    result = self.judged(**{key: value})
+                    self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
+
+    def test_a_failed_line_count_that_was_not_read_is_named_in_the_detail(self):
+        self.assertIn("not observed", self.judged(**{"log-failed-lines": None})["log-has-failure"][1])
+        self.assertIn("unreadable", self.judged(**{"log-failed-lines": ""})["log-has-failure"][1])
 
 
 class Cli(unittest.TestCase):

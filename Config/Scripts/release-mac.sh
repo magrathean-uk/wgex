@@ -222,6 +222,7 @@ load_settings() {
   fi
   [[ "$out" == /* && "$out" != "$root" && "$out" != "$root"/* ]] || die "release output $out must be an absolute path outside the repository"
   vdir="$out/$version"
+  snapshot="$vdir/source"
   app="$vdir/WGEX.app"
   dmg="$vdir/WGEX-$version.dmg"
   zip="$vdir/WGEX-$version.zip"
@@ -308,19 +309,24 @@ pf_version() {
   fi
 }
 
+# engine_fault TREE: prints what is wrong with the built engine in TREE, nothing when it was built from the committed sources there.
+engine_fault() {
+  if ! (cd "$1" && python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary >/dev/null 2>&1); then
+    printf 'the built engine does not match its source; run just engine'
+  elif ! python3 -I -c 'import json, sys
+sys.exit(json.load(open(sys.argv[1]))["source_engine_dirty"] is not False)' "$1/Packages/WGEXEngine/Binary/provenance.json" 2>/dev/null; then
+    printf 'the engine was built from uncommitted sources; run just engine --force'
+  fi
+}
+
 pf_engine() {
   if ((DRY)); then
     plan "check engine: python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary, and provenance.json there must say source_engine_dirty: false"
     return
   fi
-  if ! (cd "$root" && python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary >/dev/null 2>&1); then
-    pf_fail engine-current "the built engine does not match its source; run just engine"
-  elif ! python3 -I -c 'import json, sys
-sys.exit(json.load(open(sys.argv[1]))["source_engine_dirty"] is not False)' "$root/Packages/WGEXEngine/Binary/provenance.json" 2>/dev/null; then
-    pf_fail engine-current "the engine was built from uncommitted sources; run just engine --force"
-  else
-    pf_ok engine-current
-  fi
+  local fault
+  fault="$(engine_fault "$root")"
+  if [[ -n "$fault" ]]; then pf_fail engine-current "$fault"; else pf_ok engine-current; fi
 }
 
 # The marker is written by `release-mac.sh mac green` after `just check` and `just vendor-check` pass; it names the commit that was checked.
@@ -547,6 +553,7 @@ require_checked_commit() {
   local recorded="" head changes tagged
   if ((DRY)); then
     plan "require $(quote "$vdir/PREFLIGHT") to hold HEAD, a clean tree (git status --porcelain --untracked-files=all) and $tag on HEAD"
+    commit=HEAD
     return 0
   fi
   [[ -f "$vdir/PREFLIGHT" ]] || die "preflight has not passed for $version: run the preflight stage first"
@@ -558,6 +565,48 @@ require_checked_commit() {
   tagged="$(git -C "$root" rev-parse "$tag^{commit}")" || die "no tag $tag"
   [[ "$tagged" == "$head" ]] || die "tag $tag points at $tagged, not at HEAD"
   commit="$head"
+}
+
+# take_snapshot: $snapshot becomes a clone of exactly $commit, and the build runs there, so an edit in this checkout cannot reach a
+# product labelled with that commit. Git does not track two inputs: the signing settings (Config/Local.xcconfig) and the built
+# engine. They are copied in once and checked, and git still ignores them in the snapshot, so they never count as tracked source.
+take_snapshot() {
+  local fault
+  run rm -rf "$snapshot"
+  # umask 022: a resource keeps its file mode in the bundle. No hook of the owner's git configuration runs.
+  run_pub git -c core.hooksPath=/dev/null clone --quiet --shared --no-checkout "$root" "$snapshot" || die "cannot clone the source snapshot"
+  run_pub git -C "$snapshot" -c core.hooksPath=/dev/null checkout --quiet --detach "$commit" || die "cannot check out $commit in the source snapshot"
+  run cp -Rp "$root/Packages/WGEXEngine/Binary" "$snapshot/Packages/WGEXEngine/" || die "cannot copy the built engine"
+  if [[ -f "$root/Config/Local.xcconfig" ]]; then
+    run cp "$root/Config/Local.xcconfig" "$snapshot/Config/Local.xcconfig" || die "cannot copy the signing settings"
+  fi
+  if ((DRY)); then
+    plan "require the settings in the snapshot to be the ones this stage read, and its engine to match its source (as in preflight)"
+    return 0
+  fi
+  [[ "$(snapshot_settings)" == "$(LC_ALL=C sort <<<"$XC_TABLE")" ]] || die "the build settings changed while this stage started; run it again"
+  fault="$(engine_fault "$snapshot")"
+  [[ -z "$fault" ]] || die "$fault"
+}
+
+# snapshot_settings: the settings table of the snapshot, sorted.
+snapshot_settings() {
+  local files=("$snapshot/Config/Base.xcconfig")
+  [[ -f "$snapshot/Config/Local.xcconfig" ]] && files+=("$snapshot/Config/Local.xcconfig")
+  xc_table "${files[@]}" | LC_ALL=C sort
+}
+
+# require_snapshot_unchanged: the snapshot is still $commit and nothing else.
+require_snapshot_unchanged() {
+  local head changes
+  if ((DRY)); then
+    plan "require the snapshot to be still at the checked commit with a clean tree"
+    return 0
+  fi
+  head="$(git -C "$snapshot" rev-parse HEAD)" || die "cannot read HEAD of the source snapshot"
+  [[ "$head" == "$commit" ]] || die "the source snapshot moved to $head during the build"
+  changes="$(git -C "$snapshot" status --porcelain --untracked-files=all)" || die "git status failed in the source snapshot"
+  [[ -z "$changes" ]] || die "the source snapshot changed during the build: $changes"
 }
 
 # invalidate_markers: anything that came after the files about to change is stale (NOTARY-ACCEPTED, NOTARISED, APPCAST-OK, appcast/).
@@ -591,7 +640,7 @@ check_launch_constraint() { # the daemon's parent launch constraint (RISK-30) su
     plan "python3 -I Config/Scripts/check-launch-constraint.py $(quote "$daemon")   (the CSSLOT_LAUNCH_CONSTRAINT_PARENT check of Engine/scripts/check-link.sh)"
     return 0
   fi
-  python3 -I "$root/Config/Scripts/check-launch-constraint.py" "$daemon" || die "the signed daemon lost its parent launch constraint"
+  python3 -I "$snapshot/Config/Scripts/check-launch-constraint.py" "$daemon" || die "the signed daemon lost its parent launch constraint"
 }
 
 check_no_lab_symbols() { # the ordinary Release link check, on the signed daemon, app and command line tool
@@ -603,7 +652,7 @@ check_no_lab_symbols() { # the ordinary Release link check, on the signed daemon
   rm -rf "$products"
   mkdir -p "$products/Release"
   ln -s "$app" "$products/Release/WGEX.app"
-  env -u WGEX_OWN_MAC_LEAF TMPDIR="${TMPDIR:-/tmp}" bash "$root/Engine/scripts/check-link.sh" --release mac ordinary "$products" ||
+  env -u WGEX_OWN_MAC_LEAF TMPDIR="${TMPDIR:-/tmp}" bash "$snapshot/Engine/scripts/check-link.sh" --release mac ordinary "$products" ||
     die "the signed app fails the Release link check: lab or test symbols, or the own-Mac signing marker (or the scan failed)"
   rm -rf "$products"
 }
@@ -626,7 +675,7 @@ except (OSError, ValueError, KeyError, AttributeError):
   rm -rf "$products"
   mkdir -p "$products/Release"
   ln -s "$app" "$products/Release/WGEX.app"
-  bash "$root/Tools/lint/check-entitlements.sh" --configuration Release --products "$products" --require mac --variant full \
+  bash "$snapshot/Tools/lint/check-entitlements.sh" --configuration Release --products "$products" --require mac --variant full \
     --developer-id --profile "$plist" || die "the signed app fails Tools/lint/check-entitlements.sh --configuration Release"
   rm -rf "$products" "$plist"
 }
@@ -691,6 +740,9 @@ stage_build() {
   # Everything this stage and the next ones produce is rebuilt: nothing from an earlier run survives.
   invalidate_markers
   run rm -rf "$vdir/BUILD-COMMIT" "$vdir/SHA256SUMS" "$dmg" "$zip" "$derived" "$app"
+  take_snapshot
+  # From here to the end of the product checks every relative path is one of the snapshot.
+  if ((DRY)); then plan "cd $(quote "$snapshot")"; else cd "$snapshot"; fi
   run allowlisted_env xcodegen generate --spec project.yml --quiet
   # P0-23: the committed Package.resolved goes in before Xcode looks, and what Xcode resolved is compared afterwards.
   run allowlisted_env python3 -I Config/Scripts/verify-package-resolved.py --install
@@ -719,11 +771,13 @@ stage_build() {
   check_launch_constraint
   check_no_lab_symbols
   check_entitlements_and_profile
+  require_snapshot_unchanged
+  cd "$root"
+  run rm -rf "$snapshot"
   if ((DRY)); then
-    plan "require HEAD to still be the checked commit, then write it to $(quote "$vdir/BUILD-COMMIT")"
+    plan "write the checked commit to $(quote "$vdir/BUILD-COMMIT")"
     return 0
   fi
-  [[ "$(git -C "$root" rev-parse HEAD)" == "$commit" ]] || die "HEAD moved during the build"
   printf '%s\n' "$commit" >"$vdir/BUILD-COMMIT"
   say "build: done for $commit"
 }
@@ -1034,7 +1088,7 @@ stage_publish() {
   say "publish: the release command is"
   printf '  %s\n' "$(quote "${cmd[@]}")"
   say "publish: it creates a DRAFT release; the appcast's download URLs work once the owner publishes the draft."
-  say "publish: appcast.xml must also be served at the feed URL ($(shown "$feed" feed-url)); the release copy is only an archive."
+  say "publish: until then keep the previous feed at the feed URL ($(shown "$feed" feed-url)). Publish the draft, check that the archive downloads, and only then serve the new feed there: the unedited appcast.xml, or after a stolen key its re-signed copy (docs/release.md); the release copy is only an archive."
   if ((DRY)); then
     plan "with --publish and WGEX_RELEASE_PUBLISH=$(shown "$version" version): check NOTARISED and APPCAST-OK against the current DMG, zip and appcast.xml, shasum -a 256 -c SHA256SUMS, the tag on the built commit locally and on origin, then run the command above"
     return 0

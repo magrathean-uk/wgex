@@ -44,6 +44,33 @@ private struct IOSOnboardingPlanTests {
 
     // MARK: Explanation before the first request (#36)
 
+    @Test func `A run saved on a step that needs a deleted import comes back on the import step`() {
+        for saved in [IOSOnboardingStep.turnOffWireGuard, .killSwitch, .connect] {
+            #expect(saved.resumed(imported: false, fromWireGuard: true) == .bringTunnels)
+            #expect(saved.resumed(imported: true, fromWireGuard: true) == saved)
+        }
+        #expect(IOSOnboardingStep.turnOffWireGuard.resumed(imported: true, fromWireGuard: false) == .bringTunnels)
+        #expect(IOSOnboardingStep.bringTunnels.resumed(imported: false, fromWireGuard: false) == .bringTunnels)
+    }
+
+    @Test func `A left scan page delivers nothing, a cancelled Back takes it up again and one result ends it`() {
+        var attempt = IOSScanAttempt()
+        let first = attempt.comeBack()
+        #expect(!first, "the first appearance resumes nothing")
+        attempt.leave()
+        let leftFinish = attempt.finish()
+        #expect(!attempt.accepts && !leftFinish)
+        let resumed = attempt.comeBack()
+        #expect(resumed)
+        let delivered = attempt.finish()
+        #expect(delivered)
+        let again = attempt.finish()
+        #expect(!attempt.accepts && !again, "one result only")
+        attempt.leave()
+        let afterDelivery = attempt.comeBack()
+        #expect(!afterDelivery, "a delivered attempt stays ended")
+    }
+
     @Test func `Setup explains before any step that can install`() {
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)

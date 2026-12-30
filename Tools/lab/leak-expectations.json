@@ -8,6 +8,6 @@
     "captiveWindow": {"claim": "unprotected", "require": "captive", "denyOutside": false},
     "unprotected": {"claim": "unprotected", "require": "outside_tunnel", "denyOutside": false},
     "unknown": {"claim": "unknown", "require": null, "denyOutside": false},
-    "detectionWindow": {"claim": "unknown", "require": null, "denyOutside": false, "maxSeconds": 7, "source": "docs/architecture.md:457"}
+    "detectionWindow": {"claim": "unknown", "require": null, "denyOutside": false, "maxSeconds": 7, "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"}
   }
 }

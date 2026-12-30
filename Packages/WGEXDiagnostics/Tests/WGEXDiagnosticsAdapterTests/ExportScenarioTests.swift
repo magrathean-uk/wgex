@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 import WGEXDaemonCore
@@ -260,20 +261,37 @@ private struct ExportScenarioTests {
         #expect(app.snapshot().entries.count == 200)
         #expect(!String(decoding: app.export(), as: UTF8.self).contains("PARTIAL"))
     }
+}
 
+private extension ExportScenarioTests {
     // MARK: Cancellation
 
-    @Test
+    @Test(.timeLimit(.minutes(1)))
     func `a cancelled export throws, leaves the adapter usable and later exports are complete`() async throws {
-        let adapter = DaemonDiagnosticsAdapter(sections: { try await Task.sleep(for: .seconds(60)); return [] })
+        let calls = Mutex(0)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        // The first collection waits to be cancelled; later ones answer.
+        let adapter = DaemonDiagnosticsAdapter(sections: {
+            let call = calls.withLock { $0 += 1; return $0 }
+            if call == 1 {
+                signal.yield()
+                try await Task.sleep(for: .seconds(60))
+            }
+            return [DiagnosticsSection(kind: .routes, text: "synthetic route table")]
+        })
         adapter.recordEngine("before cancel", date: Self.base, profileID: nil)
         let task = Task { try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: []), visibleProfileIDs: []) }
+        var reached = entered.makeAsyncIterator()
+        _ = await reached.next()
         task.cancel()
-        await #expect(throws: (any Error).self) { _ = try await task.value }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
 
-        let healthy = DaemonDiagnosticsAdapter()
-        healthy.recordEngine("after cancel", date: Self.base, profileID: nil)
-        #expect(try await Self.export(healthy).lines.map(\.message) == ["after cancel"])
+        adapter.recordEngine("after cancel", date: Self.base + 1, profileID: nil)
+        let result = try await Self.export(adapter)
+        #expect(result.lines.map(\.message) == ["before cancel", "after cancel"])
+        let routes = try ZIPInspection.entries(result.archive).filter { $0.key.contains("-routes-") }
+        #expect(routes.values.map { String(decoding: $0, as: UTF8.self) }.first?.contains("synthetic route table") == true)
+        #expect(!result.manifest.partial)
     }
 
     @Test
@@ -291,9 +309,7 @@ private struct ExportScenarioTests {
     }
 
     // MARK: Restart
-}
 
-private extension ExportScenarioTests {
     @Test
     func `after a restart the archive holds only new lines and names when the collector started`() async throws {
         let first = DaemonDiagnosticsAdapter(startedAt: Self.base)
@@ -307,21 +323,30 @@ private extension ExportScenarioTests {
         #expect(result.manifest.collectorStartedAt == "2023-11-14T22:14:20.000Z")
     }
 
-    @Test
-    func `a restarted shared log keeps earlier lines and labels a torn line left by a crash`() throws {
+    @Test(arguments: [
+        Data("17000000010".utf8),
+        Data("1700000001000\tapp".utf8),
+        Data("1700000001000\tapp\t".utf8),
+        Data("1700000001000\tapp\tTorn".utf8),
+        Data("1700000001000\tapp\tTorn ".utf8) + Data([0xC3]),
+    ])
+    func `a restarted shared log keeps earlier lines and labels a torn line left by a crash`(fragment: Data) throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let before = SharedLogFile(directory: directory)
         before.append("App session started", process: .app, date: Self.base)
         let handle = try FileHandle(forWritingTo: before.url)
         try handle.seekToEnd()
-        try handle.write(contentsOf: Data("17000000010".utf8))
+        try handle.write(contentsOf: fragment)
         try handle.close()
+        #expect(before.snapshot().skippedLines == 1)
+        #expect(before.read().map(\.message) == ["App session started"])
 
         let after = SharedLogFile(directory: directory)
         after.append("App session started", process: .app, date: Self.base + 60)
         let text = String(decoding: after.export(now: Self.base + 120), as: UTF8.self)
         #expect(text.contains("# PARTIAL: 1 unreadable line was left out\n"))
+        #expect(after.read().map(\.message) == ["App session started", "App session started"])
         #expect(text.contains("2023-11-14T22:13:20.000Z [app] App session started\n"))
         #expect(text.contains("2023-11-14T22:14:20.000Z [app] App session started\n"))
     }
@@ -344,35 +369,53 @@ private extension ExportScenarioTests {
         #expect(log.snapshot().entries.map(\.message) == ["kept"])
 
         // A directory that cannot take a lock file still lets an existing log be read.
+        let lock = directory.appending(path: "wgex-shared.log.lock")
+        try FileManager.default.removeItem(at: lock)
         chmod(directory.path, 0o500)
-        try? FileManager.default.removeItem(at: directory.appending(path: "wgex-shared.log.lock"))
         let locked = log.snapshot()
+        #expect(!FileManager.default.fileExists(atPath: lock.path))
         #expect(locked.readable && locked.entries.map(\.message) == ["kept"])
     }
 
     @Test
-    func `a full disk makes a shared log write report failure and leaves no temporary file`() throws {
+    func `a full disk fails the append, and a failed eviction keeps the log and no temporary file`() throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let log = SharedLogFile(directory: directory)
-        try FileManager.default.createSymbolicLink(at: log.url, withDestinationURL: URL(filePath: "/dev/full"))
-        #expect(log.append("x", process: .app) == false)
+        let attempts = Mutex(0)
+        let full = SharedLogFile(directory: directory, write: { _, _, _ in
+            attempts.withLock { $0 += 1 }
+            errno = ENOSPC
+            return -1
+        })
+        #expect(full.append("x", process: .app) == false)
+        #expect(attempts.withLock { $0 } == 1)
+
+        // Two lines fit under the smallest cap. The third is written, and the rewrite that eviction makes then fails.
+        let text = String(repeating: "word ", count: 200)
+        let log = SharedLogFile(directory: directory, capBytes: 0)
+        #expect(log.append(text, process: .app, date: Self.base))
+        #expect(log.append(text, process: .app, date: Self.base + 1))
+        let writes = Mutex(0)
+        let filling = SharedLogFile(directory: directory, capBytes: 0, write: { descriptor, bytes, count in
+            guard writes.withLock({ $0 += 1; return $0 }) == 1 else {
+                errno = ENOSPC
+                return -1
+            }
+            return Darwin.write(descriptor, bytes, count)
+        })
+        #expect(filling.append(text, process: .app, date: Self.base + 2))
+        #expect(writes.withLock { $0 } == 2)
+        #expect(log.snapshot().entries.count == 3)
         #expect(!FileManager.default.fileExists(atPath: log.url.appendingPathExtension("tmp").path))
     }
 
     @Test
-    func `a failed export leaves an earlier export untouched`() throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let earlier = directory.appending(path: "earlier.zip")
+    func `an archive over its size limit is refused`() {
         let ring = LogRing()
         ring.append("kept", category: .app, date: Self.base)
-        let good = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [ring], createdAt: Self.base)
-        try good.archive.write(to: earlier)
         #expect(throws: DiagnosticsError.sizeLimit) {
             _ = try DiagnosticsBundleBuilder(redactor: Redactor(), maximumBytes: 64).build(rings: [ring], createdAt: Self.base)
         }
-        #expect(try Data(contentsOf: earlier) == good.archive)
     }
 
     // MARK: Status vocabulary

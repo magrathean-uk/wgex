@@ -170,16 +170,25 @@
         @Test func `a large folder is read through the queue, so progress counts its files`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
-            let model = app(root)
             let chosen = try directory("Many", in: root)
             for index in 0 ..< 5 {
                 try write("t\(index).conf", in: chosen, bytes: Data(contentsOf: Self.fixture) + Data("\n# \(index)\n".utf8))
             }
             var totals: [Int] = []
-            model.folderListed = { totals.append(model.importSession.progress?.total ?? -1) }
-            await model.startImport([chosen]).value
-            #expect(totals == [6], "the folder itself and its five files")
-            #expect(model.importReviews.count == 5 && model.importSession.progress == nil)
+            weak var released: MacAppModel?
+            do {
+                let model = app(root)
+                released = model
+                // Weakly: the model holds the callback.
+                model.folderListed = { [weak model] in totals.append(model?.importSession.progress?.total ?? -1) }
+                await model.startImport([chosen]).value
+                #expect(totals == [6], "the folder itself and its five files")
+                #expect(model.importReviews.count == 5 && model.importSession.progress == nil)
+            }
+            for _ in 0 ..< 200 where released != nil {
+                await Task.yield()
+            }
+            #expect(released == nil)
         }
     }
 #endif

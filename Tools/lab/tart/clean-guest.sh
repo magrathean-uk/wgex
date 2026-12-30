@@ -223,36 +223,32 @@ case "$action" in
     done
     exec_wait
     exec_is_lab
-    label="$(guest_label)"
-    [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
     # A dry run only plans (the offline tests set WGEX_LAB_TEST_BIN, whose fake guest answers, and walk the whole flow).
+    # It comes before the label, which no guest is there to report.
     if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
-      guest_script bootstrap.sh facts "$label" </dev/null
       printf 'Plan: load the daemon if launchd does not know it; read the running daemon (executable, start time) and the install time of the bundle; restart a daemon that is older than the install; fail with the reason when the installed build is not the running one.\n'
       printf 'Floor refusal: %s. Plain route failing: %s.\n' "$([[ "$reset" == 1 ]] && echo 'reset the build floor (--reset-floor)' || echo 'name --reset-floor and stop')" "$([[ "$reboot" == 1 ]] && echo 'stop and start the guest through the wrapper (--reboot), then verify' || echo 'stop and name --reboot')"
       exit
     fi
+    label="$(guest_label)"
+    [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
     # The plain route: load, judge, restart a stale daemon, judge again.
     if bootstrap_plain "$label"; then exit; fi
     # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".
-    floor=0
-    if cause="$(guest_script floor.sh cause </dev/null)"; then
-      floor=1
-      printf '%s\n' "$cause" >&2
-    fi
-    if [[ "$floor" == 1 ]]; then
+    if guest_script floor.sh cause </dev/null >&2; then
       [[ "$reset" == 1 ]] || lab_die 'the new build cannot start: the daemon refused this older bundle (build floor). Rerun bootstrap with --reset-floor (lab guests only), or install a newer Lab build'
       # floor.sh reset boots the daemon out and in again; a background-item daemon cannot be bootstrapped again that way.
       if guest_script floor.sh reset </dev/null && bootstrap_plain "$label"; then exit; fi
       [[ "$reboot" == 1 ]] || lab_die 'the floor was reset but the installed daemon is not running: launchctl cannot load a booted-out background-item daemon again (error 5). Rerun bootstrap with --reset-floor --reboot'
       guest_script floor.sh clear </dev/null
     else
-      [[ "$reboot" == 1 ]] || lab_die "the installed build is not the running daemon and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), approve it in the app (Login Items) as in README 'First registration and approval', or rerun bootstrap with --reboot"
+      [[ "$reboot" == 1 ]] || lab_die "the installed build is not the running daemon and the build floor was not found above it; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), approve it in the app (Login Items) as in README 'First registration and approval', or rerun bootstrap with --reboot"
     fi
     exec_reboot
     if bootstrap_plain "$label"; then exit; fi
-    if [[ "$floor" == 1 ]] || guest_script floor.sh cause </dev/null >/dev/null 2>&1; then lab_die 'the installed daemon is still not running after the restart; the build floor is still above the bundle (run bootstrap --reset-floor --reboot again)'; fi
-    lab_die 'the installed daemon is not running after the restart; see the daemon log in the guest'
+    # Judge again: what stopped the daemon before the restart (a floor that is cleared by now) is no evidence about this start.
+    if guest_script floor.sh cause </dev/null >&2; then lab_die 'the installed daemon is not running after the restart; the build floor is above the bundle. Rerun bootstrap with --reset-floor --reboot'; fi
+    lab_die "the installed daemon is not running after the restart and the build floor was not found above the bundle; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"')"
     ;;
   admin-grant)
     # Lab-only stand-in for the administrator dialog: creates (or with --restore removes) the root-owned fixture that a Lab
@@ -342,7 +338,8 @@ case "$action" in
     exec_wait
     exec_is_lab
     target="/Users/$LAB_USER/lab/wgex-lab-$variant.conf"
-    lab_exec -i bash -c "umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L '$target'; cat > '$target'; chmod 0600 '$target'" >/dev/null
+    # set -e in the guest shell: a link in the way or a failed write must not end in a successful chmod.
+    lab_exec -i bash -c "set -e; umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L '$target'; cat > '$target'; chmod 0600 '$target'" >/dev/null
     printf 'profile copied privately: %s\n' "$variant"
     ;;
   header)

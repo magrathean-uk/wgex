@@ -427,9 +427,10 @@ scenario_expiry() {
   wait_for_rollback timeout
   assert_reverted timeout
 }
-# The running console app supplies the dedicated lab bundle after every rollback.
+# The running console app supplies the dedicated lab bundle after every rollback. The JSON answer goes to standard output:
+# cutover-live.py tells the refusal of a start without the app from any other failure of this step by it.
 scenario_start() {
-  owner_cli start cutover start "$profile" --confirm-within 10m
+  owner_cli start cutover start "$profile" --confirm-within 10m --json
   remember_resources
 }
 scenario_confirm() { owner_cli confirm cutover confirm; }

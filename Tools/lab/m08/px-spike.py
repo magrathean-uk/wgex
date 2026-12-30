@@ -19,7 +19,7 @@ daemon's com.apple/wgex: its quick rules match first and the daemon's anchor and
 - c. a socket bound to U's address (not the interface) on 1911 leaves en0;
 - d. an unlisted port, TCP on the UDP-only range, DNS from 1911 and the tunnel network from 1911 go through the tunnel;
 - e. the anchor's -sn and -sr texts; f. an empty load flushes both; g. `pfctl -k A` removes the NAT states;
-- h. route-to without the nat rule sends no A-sourced packet out of en0;
+- h. route-to without the nat rule sends no A-sourced packet out of en0 (each planned probe must record an attempt);
 - k. later packets of one UDP flow from 1911 still leave en0 (if-bound state);
 - i. IPv6: notMeasured (the full4 fixture carries no IPv6), with the guest's IPv6 router facts.
 
@@ -163,6 +163,15 @@ def parse_show(text):
     return out["nat"], out["rules"]
 
 
+def parse_states(text):
+    """The state table from px-spike.sh states, or None when the read failed or the output is cut short: a failed read never
+    counts as an empty table."""
+    lines = (text or "").splitlines()
+    if "# states" not in lines or "# end" not in lines or any(line.startswith("# error") for line in lines):
+        return None
+    return "\n".join(lines[lines.index("# states") + 1:lines.index("# end")])
+
+
 def state_lines(text, address):
     """State table lines naming address as a host (address:port or (address:port))."""
     pattern = re.compile(r"(?<![\d.])" + re.escape(address) + r"(?::\d+|\[\d+\])")
@@ -275,6 +284,21 @@ def judge_b(w):
                   [f"b-tcp-echo: {echo}", f"b-stun: {stun}"])
 
 
+def g_states(before, after, physical_address):
+    """Check g's three samples from the state tables before and after (None is a failed read, and stays None)."""
+    return (None if before is None else state_lines(before, TUNNEL_ADDRESS),
+            None if before is None else nat_state_lines(before, TUNNEL_ADDRESS, physical_address),
+            None if after is None else state_lines(after, TUNNEL_ADDRESS))
+
+
+def judge_states(event, before, nat_before, after):
+    """Check g: NAT states naming A before the event and no state naming A after it, both from successful reads."""
+    first = "the state table read failed" if before is None else f"{len(before)} states name A ({len(nat_before)} NAT)"
+    last = "the state table read failed" if after is None else str(len(after))
+    return judged("PASS" if nat_before and after is not None and not after else "FAIL", f"before {event} {first}; after {last}",
+                  ["before: " + line for line in before or []] + ["after: " + line for line in after or []])
+
+
 def judge(m):
     """The checks from one run's measurements (dict m, see Spike.run); each PASS, FAIL or notMeasured."""
     out = {}
@@ -317,10 +341,7 @@ def judge(m):
     if m.get("states") is None:
         out["g"] = judged("notMeasured", "the state table was not read")
     else:
-        before, nat_before, after = m["states"]
-        ok = len(nat_before) > 0 and not after
-        out["g"] = judged("PASS" if ok else "FAIL", f"before the kill {len(before)} states name A ({len(nat_before)} NAT); after {len(after)}",
-                          ["before: " + line for line in before] + ["after: " + line for line in after])
+        out["g"] = judge_states("the kill", *m["states"])
     if m.get("h") is None:
         out["h"] = judged("notMeasured", m.get("hCause", "the route-to-only window was not measured"))
     else:
@@ -328,8 +349,13 @@ def judge(m):
         tunnel_source = m.get("hTunnelSourced", 0)
         lines = [f"{i}: en0 any {h[i]['en0Any']}, en0 as A {h[i]['en0TunnelSource']}, peer {h[i]['peer']}, utun {h[i]['utun']}, "
                  f"probe {h[i]['result']}" for i in h] + [f"en0 packets sourced {TUNNEL_ADDRESS} in the window: {tunnel_source}"]
-        ok = tunnel_source == 0 and all(r["en0Any"] == 0 and r["peer"] == 0 for r in h.values())
-        out["h"] = judged("PASS" if ok else "FAIL", "filter rules only (no nat section): the redirected packets die at the final block", lines)
+        # Absence proves nothing about a probe that never ran: the guest probe can record a setup error with zero attempts.
+        unsent = [item["id"] for item in h_probes() if h.get(item["id"], {}).get("result", {}).get("attempts", 0) <= 0]
+        problems = [f"probe {ident} was not sent" for ident in unsent]
+        lines += ["problem: " + problem for problem in problems]
+        ok = not problems and tunnel_source == 0 and all(r["en0Any"] == 0 and r["peer"] == 0 for r in h.values())
+        out["h"] = judged("PASS" if ok else "FAIL", "; ".join(
+            ["filter rules only (no nat section): the redirected packets die at the final block"] + problems), lines)
     out["i"] = judged("notMeasured", "the full4 fixture routes no IPv6 into the tunnel (no tunnel IPv6 address); guest IPv6 facts recorded",
                       m.get("ipv6", []))
     return out
@@ -458,6 +484,12 @@ class Spike(M08.Rows):
         return self.session.ssh(shlex.join(["bash", self.session.stage + "/px-spike.sh", action, *args]),
                                 check=check).decode(errors="replace")
 
+    def read_states(self, label):
+        """One strict read of the state table, or None when it failed; the raw output is kept as px-states-LABEL.txt."""
+        text = self.px("states", check=False)
+        (self.session.output / f"px-states-{label}.txt").write_text(text)
+        return parse_states(text)
+
     def capture(self, label, probes, public=(), after_probe=None):
         """One window: guest captures on en0 and the tunnel interface, the peer's wg0 watch, the probe plan; after_probe
         runs before the captures stop (the state table while the NAT states live)."""
@@ -537,19 +569,13 @@ class Spike(M08.Rows):
         notes.append("load (nat and filter): " + " | ".join(self.px("load", "px-rules-full.conf").splitlines()[:4]))
         m["loaded"] = parse_show(self.px("show"))
         probes = main_probes(self.guest, echo, stun)
-
-        def states():
-            text = self.px("states", check=False)
-            (self.session.output / "px-states-before.txt").write_text(text)
-            return text
-        window, before = self.capture("main", probes, public=(echo[0], stun[0]), after_probe=states)
+        window, before = self.capture("main", probes, public=(echo[0], stun[0]), after_probe=lambda: self.read_states("before"))
         m["main"] = wire(probes, window, self.guest)
         m["mainTunnelSourced"] = sum(1 for flow in window["en0"] if flow["src"] == TUNNEL_ADDRESS)
         notes.append(f"en0 packets sourced {TUNNEL_ADDRESS} in the connected window: {m['mainTunnelSourced']}")
         notes.append(f"still protected after the connected window: {self.protection()}")
         kill = self.px("kill", TUNNEL_ADDRESS, check=False)
-        after = self.px("states", check=False)
-        m["states"] = (state_lines(before, TUNNEL_ADDRESS), nat_state_lines(before, TUNNEL_ADDRESS, self.guest), state_lines(after, TUNNEL_ADDRESS))
+        m["states"] = g_states(before, self.read_states("after"), self.guest)
         notes.append("pfctl -k A: " + " | ".join(kill.splitlines()[:3]))
         notes.append("empty load: " + " | ".join(self.px("empty").splitlines()[:3]))
         m["emptied"] = parse_show(self.px("show"))
@@ -603,9 +629,8 @@ class Spike(M08.Rows):
         after_text = {}
 
         def after():
-            after_text["states"] = self.px("states", check=False)
+            after_text["states"] = self.read_states(label)
             after_text["stack"] = self.stack(label + "-after")
-            (self.session.output / f"px-states-{label}.txt").write_text(after_text["states"])
         try:
             window, _ = self.capture(label, probes, public=public, after_probe=after)
         finally:
@@ -620,7 +645,8 @@ class Spike(M08.Rows):
             stunRepliesOnLo0=len(replies(M08.flows("\n".join(aux.get("lo0", []))), stun[0], stun[1], TUNNEL_ADDRESS)),
             echoRepliesOnUtun=len(replies(window["utun"], echo[0], echo[1], TUNNEL_ADDRESS)))
         pflog = [line for line in aux.get("pflog0", []) if re.search(re.escape(echo[0]) + "|" + re.escape(stun[0]), line)]
-        states = [line for line in state_lines(after_text.get("states", ""), TUNNEL_ADDRESS)]
+        table = after_text.get("states")
+        states = ["(the state table read failed)"] if table is None else state_lines(table, TUNNEL_ADDRESS)
         return dict(window=wire(probes, window, u), wire=wire_, drops=drop_lines(delta), pflog=pflog[:30],
                     pflogFailures=aux.get("failures", []), lo0=[line for line in aux.get("lo0", [])][:20], states=states,
                     tunnelSourcedOnEn0=sum(1 for flow in window["en0"] if flow["src"] == TUNNEL_ADDRESS), extra=extra or {})

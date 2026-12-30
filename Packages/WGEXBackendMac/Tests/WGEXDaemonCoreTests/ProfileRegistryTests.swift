@@ -109,16 +109,29 @@ private struct ProfileRegistryTests {
 
     @Test
     func `a crash after profile retirement completes the tombstoned purge on restart`() async throws {
-        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let harness = try ControllerHarness(); try await harness.install()
+        let profileID = harness.profile.id
+        guard case let .daemonStore(reference) = harness.profile.secrets.privateKey else { Issue.record("Bad fixture"); return }
+        let id = SecretID(profileID: profileID, kind: .privateKey, id: reference)
+        try await harness.store.store(ControllerHarness.testKey(), for: id)
+        try await harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: profileID)
+        #expect(try await harness.store.exists(id))
+        #expect(try await harness.store.loadBundle(profileID: profileID).count > 32)
         let repository = try DirectoryProfileRepository(directory: harness.directory)
         try repository.stagePurge(RegisteredProfile(
             registration: DaemonProfile(profile: harness.profile, revision: 1),
             ownerUID: ControllerHarness.uid,
         ))
-        try repository.remove(harness.profile.id)
-        try await harness.registry.reconcilePurges()
+        try repository.remove(profileID)
+
+        let replacement = try harness.replacementController()
+        try await replacement.reconcileAtStartup()
         #expect(try repository.pendingPurges().isEmpty)
-        await #expect(throws: (any Error).self) { _ = try await harness.store.loadBundle(profileID: harness.profile.id) }
+        #expect(try repository.all().isEmpty)
+        // The startup sweep only knows bundles, so the individual entry goes only if the tombstone was replayed.
+        #expect(try await !harness.store.exists(id))
+        await #expect(throws: SecretStoreError.notFound) { _ = try await harness.store.loadBundle(profileID: profileID) }
+        await replacement.cancelBackgroundWork()
     }
 
     @Test(arguments: [true, false])
@@ -132,6 +145,10 @@ private struct ProfileRegistryTests {
             try files.replace(other.id.uuidString + suffix, with: Data("invalid".utf8))
         }
         try files.replace(UUID().uuidString + ".purge", with: Data("invalid".utf8))
+        let repository = try DirectoryProfileRepository(directory: harness.directory)
+        let found = try repository.registrations(), all = try repository.all()
+        #expect(Set(found.readable.map(\.registration.profile.id)) == Set(all.map(\.registration.profile.id)))
+        #expect(try found.damaged == repository.damagedRegistrations())
         let controller = try harness.replacementController()
         try await controller.reconcileAtStartup()
         #expect(await controller.status.recoveryFailureReason == nil)

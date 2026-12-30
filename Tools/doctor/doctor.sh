@@ -228,6 +228,7 @@ for simctl_attempt in 1 2; do
   simctl_output="$(with_deadline "$simctl_deadline" xcrun simctl list runtimes 2>"$simctl_errfile")" || simctl_status=$?
   simctl_error=""
   if ((simctl_status != 0)); then
+    simctl_output="" # a failed or killed simctl may have printed part of the list: that proves no runtime
     simctl_error="$(head -n 1 "$simctl_errfile")"
     # with_deadline exits 142 explicitly when its alarm fires (the wrapper's own status, not a signal death): a wedged
     # CoreSimulator is named, not shown as a bare status
@@ -253,7 +254,8 @@ for os in iOS tvOS; do
 done
 
 # WGEX-owned iOS simulator device for this build key (M1-26): informational, created on first hosted test; read-only here.
-if sim_name="$(simulator_name iOS 2>/dev/null)"; then
+# Without a stable key the name comes from the build folder, so a refused build base is the reason there is no name.
+if sim_name="$(simulator_name iOS 2>&1)"; then
   sim_status=0
   sim_line="$(simulator_select iOS "$sim_name" lookup 2>/dev/null)" || sim_status=$?
   case "$sim_status" in
@@ -262,7 +264,7 @@ if sim_name="$(simulator_name iOS 2>/dev/null)"; then
     *) row INFO "wgex simulator" "$sim_name (state unknown: simctl unavailable)" ;;
   esac
 else
-  row INFO "wgex simulator" "no usable build key"
+  row INFO "wgex simulator" "no name: $sim_name"
 fi
 
 # Code-signing identities: names only, never hashes; certificate expiry warnings
@@ -345,8 +347,11 @@ fi
 # Host IOPlatformUUID into Config/host-uuid.local (git-ignored; value not printed)
 uuid="$(ioreg -rd1 -c IOPlatformExpertDevice | sed -nE 's/.*"IOPlatformUUID" = "([^"]+)".*/\1/p')"
 if [[ -n "$uuid" ]]; then
-  printf '%s\n' "$uuid" >"$ROOT/Config/host-uuid.local"
-  row OK "host uuid" "written to Config/host-uuid.local"
+  if printf '%s\n' "$uuid" >"$ROOT/Config/host-uuid.local"; then
+    row OK "host uuid" "written to Config/host-uuid.local"
+  else
+    row FAIL "host uuid" "could not write Config/host-uuid.local"
+  fi
 else
   row FAIL "host uuid" "IOPlatformUUID not found"
 fi

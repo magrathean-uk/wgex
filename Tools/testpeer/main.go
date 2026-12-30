@@ -155,7 +155,8 @@ func buildConfig(o *options) (Config, error) {
 		}
 		cfg.Chaos.AllowOnlyFrom = []netip.Prefix{p}
 	}
-	if o.loss < 0 || o.loss > 100 {
+	// NaN parses as a float and fails every comparison, so the range is required rather than its outside refused.
+	if !(o.loss >= 0 && o.loss <= 100) {
 		return cfg, errors.New("--loss must be 0..100")
 	}
 	if o.dropAfter < 0 || o.latencyMS < 0 || o.mtu < 576 || o.mtu > 65535 || o.counterInterval <= 0 {
@@ -256,11 +257,17 @@ func runServer(ctx context.Context, o *options, ev *Events, stderr io.Writer, qr
 	// Fixed clients (--client-key-file) take the first client addresses; the
 	// test client holds the matching private key, so no .conf is written.
 	fixed := make([]clientConf, len(o.clientKeyFiles))
+	// The server knows a peer by its public key, so a repeated key would answer to one of its two names only.
+	position := map[Key]int{}
 	for i, path := range o.clientKeyFiles {
 		pub, err := readPublicKeyFile(path)
 		if err != nil {
 			return fmt.Errorf("--client-key-file: %w", err)
 		}
+		if first, ok := position[pub]; ok {
+			return fmt.Errorf("--client-key-file: number %d and number %d hold the same public key", first, i+1)
+		}
+		position[pub] = i + 1
 		c := clientConf{Name: fmt.Sprintf("fixed-%d", i+1), Public: pub, Addrs: []netip.Addr{h4[i+1]}}
 		if o.ipv6 {
 			c.Addrs = append(c.Addrs, h6[i+1])

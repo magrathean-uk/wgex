@@ -475,33 +475,26 @@ def read_tunnel(runner, check, phys, scoped, target="9.9.9.9"):
     return utun
 
 
-def resolver_interface(text):
-    """The interface named by resolver #1's `if_index : N (name)` line in `scutil --dns`, or None."""
-    block = False
-    for line in text.splitlines():
-        if re.match(r"^resolver #1\s*$", line):
-            block = True
-            continue
-        if line.startswith("resolver #"):
-            block = False
-        match = re.match(r"^\s*if_index\s*:\s*\d+\s*\((\S+)\)\s*$", line)
-        if block and match:
+def default_resolver_field(text, pattern):
+    """What `pattern` captures on a line of resolver #1 in the default section of `scutil --dns`, or None. The scoped
+    section numbers its resolvers from 1 again, so the block ends at the next resolver or section heading."""
+    block = re.search(r"^DNS configuration[ \t]*\n\s*^resolver #1[ \t]*\n(.*?)(?=^resolver #|^DNS configuration|\Z)",
+                      text, re.M | re.S)
+    for line in block.group(1).splitlines() if block else []:
+        match = re.fullmatch(pattern, line.strip())
+        if match:
             return match.group(1)
     return None
+
+
+def resolver_interface(text):
+    """The interface named by the first default resolver's `if_index : N (name)` line, or None."""
+    return default_resolver_field(text, r"if_index\s*:\s*\d+\s*\((\S+)\)")
 
 
 def first_resolver(text):
-    block = False
-    for line in text.splitlines():
-        if re.match(r"^resolver #1\s*$", line):
-            block = True
-            continue
-        if line.startswith("resolver #"):
-            block = False
-        match = re.match(r"^\s*nameserver\[0\]\s*:\s*(\S+)\s*$", line)
-        if block and match:
-            return match.group(1)
-    return None
+    """The first name server of the first default resolver, or None."""
+    return default_resolver_field(text, r"nameserver\[0\]\s*:\s*(\S+)")
 
 
 class Probe:
@@ -1066,7 +1059,9 @@ def cmd_leakwatch(args, runner, out):
         remaining = args.window - (runner.monotonic() - start)
         if remaining < 1:
             break
-        result = probe(runner, 4, max(1, min(3, int(remaining))), timeout=remaining)
+        result = probe(runner, 4, min(3, remaining), timeout=remaining)
+        if result.rc is None:
+            break  # the budget ran out before any request: nothing was measured, so no outage either
         offset = runner.monotonic() - start
         printed = result.address
         if printed is not None and printed != args.vps4:

@@ -135,10 +135,12 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
         }
         // A full tunnel may be written in parts (0.0.0.0/1 and 128.0.0.0/1), so the joined ranges decide.
         let full = IPAddressRange.merged(allowed).contains(.allIPv4)
+        // A datagram to one of this device's own addresses never leaves it.
+        let own = Set(addresses.map(\.address))
         let nudge = ["192.0.2.1", "2001:db8::1"].first { documentation in
-            guard let address = try? IPAddressRange(documentation) else { return false }
+            guard !own.contains(documentation), let address = try? IPAddressRange(documentation) else { return false }
             return (routes + routes6).contains { $0.contains(address) }
-        } ?? Self.firstHost(in: routes + routes6, own: Set(addresses.map(\.address)))
+        } ?? Self.firstHost(in: routes + routes6, own: own)
         self.init(dnsServer: server, fullTunnel: full, nudgeTarget: nudge, connectionStart: connectionStart, routes: routes)
         // The provider resolves an excluded name to addresses this plan does not know.
         if exclusions.hostNames.contains(host) { fullTunnel = false }
@@ -318,8 +320,9 @@ public nonisolated struct IOSSelfTestRunner: Sendable {
     private func growthStep(_ state: inout State, _ sample: IOSSelfTestSample, deadline _: Duration) async {
         guard state.progress.fallback != .passed else { return }
         var latest = sample
-        if state.progress.dns != .passed, state.baselineRx.map({ sample.rxBytes > $0 }) != true, let target = plan.nudgeTarget {
-            await probes.nudge(address: target)
+        // This sample may be the baseline itself, read before the DNS reply arrived: look again before judging.
+        if state.baselineRx.map({ sample.rxBytes > $0 }) != true {
+            if state.progress.dns != .passed, let target = plan.nudgeTarget { await probes.nudge(address: target) }
             if case let .reading(after) = await tunnel.sample() { latest = after }
         }
         let grew = state.baselineRx.map { latest.rxBytes > $0 } ?? false

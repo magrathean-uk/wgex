@@ -33,7 +33,8 @@ KINDS = ("systemInfo", "profileSummaries", "pf", "routes", "dns", "provider")
 # Packages/WGEXDiagnostics DiagnosticsBundleBuilder: a section that was left out is named in the manifest as
 # "KIND: unavailable (REASON)" ("sections: unavailable (unreadable)" when a whole source failed) and its file holds one sentence.
 SECTION_NOTE = re.compile(r"^(systemInfo|profileSummaries|pf|routes|dns|provider|sections): unavailable \((unreadable|too-large|tool-failed)\)$")
-LOG_NOTE = re.compile(r"^logs: \d+ oldest log lines were left out to stay within the size limit$")
+# When log lines were left out, one note states the same count as omittedLogLines.
+LOG_NOTE = re.compile(r"^logs: (\d+) oldest log lines were left out to stay within the size limit$")
 
 
 def fixed_sentence(reason):
@@ -112,9 +113,8 @@ def epoch(record, key):
 
 def zip_files(blob):
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-        if archive.testzip() is not None:
-            raise zipfile.BadZipFile("a member fails its CRC")
-        return {name: archive.read(name) for name in archive.namelist()}
+        # Reading a member to its end checks its CRC. By entry, not by name: a name used twice would read the last one twice.
+        return {info.filename: archive.read(info) for info in archive.infolist()}
 
 
 def archive_checks(checks, blob, expected, record, case):
@@ -128,8 +128,9 @@ def archive_checks(checks, blob, expected, record, case):
     checks.add("archive-opens", True)
     shape = (isinstance(manifest, dict) and manifest.get("version") == 1 and isinstance(manifest.get("partial"), bool)
              and isinstance(manifest.get("notes"), list) and all(isinstance(n, str) for n in manifest["notes"])
-             and isinstance(manifest.get("omittedLogLines"), int) and isinstance(manifest.get("entries"), list))
-    checks.add("manifest-shape", shape, "manifest.json lacks version, partial, notes, omittedLogLines or entries")
+             and type(manifest.get("omittedLogLines")) is int and manifest["omittedLogLines"] >= 0  # a JSON true is an int here
+             and isinstance(manifest.get("entries"), list))
+    checks.add("manifest-shape", shape, "manifest.json lacks version, partial, notes, omittedLogLines or entries, or one is not valid")
     if not shape:
         return
     listed = {}
@@ -138,14 +139,18 @@ def archive_checks(checks, blob, expected, record, case):
     wrong = sorted(n for n, digest in listed.items() if n not in files or hashlib.sha256(files[n]).hexdigest() != digest)
     unlisted = sorted(set(files) - set(listed) - {"manifest.json"})
     checks.add("manifest-hashes", not wrong and not unlisted, f"mismatch: {wrong}; not listed: {unlisted}")
-    partial, notes = manifest["partial"], manifest["notes"]
+    partial, notes, omitted = manifest["partial"], manifest["notes"], manifest["omittedLogLines"]
+    logs = [n for n in notes if n.startswith("logs:")]
+    stated = [match.group(1) if (match := LOG_NOTE.fullmatch(n)) else None for n in logs]
+    checks.add("omission-note-agrees", stated == ([str(omitted)] if omitted else []),
+               f"omittedLogLines={omitted}, log notes={len(logs)}, counts stated in the fixed wording: {[c for c in stated if c]}")
     if expected == "complete":
-        checks.add("outcome-complete", not partial and not notes, f"partial={partial} notes={len(notes)}")
+        checks.add("outcome-complete", not partial and not notes and omitted == 0,
+                   f"partial={partial} notes={len(notes)} omittedLogLines={omitted}")
         checks.add("sections-present", any(n.startswith("sections/") for n in files), "no system section in the archive")
     elif expected == "partial-logs":
-        logs = [n for n in notes if n.startswith("logs:")]
-        checks.add("outcome-partial-logs", partial and bool(logs) and manifest["omittedLogLines"] > 0,
-                   f"partial={partial} log notes={len(logs)} omittedLogLines={manifest['omittedLogLines']}")
+        checks.add("outcome-partial-logs", partial and bool(logs) and omitted > 0,
+                   f"partial={partial} log notes={len(logs)} omittedLogLines={omitted}")
     elif expected == "partial-section":
         section_checks(checks, files, manifest)
     log_checks(checks, files, manifest, record, case)
@@ -294,11 +299,12 @@ def judge(case, record, archive=None):
     elif expected in ("none", "cancelled"):
         attempt_none(checks, record, "archive", case, ARCHIVE_NOT_SAVED)
     if spec["log"] == "saved":
-        size = number(record, "log-target-bytes")
-        checks.add("log-saved", record.get("log-panel") == "saved" and record.get("log-target") == "present" and bool(size),
+        size, failed = number(record, "log-target-bytes"), number(record, "log-failed-lines")
+        checks.add("log-saved", record.get("log-panel") == "saved" and record.get("log-target") == "present" and size is not None and size > 0,
                    f"panel={record.get('log-panel')} target={record.get('log-target')} bytes={record.get('log-target-bytes')}")
         checks.add("log-readable-text", record.get("log-text") == "utf8", f"text check: {record.get('log-text', 'not observed')}")
-        checks.add("log-has-failure", record.get("log-failed-lines") not in (None, "0"), "the saved events never mention the failed connection")
+        checks.add("log-has-failure", failed is not None and failed > 0,
+                   f"lines that mention the failed connection: {record.get('log-failed-lines', 'not observed') or 'unreadable'}")
         checks.add("log-no-temp-file", record.get("log-temp-files") == "0", f"temp files: {record.get('log-temp-files', 'not observed')}")
         scan_checks(checks, record, "log-key-scan")
     elif spec["log"] in ("none", "cancelled"):
@@ -312,8 +318,8 @@ def plan(case, out):
     labels = dict(failconnect="bring up the failing profile until it fails, then down", restart="kill and restart the daemon (launchctl kickstart -k)",
                   churn="up/down cycles until more than %d status lines were produced" % RING_CAPACITY,
                   oversize="load a firewall ruleset over 1 MiB into the product anchor so the pf section is unreadable")
-    steps += [labels[s] for s in spec["steps"]]
     steps.append(f"destination: {spec['dest']} (old export seeded, state read back)")
+    steps += [labels[s] for s in spec["steps"]]
     if spec["archive"]:
         steps.append("export through Help > Export Diagnostics... (the app's sheet and save panel): " + spec["archive"])
     if spec["log"]:

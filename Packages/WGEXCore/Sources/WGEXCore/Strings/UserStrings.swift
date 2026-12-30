@@ -51,6 +51,8 @@ public enum UserStrings {
     public static let unsupportedSchema = "This profile uses an unsupported schema version. Update WGEX before importing it."
     public static let invalidTransport = "The transport selection is invalid. Choose an available candidate and disable automatic failback."
     public static let tvProtection = "Apple TV cannot enforce a kill switch."
+    public static let exportLineLimit =
+        "As a file this tunnel would be over 4096 lines and could not be imported again. Remove a server or an optional setting."
     /// Exclusions (DEC-087).
     public static let nameTooLong = "The name is too long. Use 128 characters or fewer."
     public static let exclusionLimit = "A tunnel supports up to 64 exclusions. Remove some or combine addresses into a range."

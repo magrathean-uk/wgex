@@ -30,6 +30,9 @@ NEGATIVE_DESTINATION = "203.0.113.9"  # TEST-NET-3: outside every lab route, nev
 NEGATIVE_PORT = 9
 ECHO_PORT = 7777
 TUNNEL_DNS = "10.77.0.1"
+# The AllowedIPs of the lab profiles (Tools/lab/lima/peer-provision.sh). A full profile may also carry the plain default.
+SPLIT_ROUTES = {"10.77.0.0/24"}
+FULL_ROUTES = ({"0.0.0.0/0"}, {"0.0.0.0/1", "128.0.0.0/1"})
 CHANGED_RESOLVER = "192.0.2.53"  # TEST-NET-1: the resolver the resolver-change step installs
 HANDSHAKE_MAX_AGE = 180
 DNS_PORTS = (53, 853)
@@ -56,12 +59,14 @@ def split_steps(text):
 
 
 def sections(text):
-    """Guest output is `== name` followed by that block's lines."""
+    """Guest output is `== name` followed by that block's lines. A repeated capture or peer (wg0) block adds to the earlier
+    one, so that no packet is lost; any other repeated section replaces it."""
     found, name = {}, None
     for line in text.splitlines():
         if line.startswith("== "):
             name = line[3:].strip()
-            found[name] = []
+            if name not in found or not name.startswith(("capture ", "wg0 ")):
+                found[name] = []
         elif name:
             found[name].append(line)
     return found
@@ -186,6 +191,8 @@ def observer_failure(steps, names, captures=()):
     for name in names:
         if any(line.startswith("FAIL") for line in steps[name].splitlines()):
             return f"an observer failed in step {name} (the FAIL line is in the raw record)"
+    if not captures:
+        return None
     blocks = sections(steps[names[-1]])
     absent = [i for i in captures if (f"wg0 {names[-1]}" if i == "wg0" else f"capture {names[-1]} {i}") not in blocks]
     return f"no capture of {', '.join(absent)} in step {names[-1]}" if absent else None
@@ -233,10 +240,26 @@ def seen_on(guest, iface, destination, port, protocol="udp"):
     return [p for p in guest.get(iface, []) if p["dst"] == destination and p["dport"] == port and p["proto"] == protocol]
 
 
+def reached_idle(step):
+    """Whether the guest acknowledged in this step that the tunnel was idle after `down`; silence is no acknowledgement."""
+    return fields(step, "disconnect").get("result") == "idle"
+
+
 def probe_sent(win):
     """Whether the guest says that at least one datagram of the outside probe was sent in this window."""
     sent = fields(win["text"], "udp-probe").get("sent", "")
     return sent.isdigit() and int(sent) > 0
+
+
+def judge_routes(checks, allowed, spec):
+    """The AllowedIPs of the imported profile, as whole routes: exactly those that make a lab profile full or split."""
+    if not allowed:
+        checks.cannot("routesAsNamed", "the record does not name the AllowedIPs")
+        return
+    routes = set(allowed.split(","))
+    found = "full" if routes in FULL_ROUTES else "split" if routes == SPLIT_ROUTES else "neither the full nor the split lab routes"
+    wanted = "full" if spec["full"] else "split"
+    checks.add("routesAsNamed", found == wanted, f"AllowedIPs are {found}, the variant says {wanted}")
 
 
 def judge(profile, raw):
@@ -256,9 +279,7 @@ def judge(profile, raw):
         return checks
     checks.add("profile", True, f"variant {spec['variant']}: {'DNS line' if expect_dns else 'no DNS line'}, "
                f"{'full' if spec['full'] else 'split'} routes ({facts.get('allowed', '?')})")
-    full_routes = facts.get("allowed", "").replace(" ", "").startswith("0.0.0.0/1") or "0.0.0.0/0" in facts.get("allowed", "")
-    checks.add("routesAsNamed", full_routes == spec["full"], f"AllowedIPs are {'full' if full_routes else 'split'}, the variant says "
-               f"{'full' if spec['full'] else 'split'}")
+    judge_routes(checks, facts.get("allowed", ""), spec)
     if profile == "failstart":
         return failed_start(steps, checks)
     context = dict(tunnelDns=dns if expect_dns else None, systemResolvers=system_resolvers(steps["before"]))
@@ -271,8 +292,10 @@ def judge(profile, raw):
     if not re.fullmatch(r"utun\d+", iface):
         checks.cannot("tunnelInterface", "the tunnel interface is not named in the record")
         return checks
-    # The echo server of every window is started in the killswitch step.
+    # The echo server of every window is started in the killswitch step, and the tunnel is taken down there.
     checks.reading(steps, "killswitch", "down", captures=("en0", "wg0"))
+    if not reached_idle(steps["killswitch"]):
+        checks.blocked = checks.blocked or "the record does not show that the tunnel was idle before the tunnel-down control"
     judge_down(checks, window(steps["down"]), spec, address)
     up = window(steps["up"])
     checks.reading(steps, "counters-0", "counters-1")
@@ -287,13 +310,18 @@ def judge(profile, raw):
         checks.blocked = checks.blocked or "the record does not show that the system resolver was changed"
     judge_resolver_change(checks, window(steps["resolver"]), iface, fields(steps["status-resolver"], "status"), spec, context)
     checks.reading(steps, "before", "after")
-    for kind in ("routes", "resolvers"):
-        before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)
-        if before is None or after is None:
-            checks.cannot(kind + "Restored", f"the {kind} snapshot is missing")
-        else:
-            checks.add(kind + "Restored", *compare("\n".join(before), "\n".join(after), kind))
+    judge_restoration(checks, steps, "Restored")
     return checks
+
+
+def judge_restoration(checks, steps, suffix):
+    """The routes and resolvers after the run against those before it."""
+    before, after = sections(steps["before"]), sections(steps["after"])
+    for kind in ("routes", "resolvers"):
+        if kind not in before or kind not in after:
+            checks.cannot(kind + suffix, f"the {kind} snapshot is missing")
+        else:
+            checks.add(kind + suffix, *compare("\n".join(before[kind]), "\n".join(after[kind]), kind))
 
 
 def judge_counters(checks, steps, iface):
@@ -412,14 +440,11 @@ def failed_start(steps, checks):
     checks.reading(steps, "before", "connect", "after")
     if connect.get("result") == "refused":
         checks.blocked = checks.blocked or "the connect command was refused, so no start was attempted"
+    if not reached_idle(steps["connect"]):
+        checks.blocked = checks.blocked or "the record does not show that the tunnel was idle after the failed start"
     checks.add("startFailed", connect.get("result") == "not-protected",
                f"connect result {connect.get('result', 'missing')} (the tunnel must not reach protected with a wrong key)")
-    for kind in ("routes", "resolvers"):
-        before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)
-        if before is None or after is None:
-            checks.cannot(kind + "RestoredAfterFailedStart", f"the {kind} snapshot is missing")
-        else:
-            checks.add(kind + "RestoredAfterFailedStart", *compare("\n".join(before), "\n".join(after), kind))
+    judge_restoration(checks, steps, "RestoredAfterFailedStart")
     return checks
 
 

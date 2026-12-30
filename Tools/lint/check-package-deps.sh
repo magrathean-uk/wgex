@@ -17,7 +17,8 @@
 #     products and targets) that the target lists directly in its manifest; a test target's dependencies do not
 #     cover the source target it tests, and transitive dependencies do not count;
 #   - SMAppService appears in code only in WGEXDaemonClient's
-#     ServiceController.swift (P0-18 host guard); comments are ignored.
+#     ServiceController.swift (P0-18 host guard); comments and the text of
+#     string literals are ignored, interpolations are not.
 # Usage: check-package-deps.sh [packages-dir]
 #        check-package-deps.sh --release-imports <Swift-file-or-directory>
 # Default repository mode also checks that app imports exclude WGEXTesting and WGEXDaemonCoreTesting in Release.
@@ -70,7 +71,7 @@ for root in sys.argv[1:]:
         active = True
         stack = []
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            text = line.strip()
+            text = line.split("//")[0].strip()
             if text.startswith("#if "):
                 values = possible(text[4:])
                 stack.append((active, False in values))
@@ -86,7 +87,7 @@ for root in sys.argv[1:]:
                 stack[-1] = (parent, False)
             elif text == "#endif" and stack:
                 active = stack.pop()[0]
-            elif active and (found := re.search(r"\bimport\s+(?:(?:class|struct|func|enum|protocol|var|let|typealias)\s+)?(WGEXTesting|WGEXDaemonCoreTesting)\b", text.split("//")[0])):
+            elif active and (found := re.search(r"\bimport\s+(?:(?:class|struct|func|enum|protocol|var|let|typealias)\s+)?(WGEXTesting|WGEXDaemonCoreTesting)\b", text)):
                 sys.stderr.write(f"{path}:{number}: Release imports {found.group(1)} (M1-01, M1-15)\n")
                 failed = True
 sys.exit(1 if failed else 0)
@@ -202,7 +203,67 @@ CORE_EXTRA_IMPORTS = {"Secrets/PresharedKey.swift": {"Security"}, "Secrets/FileA
 UPCOMING = {"NonisolatedNonsendingByDefault", "InferIsolatedConformances", "MemberImportVisibility", "ExistentialAny"}
 PLATFORMS = [("macos", "26.0"), ("ios", "27.0"), ("tvos", "27.0")]
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
-IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?([A-Za-z_][\w]*)", re.M)
+# Attributes, then at most one access level: the order the compiler requires. `open` is not an import access level.
+IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?([A-Za-z_][\w]*)", re.M)
+
+# Where code stops being code: a comment or the opening of a string literal.
+LEXEME = re.compile(r'//|/\*|(#*)("{3}|")|[()]')
+
+
+def code_only(text):
+    """Return Swift source with comments and literal text blanked, keeping line ends and the code in interpolations.
+    What does not close stays as it is, so that a construct read wrongly cannot hide a reference."""
+    out = list(text)
+
+    def hide(start, end):
+        out[start:end] = [c if c == "\n" else " " for c in out[start:end]]
+
+    def comment(i):
+        depth = 0
+        for found in re.compile(r"/\*|\*/").finditer(text, i):
+            depth += 1 if found.group() == "/*" else -1
+            if depth == 0:
+                hide(i, found.end())
+                return found.end()
+        return i + 2
+
+    def literal(i, hashes, quote):
+        escape, close = "\\" + hashes, quote + hashes
+        start = i = i + len(hashes) + len(quote)
+        while i < len(text) and (quote != '"' or text[i] != "\n"):
+            if text.startswith(close, i):
+                hide(start, i)
+                return i + len(close)
+            if text.startswith(escape + "(", i):
+                hide(start, i)
+                start = i = code(i + len(escape) + 1, 1)
+            elif text.startswith(escape, i):
+                i += len(escape) + 1
+            else:
+                i += 1
+        return i
+
+    def code(i, depth):
+        """Scan code from i; inside an interpolation (depth 1) return after its closing parenthesis."""
+        while found := LEXEME.search(text, i):
+            token, i = found.group(), found.end()
+            if token == "//":
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+                hide(found.start(), i)
+            elif token == "/*":
+                i = comment(found.start())
+            elif found.group(2):
+                i = literal(found.start(), found.group(1), found.group(2))
+            elif depth:
+                depth += 1 if token == "(" else -1
+                if depth == 0:
+                    return i
+        return len(text)
+
+    code(0, 0)
+    return "".join(out)
+
 
 violations = []
 
@@ -376,9 +437,10 @@ for swift_root in swift_roots:
         if path.endswith(os.sep + SERVICE_CONTROLLER) or f"{os.sep}.build{os.sep}" in path:
             continue
         with open(path, encoding="utf-8") as handle:
-            for number, line in enumerate(handle, 1):
-                if not line.lstrip().startswith("//") and SM_APP_SERVICE.search(line):
-                    fail(os.path.relpath(path, os.path.dirname(swift_root)), f"line {number} references SMAppService outside {SERVICE_CONTROLLER}")
+            code = code_only(handle.read())
+        for number, line in enumerate(code.split("\n"), 1):
+            if SM_APP_SERVICE.search(line):
+                fail(os.path.relpath(path, os.path.dirname(swift_root)), f"line {number} references SMAppService outside {SERVICE_CONTROLLER}")
 
 if mode == "repository":
     for missing in sorted(set(PACKAGES) - seen_packages):

@@ -27,9 +27,16 @@ public struct UnderlayMonitorModel: Sendable {
         current = event; return true
     }
 
+    /// The smallest MTU observed on the primary interfaces, 1500 only when none was: a jumbo link is not cut down to it.
+    package static func underlayMTU(observed: [UInt16]) -> UInt16 {
+        observed.min() ?? 1500
+    }
+
+    /// A tunnel without an MTU of its own never gets more than 1420, whatever the network allows; only an MTU written in the
+    /// configuration goes higher.
     public static func mtu(override: UInt16?, underlay: UInt16, carrier: Bool) -> UInt16 {
         // Reject impossibly small MTUs in the device adapter rather than silently exceeding the underlay.
-        min(override ?? 1500, underlay > 80 ? underlay - 80 : 0, carrier ? 1420 : 1500, 1500)
+        min(override ?? 1420, underlay > 80 ? underlay - 80 : 0, carrier ? 1420 : 1500, 1500)
     }
 
     /// Only configd primary entities choose the interface. NWPath is a secondary change/reachability signal.

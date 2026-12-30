@@ -32,7 +32,7 @@ testpeer --key-file ../../Tests/Fixtures/keys/server.key \
 | --- | --- | --- |
 | `--listen addr:port` | `0.0.0.0:51820` | WireGuard UDP. Repeatable; every address must use the same port. A single `0.0.0.0` (or `::`) uses `conn.NewDefaultBind()`, which always opens IPv4 and IPv6 wildcard sockets; without `--ipv6` the chaos wrapper drops IPv6-sourced datagrams. Specific addresses (LAN or loopback) use a small per-address bind; with `--ipv6` and no IPv6 address listed, `[::]` is added. |
 | `--key-file path` | none | Server private key: a bare base64 key (`wg genkey` output) or a wg-quick `PrivateKey = ...` line. Blank lines and lines starting with `#` or `;` are skipped, so the commented fixture files in `Tests/Fixtures/keys/` load as they are. Without it an ephemeral key is generated. |
-| `--client-key-file path` | none | A fixed client **public** key (a bare base64 key such as `Tests/Fixtures/keys/client1.pub`, or a `PublicKey = ...` line; same comment rules). Repeatable. Each file adds a peer `fixed-N` that takes the next inner addresses before any generated `--peers` (so `client1.pub` gets `10.77.0.2`). No `.conf` or QR is written for it: the test client already holds the matching private key. It is logged as a `client` event with its public key only. |
+| `--client-key-file path` | none | A fixed client **public** key (a bare base64 key such as `Tests/Fixtures/keys/client1.pub`, or a `PublicKey = ...` line; same comment rules). Repeatable; a public key given twice is refused. Each file adds a peer `fixed-N` that takes the next inner addresses before any generated `--peers` (so `client1.pub` gets `10.77.0.2`). No `.conf` or QR is written for it: the test client already holds the matching private key. It is logged as a `client` event with its public key only. |
 | `--print-keys` | off | Prints secrets to **stderr**: the server private key, each client `.conf` and, when `qrencode` is installed, a terminal QR. Without this flag, no secret is printed or logged. |
 | `--peers n` | `0` | Generates n client key pairs (`client-1` ...), addressed from the inner ranges. |
 | `--public-address ip` | none | Endpoint host written into client configs. Required when `--peers` is above 0. |
@@ -64,7 +64,7 @@ Generated client configs route everything into the tunnel by default. **The peer
   - TTL is 0, and every query is logged as `dns_query`.
 - UDP echo on port 7. A `WGEXLEAK <nonce>` payload is also recorded as an `in_tunnel` marker.
 - UDP markers on port 8088.
-- ICMP and ICMPv6 echo: the gVisor stack answers these itself. `TestTunnelServices` checks this from a netstack client.
+- ICMP and ICMPv6 echo: the gVisor stack answers these itself. `TestTunnelServices` checks the IPv4 echo from a netstack client; no test sends an ICMPv6 echo.
 
 ## Leak-detection model (receiver-based)
 

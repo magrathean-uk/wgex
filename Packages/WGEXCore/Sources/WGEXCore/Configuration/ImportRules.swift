@@ -50,12 +50,14 @@ public enum ImportRules {
             return sameName || sameKey ? ImportEvaluation.Duplicate(id: other.id, sameName: sameName, samePublicKey: sameKey) : nil
         }
         // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation, and so are the
-        // parser's findings about what is missing: they are recomputed for what this platform may store.
+        // parser's findings about what is missing: they are recomputed for what this platform may store. So are the DNS route
+        // warnings, which Convert can settle; a missing resolver stays noted only while there is none.
         let inUse = Set(existing.filter { $0.id != target }.map(\.interface.publicKey))
         let drafts = admitsDrafts && existing.first(where: { $0.id == target })?.isComplete != true
-        let recomputed: Set<ConfigDiagnostic.Code> = [.ipv6PolicyRequired, .ipv6BlockedIPv4Only, .noAllowedIPs]
+        let recomputed: Set<ConfigDiagnostic.Code> = [.ipv6PolicyRequired, .ipv6BlockedIPv4Only, .noAllowedIPs, .dnsOutsideAllowedIPs]
         let carried = sourceDiagnostics.filter { issue in
-            !recomputed.contains(issue.code) && !(drafts && (issue.code == .noAddresses || issue.code == .noPeers))
+            !recomputed.contains(issue.code) && !(issue.code == .missingDNS && !current.interface.dns.isEmpty)
+                && !(drafts && (issue.code == .noAddresses || issue.code == .noPeers))
         }
         func review(_ profile: TunnelProfile) -> [ConfigDiagnostic] {
             (drafts ? profile.storageDiagnostics(publicKeysInUse: inUse) : profile.validate(publicKeysInUse: inUse))

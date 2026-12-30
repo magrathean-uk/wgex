@@ -14,6 +14,30 @@
             try SecretText(bytes: SecretBytes(zeroedCount: count))
         }
 
+        /// `WGEX_T08_KEEP_ARCHIVE` keeps a copy of the archive to look at: a path where nothing exists yet. Whatever is already
+        /// there may be anyone's, so it is never replaced; the test fails instead.
+        private func keepIfAsked(_ archive: URL, environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+            guard let path = environment["WGEX_T08_KEEP_ARCHIVE"] else { return }
+            try FileManager.default.copyItem(atPath: archive.path, toPath: path)
+        }
+
+        @Test func `a kept archive goes to a new path and never replaces a file or a folder`() throws {
+            let root = MacWorkflowTests.scratch()
+            let folder = root.appendingPathComponent("folder"), inside = folder.appendingPathComponent("inside.txt")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let archive = root.appendingPathComponent("archive.zip"), file = root.appendingPathComponent("file.txt")
+            try Data("archive".utf8).write(to: archive)
+            for existing in [file, inside] { try Data("mine".utf8).write(to: existing) }
+            #expect(throws: CocoaError.self) { try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": file.path]) }
+            #expect(throws: CocoaError.self) { try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": folder.path]) }
+            #expect(try Data(contentsOf: file) == Data("mine".utf8))
+            #expect(try Data(contentsOf: inside) == Data("mine".utf8))
+            let new = root.appendingPathComponent("new.zip")
+            try keepIfAsked(archive, environment: ["WGEX_T08_KEEP_ARCHIVE": new.path])
+            #expect(try Data(contentsOf: new) == Data("archive".utf8))
+        }
+
         @Test func `a name longer than the zip name field is cut, bounded and cannot trap the export`() async throws {
             // One grapheme of 65,538 bytes as a .conf name: "a" plus 32,766 combining acute accents.
             let huge = "a" + String(repeating: "\u{301}", count: 32766)
@@ -68,10 +92,7 @@
             // Fake profiles only: zeroed text stands in for configurations, so no key material exists here.
             let names = ["Home", "Work/Phone", huge, "Home", String(repeating: "L", count: 400)]
             try await TunnelArchive.write(names: names, to: destination) { _ in try zeroText(32) }
-            if let keep = ProcessInfo.processInfo.environment["WGEX_T08_KEEP_ARCHIVE"] {
-                try? FileManager.default.removeItem(atPath: keep)
-                try FileManager.default.copyItem(atPath: destination.path, toPath: keep)
-            }
+            try keepIfAsked(destination)
             func run(_ tool: String, _ arguments: [String]) throws -> (Int32, String) {
                 let process = Process(), pipe = Pipe()
                 process.executableURL = URL(fileURLWithPath: tool); process.arguments = arguments

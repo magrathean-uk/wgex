@@ -19,7 +19,7 @@ package func providerReplyOutcome(_ reply: Data?) -> Result<Data, any Error> {
 public final class NetworkExtensionManagerSystem: VPNManagerSystem {
     private var managers: [UUID: NETunnelProviderManager] = [:]
     private var records: [UUID: VPNManagerRecord] = [:]
-    private var continuations: [UUID: AsyncStream<VPNStatusEvent>.Continuation] = [:]
+    private var mailboxes: [StatusMailbox] = []
     private var sequence: UInt64 = 0
     private var observation: any NSObjectProtocol?
 
@@ -163,10 +163,8 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
     }
 
     public func statusEvents() -> AsyncStream<VPNStatusEvent> {
-        let id = UUID()
-        let (stream, continuation) = AsyncStream<VPNStatusEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
-        continuations[id] = continuation
-        continuation.onTermination = { [weak self] _ in Task { @MainActor in self?.continuations[id] = nil } }
+        let mailbox = StatusMailbox()
+        mailboxes.append(mailbox)
         if observation == nil {
             observation = NotificationCenter.default
                 .addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -174,7 +172,7 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
                 }
         }
         emitStatuses()
-        return stream
+        return mailbox.stream()
     }
 
     @MainActor public func sendProviderMessage(_ id: UUID, data: Data) async throws -> Data {
@@ -225,7 +223,7 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         return proto
     }
 
-    package static func makeRules(_ rules: [ProtocolConfiguration.Rule]) -> [NEOnDemandRule] {
+    public static func makeRules(_ rules: [ProtocolConfiguration.Rule]) -> [NEOnDemandRule] {
         rules.map { value in
             let rule: NEOnDemandRule = value.action == .connect ? NEOnDemandRuleConnect() : NEOnDemandRuleDisconnect()
             switch value.interface {
@@ -246,11 +244,12 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
     }
 
     private func emitStatuses() {
+        mailboxes.removeAll { $0.isClosed }
         for (id, manager) in managers {
             sequence &+= 1
             let event = VPNStatusEvent(managerID: id, sequence: sequence, status: Self.map(manager.connection.status))
-            for continuation in continuations.values {
-                continuation.yield(event)
+            for mailbox in mailboxes {
+                mailbox.put(event)
             }
         }
     }

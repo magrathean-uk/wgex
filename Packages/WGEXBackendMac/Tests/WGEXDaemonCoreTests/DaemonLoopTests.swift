@@ -24,7 +24,8 @@ private struct DaemonLoopTests {
             ))
         }
         await gate.wait()
-        await runtime.terminate(refreshUnderlay: {}, waiting: {})
+        // In a task of its own, as at SIGTERM: it retries until shutdown succeeds, which a cancelled test never lets happen.
+        await Task { await runtime.terminate(refreshUnderlay: {}, waiting: {}) }.value
         let clean = try DaemonJournal(directory: harness.directory).snapshot().cleanShutdownAt
         #expect(clean != nil)
         await gate.release(); await startup.value

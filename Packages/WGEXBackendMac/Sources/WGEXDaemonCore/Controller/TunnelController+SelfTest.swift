@@ -115,6 +115,8 @@ private extension TunnelController {
         // routes: a full tunnel, whose test must pass a real HEAD.
         let allowedIPv4 = profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 }
         plan.fullTunnel = routes.contains { !$0.isIPv6 } && IPAddressRange.merged(allowedIPv4).contains(.allIPv4)
+        if case .split = profile.protection.dnsPolicy { plan.splitDNS = true }
+        plan.ownAddresses = profile.interface.addresses
         return SelfTestTarget(generation: active, profileID: intended.profileID, plan: plan)
     }
 

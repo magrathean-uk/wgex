@@ -166,21 +166,15 @@ private struct WgQuickParserTests {
             "H3",
             "H4",
         ]
-        var text = try CodecFixtures.minimal()
-        let original: String? = switch vector.field {
-        case "Address": "Address = 10.77.0.2/32"
-        case "AllowedIPs": "AllowedIPs = 10.77.0.0/24"
-        case "PrivateKey": try "PrivateKey = \(CodecFixtures.key("client1.key"))"
-        case "PublicKey": try "PublicKey = \(CodecFixtures.key("server.pub"))"
-        default: nil
-        }
         let line = "\(vector.field) = \(vector.value)"
-        if let original {
-            text = text.replacingOccurrences(of: original, with: line)
+        let text: String = if ["Address", "AllowedIPs", "PrivateKey", "PublicKey"].contains(vector.field) {
+            // These four have a line in the minimal configuration, which the vector takes over.
+            try CodecFixtures.minimal().split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.hasPrefix("\(vector.field) = ") ? line : String($0) }.joined(separator: "\n")
         } else if interfaceFields.contains(vector.field) {
-            text = try CodecFixtures.minimal(interface: line)
+            try CodecFixtures.minimal(interface: line)
         } else {
-            text = try CodecFixtures.minimal(peer: line)
+            try CodecFixtures.minimal(peer: line)
         }
         var bytes = Array(text.utf8)
         if let code = vector.code {
@@ -236,22 +230,29 @@ private struct WgQuickParserTests {
         "Endpoint",
         "PersistentKeepalive",
     ])
-    func `all duplicate keys are rejected including list fields`(key: String) throws {
+    func `a scalar key repeated in another case is rejected at its second line`(key: String) throws {
         let value = switch key {
         case "PrivateKey", "PresharedKey": try CodecFixtures.key("client1.key")
         case "PublicKey": try CodecFixtures.key("server.pub")
-        case "Address", "AllowedIPs": "10.77.0.0/24"
-        case "DNS": "10.77.0.1"
         case "Endpoint": "192.0.2.1:51820"
         default: "1420"
         }
-        let pair = "\(key)=\(value)\n\(key.lowercased())=\(value)"
-        let inPeer = ["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"].contains(key)
-        var bytes = try Array(CodecFixtures.minimal(interface: inPeer ? "" : pair, peer: inPeer ? pair : "").utf8)
-        #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(&bytes) } // inspect below using a fresh, unwiped fixture
-        var input = try Array(CodecFixtures.minimal(interface: inPeer ? "" : pair, peer: inPeer ? pair : "").utf8)
+        // The minimal configuration already holds the first of each required key.
+        let required = key == "PrivateKey" || key == "PublicKey"
+        let lines = required ? "\(key.lowercased())=\(value)" : "\(key)=\(value)\n\(key.lowercased())=\(value)"
+        let inPeer = ["PublicKey", "PresharedKey", "Endpoint", "PersistentKeepalive"].contains(key)
+        let second = switch key {
+        case "PrivateKey": 4
+        case "PublicKey": 8
+        default: inPeer ? 9 : 5
+        }
+        var input = try Array(CodecFixtures.minimal(interface: inPeer ? "" : lines, peer: inPeer ? lines : "").utf8)
         do { _ = try parseWgQuick(&input); Issue.record("Expected duplicate") }
-        catch let ConfigParseError.diagnostics(diagnostics) { #expect(diagnostics.first?.code == .duplicateKey) }
+        catch let ConfigParseError.diagnostics(diagnostics) {
+            #expect(diagnostics.first?.code == .duplicateKey)
+            #expect(diagnostics.first?.line == second)
+        }
+        #expect(input.allSatisfy { $0 == 0 })
     }
 
     @Test(arguments: ["", "[Bogus]", "[Device]", "not a pair", "[Interface]\n[Interface]", "[Peer]"])

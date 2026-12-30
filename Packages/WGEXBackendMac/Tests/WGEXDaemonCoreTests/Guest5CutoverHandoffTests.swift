@@ -62,11 +62,9 @@ private struct Guest5CutoverHandoffTests {
         #expect(h.journal.snapshot().cutover == nil && h.journal.snapshot().intent == nil)
     }
 
-    @Test(arguments: [true, false], [uid_t(501), 502])
-    func `D9 idle CLI trial requests fixture secrets only from an authenticated owner app`(
-        _ appRunning: Bool,
-        _ appUID: uid_t,
-    ) async throws {
+    /// `appUID` is the user of the running app, nil with none.
+    @Test(arguments: [uid_t?.none, 501, 502])
+    func `D9 idle CLI trial requests fixture secrets only from an authenticated owner app`(_ appUID: uid_t?) async throws {
         let h = try ControllerHarness(); try await h.install()
         let dispatcher = DaemonDispatcher(
             service: h.controller,
@@ -76,7 +74,7 @@ private struct Guest5CutoverHandoffTests {
             authorisation: .init(isConsoleUser: { _ in true }),
         )
         let requested = HostTrace()
-        if appRunning {
+        if let appUID {
             let app = InMemoryXPCTransport(daemon: dispatcher, peer: .init(
                 uid: appUID,
                 pid: 11,
@@ -102,7 +100,7 @@ private struct Guest5CutoverHandoffTests {
         _ = try await call(cli, .hello(clientVersion: "test", clientBuild: 10))
         #expect(h.journal.snapshot().intent == nil)
         let reply = try await call(cli, .startCutover(profileID: h.profile.id, confirmWithin: 60, hasSecrets: false))
-        if appRunning, appUID == 501 {
+        if appUID == 501 {
             guard case .started = reply else { Issue.record("Owner app did not supply the trial"); return }
             #expect(requested.calls == ["provideSecrets"])
             #expect(h.journal.snapshot().cutover != nil)

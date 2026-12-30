@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"sync"
@@ -106,6 +107,10 @@ func TestUnsafePaths(t *testing.T) {
 		t.Fatal("followed parent symlink")
 	}
 	if e := os.WriteFile(filepath.Join(p, "records", "wide"), []byte("fixture"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	// The creation mask may have narrowed the mode asked for.
+	if e := os.Chmod(filepath.Join(p, "records", "wide"), 0644); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := s.Read(c, "wide"); !errors.Is(e, ErrUnsafe) {
@@ -273,8 +278,9 @@ func TestUnsyncedWriteIsSyncedWhenTheStoreOpens(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer again.Close()
-	if synced() != 2 {
-		t.Fatalf("synced %d directories, want records and secrets", synced())
+	// The parent, the root once for each folder in it, then records and secrets themselves.
+	if synced() != 5 {
+		t.Fatalf("synced %d times, want 5", synced())
 	}
 	if got, e := again.Read(c, "journal.log"); e != nil || string(got) != "step" {
 		t.Fatalf("read %q %v", got, e)
@@ -303,6 +309,10 @@ func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 	if e := os.Mkdir(p, 0755); e != nil {
 		t.Fatal(e)
 	}
+	// The creation mask may have narrowed the mode asked for.
+	if e := os.Chmod(p, 0755); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
 		t.Fatalf("mode %v", e)
 	}
@@ -316,5 +326,37 @@ func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 		if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
 			t.Fatalf("owner %v", e)
 		}
+	}
+}
+
+func TestOpenRetriesAFailedParentSync(t *testing.T) {
+	for _, name := range []string{"parent", "store"} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			path := filepath.Join(parent, "state")
+			failing := map[string]string{"parent": parent, "store": path}[name]
+			actual, broken := fsync, true
+			fsync = func(fd int) error {
+				var got, want unix.Stat_t
+				if broken && unix.Fstat(fd, &got) == nil && unix.Stat(failing, &want) == nil && got.Dev == want.Dev && got.Ino == want.Ino {
+					return errors.New("injected sync failure")
+				}
+				return actual(fd)
+			}
+			defer func() { fsync = actual }()
+			// The third attempt finds every directory already made.
+			for range 3 {
+				if s, err := Open(path); err == nil {
+					s.Close()
+					t.Fatal("opened without the parent sync")
+				}
+			}
+			broken = false
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+		})
 	}
 }

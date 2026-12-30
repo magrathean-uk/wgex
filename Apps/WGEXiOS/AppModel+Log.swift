@@ -18,9 +18,8 @@ extension NEManagerClient: ProviderReportSource {}
 internal final class IOSLogState {
     /// The persisted lines as last read. Text is built from them only when something asks for it (the Raw view).
     internal private(set) var entries: [SharedLogFile.Entry] = []
-    @ObservationIgnored private var renderedText = ""
-    @ObservationIgnored private var renderedCount = -1
-    @ObservationIgnored private var renderedLast: SharedLogFile.Entry?
+    /// The Raw text of `entries`, or nil while nothing has asked for it since they last changed.
+    @ObservationIgnored internal private(set) var renderedText: String?
     @ObservationIgnored internal let file: SharedLogFile
     /// The version of the file that `entries` came from.
     @ObservationIgnored internal var version: SharedLogFile.Version?
@@ -35,20 +34,25 @@ internal final class IOSLogState {
     internal func update(_ fresh: [SharedLogFile.Entry]) -> Bool {
         guard fresh != entries else { return false }
         entries = fresh
+        // Any entry can change, not only the last: a late write is sorted in before it, and eviction removes older ones. This
+        // comes after the new entries, so that an observer that reads the text as they change cannot store the old one again.
+        renderedText = nil
         return true
     }
 
     /// The Raw text, formatted at most once per change.
     internal var text: String {
-        if renderedCount != entries.count || renderedLast != entries.last {
-            let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt)
-            renderedText = entries.map {
-                "\($0.date.formatted(stamp)) [\($0.process.rawValue)] \($0.message)"
-            }.joined(separator: "\n")
-            renderedCount = entries.count
-            renderedLast = entries.last
+        // Read even when the text is at hand, so that a view that shows it hears of the next change.
+        let entries = entries
+        if let renderedText {
+            return renderedText
         }
-        return renderedText
+        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt)
+        let text = entries.map {
+            "\($0.date.formatted(stamp)) [\($0.process.rawValue)] \($0.message)"
+        }.joined(separator: "\n")
+        renderedText = text
+        return text
     }
 }
 

@@ -60,8 +60,9 @@ private struct DispatcherAuthorisationTests {
             switch expected {
             case let .deny(reason): #expect(result == .error(.notAuthorised(reason)))
             case .allow:
-                if case .error(.notAuthorised) = result {
-                    Issue.record("Allowed table row denied: \(request.kind)")
+                // Any error: a request refused before it reached the table is no allowed request either.
+                if case let .error(error) = result {
+                    Issue.record("Allowed table row refused: \(request.kind), \(error)")
                 }
             }
         }

@@ -21,6 +21,8 @@
         public var operationMessage: String?
         public var isBusy = false
         public var userInitiated = true
+        /// Both fixtures, active and idle, show a state the system has reported.
+        public var reportState = IOSReportState.current
         public var pendingReviews: [ImportReviewModel] = []
         public var importDiagnostics: [ConfigDiagnostic] = []
         public var editor: ProfileEditorModel?
@@ -28,6 +30,7 @@
         public var applyingProfileID: UUID?
         public var statistics: TunnelStatistics?
         public var statisticsProfileID: UUID?
+        public var killSwitchAttempted: Set<UUID> = []
         public var connectedNetwork: (() async -> ConnectedNetworkReading)?
         public var logText: String
         public let engineVersion = "b3bc704ef0ee"
@@ -64,11 +67,9 @@
             statisticsProfileID = home.id
             statistics = TunnelStatistics(
                 generation: 3, sampledAt: now, interfaceName: "utun4", listenPort: nil,
-                peers: [PeerStatistics(
-                    publicKey: home.interface.publicKey, endpoint: home.peers.first?.endpoint,
-                    lastHandshake: now.addingTimeInterval(-18), rxBytes: 1_284_301_824, txBytes: 88_080_384,
-                    persistentKeepalive: 25,
-                )],
+                peers: PreviewFixtures.serverSample(
+                    of: home, lastHandshake: now.addingTimeInterval(-18), rxBytes: 1_284_301_824, txBytes: 88_080_384,
+                ),
             )
         }
 

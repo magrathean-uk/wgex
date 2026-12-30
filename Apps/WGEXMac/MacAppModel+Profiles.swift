@@ -102,11 +102,11 @@
         /// still running), then a changed tunnel is restarted in place. Startup options of another profile wait for an idle tunnel.
         func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
-            // An app save of the kill switch may be in flight: wait for it, then take its value unless this edit changed it.
-            await waitForProtectionSaves()
-            let profile = reloadingSavedKillSwitch(profile)
             let hookEditor = editor
-            let previous = shell.profiles.first { $0.id == profile.id }
+            // An app save of the kill switch may be in flight: wait for it, then take what the app saved and this edit left alone.
+            await waitForProtectionSaves()
+            let profile = reloadingAppChanges(profile)
+            let previous = editedVersion(of: shell.profiles.first { $0.id == profile.id }, in: hookEditor)
             let option = MacStartupOption(options: profile.macOptions)
             // An incomplete tunnel has nothing to start or arm (DEC-088); the editor already refuses these choices.
             guard shell.canActivate(profile) || (option == .off && !shell.isOnDemandConfigured(profile)) else {
@@ -128,11 +128,7 @@
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
                     if restarts { try await self.shell.installRunningEdit(saved) }
                     try await self.withdrawHooksConsent(hookEditor, of: saved.id)
-                    if previous?.macOptions != saved.macOptions {
-                        var startupProfile = saved
-                        startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
-                        try await self.shell.persistStartup(startupProfile, option: option)
-                    }
+                    try await self.changeStartup(of: saved, from: previous, to: option)
                 }
                 if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
                     shell.profiles[index] = saved
@@ -154,6 +150,16 @@
                 }
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
+        }
+
+        /// The startup part of an editor save: the controller gets the earlier options as the ones to go back to.
+        private func changeStartup(of saved: TunnelProfile, from previous: TunnelProfile?, to option: MacStartupOption) async throws {
+            guard previous?.macOptions != saved.macOptions else { return }
+            var startupProfile = saved
+            startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
+            try await MacStartupController.$isSavingTunnel.withValue(true) {
+                try await shell.persistStartup(startupProfile, option: option)
+            }
         }
 
         /// A replaced key has a fresh reference (keys are copy-on-write), so the documents tell whether the service still holds
@@ -225,16 +231,37 @@
             await withCheckedContinuation { protectionSaveWaiters.append($0) }
         }
 
-        /// The kill switch is the one setting the app saves behind an open editor. An editor whose copy predates that save and
-        /// whose user did not touch the kill switch takes the saved value, so its own save cannot turn blocking back off.
-        func reloadingSavedKillSwitch(_ profile: TunnelProfile) -> TunnelProfile {
+        /// The app saves two settings behind an open editor: the kill switch, and a start-before-login choice it had to turn off.
+        /// An editor whose copy predates such a save and whose user did not touch the setting takes the saved value, so its own
+        /// save cannot turn blocking back off, or startup back on.
+        func reloadingAppChanges(_ profile: TunnelProfile) -> TunnelProfile {
             guard let editor, editor.profileID == profile.id,
-                  let stored = shell.profiles.first(where: { $0.id == profile.id }),
-                  profile.protection.killSwitch == editor.openedKillSwitch,
-                  stored.protection.killSwitch != editor.openedKillSwitch else { return profile }
+                  let stored = shell.profiles.first(where: { $0.id == profile.id }) else { return profile }
             var reloaded = profile
-            reloaded.protection.killSwitch = stored.protection.killSwitch
+            if profile.protection.killSwitch == editor.openedKillSwitch {
+                reloaded.protection.killSwitch = stored.protection.killSwitch
+            }
+            if turnedStartupOff(stored), profile.macOptions == editor.openedProfile.macOptions {
+                reloaded.macOptions = stored.macOptions
+            }
             return reloaded
+        }
+
+        private func turnedStartupOff(_ listed: TunnelProfile) -> Bool {
+            shell.startupTurnedOff.contains(listed.id) && listed.macOptions == MacStartupOption.off.profileOptions
+        }
+
+        /// The version an edit replaces. A reload can put a newer document of another copy of WGEX in the list while the editor is
+        /// open: the save must then name the version the person edited, so that it is refused as a conflict and not written over
+        /// a change they never saw. What the app itself saved behind the editor is no conflict (`reloadingAppChanges`).
+        private func editedVersion(of listed: TunnelProfile?, in editor: ProfileEditorModel?) -> TunnelProfile? {
+            guard let listed, let editor, editor.profileID == listed.id else { return listed }
+            var opened = editor.openedProfile
+            opened.protection.killSwitch = listed.protection.killSwitch
+            if turnedStartupOff(listed) {
+                opened.macOptions = listed.macOptions
+            }
+            return opened
         }
 
         /// Whether a saved profile runs differently: the official app restarts when its tunnel configuration changed, which
@@ -306,7 +333,7 @@
             _ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool, replacing: UUID?,
         ) throws -> Task<Void, Never> {
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
-            guard shell.canSelectProfile, !importSaving else { throw MacWorkflowError.operationInProgress }
+            guard shell.canSelectProfile, !importSaving, !awaitsSavedTunnels else { throw MacWorkflowError.operationInProgress }
             // Replacing the running profile saves the new configuration, then restarts it in place like an edit.
             let running = replacing.map(shell.isRunningTunnel) ?? false
             let armed = running && replacing.map(shell.isOnDemandArmed) == true
@@ -360,6 +387,7 @@
             } catch {
                 importErrorMessage = MacAppErrorCopy.resolve(error).message
                 reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
+                refreshReviewedProfiles()
                 shell.reportError(error)
                 return nil
             }
@@ -375,10 +403,11 @@
             shell.selectByAction(saved.id)
         }
 
-        /// Every open review compares against the current list of tunnels.
+        /// Every open review compares against the current list of tunnels. One that is saving keeps the list it was confirmed
+        /// against, or its own tunnel would show as a duplicate of it; the end of the save brings it up to date if it stays.
         private func refreshReviewedProfiles() {
-            for review in importReviews {
-                review.existingProfiles = shell.profiles
+            for review in importReviews where review.saveState != .saving {
+                review.refreshExisting(shell.profiles)
             }
         }
 
@@ -398,7 +427,9 @@
         @discardableResult
         func confirmAllImports(only selected: [ImportReviewModel]? = nil) -> Task<Void, Never>? {
             guard !shell.hostGuarded else { refuseImports(ServiceError.hostGuard); return nil }
-            guard shell.canSelectProfile, !importSaving else { refuseImports(MacWorkflowError.operationInProgress); return nil }
+            guard shell.canSelectProfile, !importSaving, !awaitsSavedTunnels else {
+                refuseImports(MacWorkflowError.operationInProgress); return nil
+            }
             let atStart = importReviews
             let chosen = importReviews.filter { review in selected?.contains { $0 === review } ?? true }
             let staged = stagedImports(chosen)
@@ -535,6 +566,7 @@
         /// Whatever reconcile could not finish stays listed in the window until a retry or a later pass completes it. The
         /// Retry action runs one reconcile pass and reports what is still pending; a row only exists after this has run.
         func installShellHooks() {
+            shell.profilesChanged = { [weak self] in self?.refreshReviewedProfiles() }
             installMigrationScanner()
             installFirstConnectSelfTest()
             startUpdates()

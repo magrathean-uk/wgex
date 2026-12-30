@@ -64,6 +64,7 @@
         package enum RouteKind: String, Sendable, CaseIterable {
             case canary
             case underlayIPv4 = "underlay ipv4"
+            case underlayIPv6 = "underlay ipv6"
             case tunnelIPv4 = "tunnel ipv4"
             case tunnelIPv6 = "tunnel ipv6"
         }

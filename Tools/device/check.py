@@ -9,6 +9,7 @@ import plistlib
 import re
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 PLACEHOLDER_TEAM = "ABCDE12345"
 APP, EXTENSION = "WGEXiOS", "WGEXTunnel-iOS"
@@ -53,10 +54,14 @@ def target_settings(project, name):
 def load_plist(root, relative, problems):
     path = root / relative
     try:
-        return plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        value = plistlib.loads(path.read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError, ExpatError):
         problems.append(f"{relative} is missing or is not a property list")
         return {}
+    if not isinstance(value, dict):
+        problems.append(f"{relative} is not a property list dictionary")
+        return {}
+    return value
 
 
 def main(argv):
@@ -130,13 +135,13 @@ def main(argv):
     entitlements = {}
     for label, settings in ((APP, app), (EXTENSION, extension)):
         relative = expand(settings["CODE_SIGN_ENTITLEMENTS"] or "", variables)
-        entitlements[label] = {k: [expand(v, variables) for v in vs] if isinstance(vs, list) else vs
+        entitlements[label] = {k: [expand(v, variables) if isinstance(v, str) else v for v in vs] if isinstance(vs, list) else vs
                                for k, vs in load_plist(root, relative, problems).items()}
     expected_group = f"group.{base}"
     for label, values in entitlements.items():
         if values.get(GROUPS) != [expected_group]:
             problems.append(f"{label} application groups are {values.get(GROUPS)!r}, expected [{expected_group!r}]")
-        if "packet-tunnel-provider" not in (values.get(NE) or []):
+        if not isinstance(values.get(NE), list) or "packet-tunnel-provider" not in values[NE]:
             problems.append(f"{label} lacks the packet-tunnel-provider NetworkExtension entitlement")
     if entitlements[APP].get(KEYCHAIN) != entitlements[EXTENSION].get(KEYCHAIN) or not entitlements[APP].get(KEYCHAIN):
         problems.append("the app and the extension do not share the same keychain access group")
@@ -146,7 +151,8 @@ def main(argv):
         if plist.get("CFBundleIdentifier") != "$(PRODUCT_BUNDLE_IDENTIFIER)":
             problems.append(f"{label} Info.plist does not take its identifier from PRODUCT_BUNDLE_IDENTIFIER")
         if label == EXTENSION:
-            nse = plist.get("NSExtension") or {}
+            nse = plist.get("NSExtension")
+            nse = nse if isinstance(nse, dict) else {}
             if nse.get("NSExtensionPointIdentifier") != POINT:
                 problems.append(f"{label} Info.plist is not a {POINT} extension")
             if not nse.get("NSExtensionPrincipalClass"):

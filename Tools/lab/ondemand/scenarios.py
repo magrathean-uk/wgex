@@ -10,7 +10,7 @@ no VM, no network. ondemand.py judges ONDEMAND-ETH; this file judges the cases n
   OD-MANUAL-STOP-CYCLE manual stop under an armed rule, then an en0 cycle and an injected wake
 
 The guest record is plain text, one item per line:
-  meta KEY=VALUE                      the run's parameters (never a secret, never an SSID)
+  meta KEY=VALUE                      the run's parameters (never a secret, never an SSID); profile-id is the profile under test
   mark NAME EPOCH [DETAIL]            an instant the guest script chose (a command issued or returned, a link change)
   EPOCH pid=N refs=N {status JSON}    one 0.25 s sample: the daemon pid, the pf reference rows counted, `wgex status --json`
 
@@ -46,6 +46,9 @@ WINDOW_END_BOUND = 15.0
 WINDOW_SLACK = 30.0
 MAX_STARTS_PER_BURST = 1
 COALESCED_EVALUATIONS_MAX = 2
+# What one whole run holds, as the guest schedules it: the link pairs of each burst and the wait before each start request.
+BURST_PAIRS = {"coalesced": 8, "spaced": 4}
+ATTEMPT_GAPS_MS = {"1": 0, "2": 100, "3": 300}
 STARTING_PHASES = ("preparing", "configuring")
 BUSY_PHASES = ("preparing", "configuring", "active", "reasserting", "captiveWindow")
 
@@ -97,13 +100,16 @@ def parse(text):
             at=float(found[1]), pid=int(found[2]), refs=int(found[3]),
             phase=word(status.get("phase"), PHASES) or "unavailable",
             protection=word(status.get("protection"), PROTECTIONS) or "unknown",
-            armed=isinstance(od.get("armedProfileID"), str) and bool(od.get("armedProfileID")),
+            armed=isinstance(od.get("armedProfileID"), str) and bool(od.get("armedProfileID")), armedID=od.get("armedProfileID"),
             activated=od.get("activated") is True,
             network=word(od.get("network"), ("none", "ethernet", "wifi")),
             decision=word(decision.get("state"), ("connect", "disconnect", "hold", "paused")),
             reason=decision["reason"] if isinstance(decision.get("reason"), str) and re.fullmatch(r"[A-Za-z]{1,40}", decision["reason"]) else None,
             evaluated=evaluated if finite(evaluated) else None))
     samples.sort(key=lambda s: s["at"])
+    wanted = meta.get("profile-id", "").lower()
+    for sample in samples:  # `armed` is any profile, `requested` the one the record is about
+        sample["requested"] = sample["armed"] and sample["armedID"].lower() == wanted
     return dict(meta=meta, marks=marks, samples=samples)
 
 
@@ -132,7 +138,7 @@ def active_protected(sample):
 
 
 def activated_on_demand(sample):
-    return active_protected(sample) and sample["armed"] and sample["activated"]
+    return active_protected(sample) and sample["requested"] and sample["activated"]
 
 
 def starts(samples):
@@ -152,6 +158,12 @@ def missing(record, *names):
 
 def not_made(name, why):
     return check(name, False, "cannot be made: " + why)
+
+
+def unnamed(record):
+    """The one check of a record that does not say which profile it is about, or None. A sample that shows some profile armed
+    proves nothing about the requested one."""
+    return None if record["meta"].get("profile-id") else [not_made("recordComplete", "the guest record does not name the profile under test")]
 
 
 def first_settled(record, start, bound, ok=activated_on_demand):
@@ -197,6 +209,8 @@ def dup_checks(record):
     names = burst_names(record)
     if not names:
         return [not_made("recordComplete", "the guest record holds no burst")]
+    if unnamed(record):
+        return unnamed(record)
     result = []
     for name in names:
         begin, last = mark(record, "burst-start-" + name), mark(record, "burst-end-" + name)
@@ -224,7 +238,7 @@ def dup_checks(record):
             check(name + ":evaluationsBounded", bool(evaluations) and len(evaluations) <= bound,
                   f"{len(evaluations)} distinct evaluations seen (bound {bound}); sampling every 0.25 s can miss some, so this is a lower count"),
             check(name + ":recoveredAfterLastLink", recovered is not None and mark(record, "settled-" + name) is not None,
-                  f"armed and activated again {round(recovered['at'] - end, 1) if recovered else 'never'} s after the last link change (bound {RECOVER_AFTER_LINK:g} s)"),
+                  f"the requested profile armed and activated again {round(recovered['at'] - end, 1) if recovered else 'never'} s after the last link change (bound {RECOVER_AFTER_LINK:g} s)"),
             check(name + ":onePfReference", bool(samples) and {s["refs"] for s in samples} == {1}, f"pf reference counts seen: {sorted({s['refs'] for s in samples})}"),
         ]
     return result
@@ -272,6 +286,8 @@ def offline_boot_checks(record):
     absent = missing(record, "agent-up", "network-restored")
     if absent:
         return [not_made("recordComplete", "the guest record has no mark " + ", ".join(absent))]
+    if unnamed(record):
+        return unnamed(record)
     up, restored = mark(record, "agent-up")["at"], mark(record, "network-restored")["at"]
     offline = [s for s in between(record, up, restored) if s["at"] < restored]
     answered = [s for s in offline if s["phase"] != "unavailable"]
@@ -282,13 +298,13 @@ def offline_boot_checks(record):
         check("bootedOffline", restored - up >= OFFLINE_MIN_SECONDS and bool(answered) and all(s["network"] in ("none", None) for s in answered),
               f"{round(restored - up, 1)} s observed offline; networks seen: {sorted({str(s['network']) for s in answered})}"),
         check("daemonAnsweredOffline", bool(answered), f"{len(answered)} of {len(offline)} offline samples had a status"),
-        check("armedStateSurvivedReboot", bool(answered) and all(s["armed"] for s in answered), f"{sum(s['armed'] for s in answered)} of {len(answered)} offline samples show the profile armed"),
+        check("armedStateSurvivedReboot", bool(answered) and all(s["requested"] for s in answered), f"{sum(s['requested'] for s in answered)} of {len(answered)} offline samples show the requested profile armed"),
         check("noTunnelWhileOffline", bool(answered) and not any(s["protection"] == "protected" for s in answered), f"{sum(s['protection'] == 'protected' for s in answered)} protected samples offline"),
         check("offlineNeverUnprotected", bool(answered) and not any(s["protection"] == "unprotected" for s in answered),
               f"{sum(s['protection'] == 'unprotected' for s in answered)} unprotected samples offline; phases {sorted({s['phase'] for s in answered})}"),
         check("noConnectDecisionOffline", bool(answered) and not any(s["decision"] == "connect" for s in answered), f"decisions offline: {sorted({str(s['decision']) for s in answered})}"),
         check("reconnectedWhenNetworkReturns", back is not None and settled is not None,
-              f"armed and activated {round(back['at'] - restored, 1) if back else 'never'} s after the network returned (bound {RESTORE_BOUND:g} s)"),
+              f"the requested profile armed and activated {round(back['at'] - restored, 1) if back else 'never'} s after the network returned (bound {RESTORE_BOUND:g} s)"),
         check("neverUnprotectedAfterRestore", bool(after) and not any(s["protection"] == "unprotected" for s in after), f"{sum(s['protection'] == 'unprotected' for s in after)} unprotected samples after the network returned"),
     ]
 
@@ -326,14 +342,38 @@ CHECKS = {"OD-SLOW-STOP-START": slow_stop_checks, "OD-DUP-EVENTS": dup_checks, "
           "OD-SIGNIN-LINKLOSS": signin_loss_checks, "OD-MANUAL-STOP-CYCLE": manual_stop_checks}
 
 
+# Rows whose judge takes the cases it finds in the record: the mark that starts a case, the meta key of its parameter, the plan.
+SCHEDULES = {"OD-SLOW-STOP-START": ("stop-issued-{}", "gap-{}", ATTEMPT_GAPS_MS),
+             "OD-DUP-EVENTS": ("burst-start-{}", "{}-count", BURST_PAIRS)}
+
+
+def whole_run_checks(row, record):
+    """That the record holds every scheduled case and the final mark, so that a run that ended early is never credited for the
+    cases it did reach. Nothing for the other rows: their judges name every mark they need."""
+    if row not in SCHEDULES:
+        return []
+    start, key, planned = SCHEDULES[row]
+    wrong = ["no mark " + name for name in missing(record, *[start.format(case) for case in planned], "end")]
+    wrong += [f"{key.format(case)} is {record['meta'].get(key.format(case), 'not recorded')}, not {value}"
+              for case, value in planned.items() if record["meta"].get(key.format(case)) != str(value)]
+    return [check("wholeRun", not wrong, "the record is not one whole run: " + "; ".join(wrong))]
+
+
 def evaluate(row, text):
-    """The checks of one row over one record. A record with no samples at all fails every check it can: no guess."""
-    record = parse(text)
+    """The checks of one row over the text of one record."""
+    return evaluate_record(row, parse(text))
+
+
+def evaluate_record(row, record):
+    """The checks of one row over one parsed record. A record with no samples at all fails every check it can: no guess."""
     if row not in CHECKS:
         raise ValueError("unknown row " + row)
     if not record["samples"]:
         return [not_made("recordComplete", "the guest record holds no status sample")]
-    return CHECKS[row](record)
+    cases = CHECKS[row](record)
+    if [item["name"] for item in cases] == ["recordComplete"]:
+        return cases  # the record cannot be judged at all
+    return cases + whole_run_checks(row, record)
 
 
 def render(checks):
@@ -375,10 +415,11 @@ def main(argv):
         except OSError as error:
             print(f"recordReadable: FAIL cannot be made: {error.strerror}")
             return 1
-        if parse(text)["meta"].get("run-id") != argv[3]:
+        record = parse(text)
+        if record["meta"].get("run-id") != argv[3]:
             print("recordOfThisRun: FAIL cannot be made: the guest record does not carry the identifier of this run")
             return 1
-        checks = evaluate(argv[1], text)
+        checks = evaluate_record(argv[1], record)
         print("\n".join(render(checks)))
         return 0 if checks and all(item["met"] for item in checks) else 1
     sys.stderr.write("usage: scenarios.py check ROW RECORD RUN-ID | list | plan ROW\n")

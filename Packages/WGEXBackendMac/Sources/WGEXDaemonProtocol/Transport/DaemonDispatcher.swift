@@ -107,23 +107,10 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         } catch {
             reply = .error(.malformedMessage)
         }
-        do {
-            let encoded = try WireCodec.encode(reply)
-            guard encoded.count <= Self.maximumPayloadSize else {
-                return Self.errorBytes(.messageTooLarge(encoded.count))
-            }
-            return encoded
-        } catch {
-            return Self.errorBytes(.malformedMessage)
-        }
+        return Self.replyBytes(reply)
     }
 
     deinit { heartbeatTask?.cancel(); publications.continuation.finish(); publicationTask?.cancel() }
-
-    private static func errorBytes(_ error: DaemonError) -> Data {
-        // A small, fixed enum is always encodable; never include arbitrary error descriptions.
-        (try? WireCodec.encode(Reply.error(error))) ?? Data()
-    }
 
     private func consumeToken(_ id: UUID) throws -> Connection {
         guard var connection = connections[id] else { throw DaemonError.disconnected }
@@ -248,8 +235,13 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         if case let .deny(reason) = decision {
             throw DaemonError.notAuthorised(reason)
         }
-        return await DaemonRequestContext(
-            peer: connection.peer, visibleProfileIDs: service.profileIDs(ownedBy: connection.peer.uid), clientBuild: build,
+        // The reads a client polls name no profile list, so none is collected for them.
+        let visible: Set<UUID> = switch envelope.body {
+        case .status, .statusTelemetry, .protectionReasons, .statistics: []
+        default: await service.profileIDs(ownedBy: connection.peer.uid)
+        }
+        return DaemonRequestContext(
+            peer: connection.peer, visibleProfileIDs: visible, clientBuild: build,
             expectedGeneration: envelope.expectedGeneration,
         )
     }
@@ -277,7 +269,8 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         if case let .logs(lines) = reply {
             return .logs(lines.filter { line in line.profileID.map { visible.contains($0) } ?? true })
         }
-        if case let .status(status) = reply {
+        // With a measurement closure this snapshot is replaced, so only the measured one is qualified (`statusReply`).
+        if case let .status(status) = reply, measureStatus == nil {
             return await .status(service.qualifyStatus(status, profileID: service.activeProfileID()).status)
         }
         return reply
@@ -285,6 +278,32 @@ public actor DaemonDispatcher: XPCDaemonTransport {
 }
 
 private extension DaemonDispatcher {
+    static func replyBytes(_ original: Reply) -> Data {
+        var reply = original
+        // The current sample always answers; the startup record gives way rather than push the reply past the cap.
+        if case var .statusTelemetry(telemetry) = reply, telemetry.startup != nil {
+            if let encoded = try? WireCodec.encode(reply), encoded.count <= maximumPayloadSize {
+                return encoded
+            }
+            telemetry.startup = nil
+            reply = .statusTelemetry(telemetry)
+        }
+        do {
+            let encoded = try WireCodec.encode(reply)
+            guard encoded.count <= maximumPayloadSize else {
+                return errorBytes(.messageTooLarge(encoded.count))
+            }
+            return encoded
+        } catch {
+            return errorBytes(.malformedMessage)
+        }
+    }
+
+    static func errorBytes(_ error: DaemonError) -> Data {
+        // A small, fixed enum is always encodable; never include arbitrary error descriptions.
+        (try? WireCodec.encode(Reply.error(error))) ?? Data()
+    }
+
     /// M04-T37: the envelope's trial conditions (``Envelope/unlessCutoverArmed``, ``Envelope/onlyCutoverTrial``) for the
     /// service.
     static func attachTrialConditions(of envelope: Envelope, to context: inout DaemonRequestContext) {

@@ -23,7 +23,8 @@
 
         /// The same for any saved tunnel: the General page's line.
         var savedRuleNeedsAppAtLogin: Bool {
-            profiles.contains(where: ruleNeedsAppAtLogin)
+            // Read once: `opensAtLogin` scans every tunnel.
+            !opensAtLogin && profiles.contains { $0.onDemand.requiresSSID }
         }
 
         /// Turns the login item on or off. The choice is kept only once the login item changed; a failure says so and leaves
@@ -33,7 +34,7 @@
             await perform {
                 try await self.operations.setOpenAtLogin(enabled)
                 self.preferences.openAtLogin = enabled
-                await self.savePreferences()
+                await self.savePreferencesNow()
             }
         }
 

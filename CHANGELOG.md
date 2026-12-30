@@ -3,7 +3,8 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and versions are calendar versions (`YYYY.M.N`).
+and versions are calendar versions (`YYYY.MM.N`: a two-digit month, then a counter
+without leading zeros), as the [release steps](docs/release.md#per-release) describe.
 
 ## [Unreleased]
 
@@ -29,6 +30,11 @@ and versions are calendar versions (`YYYY.M.N`).
 - Command line: `wgex signin status|extend|end` checks, extends once and closes the sign-in window. Every exit code the tool can return, with its error name, is now in `docs/command-line.md` and in the usage text, and a test fails if one goes missing.
 - Import and export: a UTF-16 `.conf` file with a byte-order mark is read like UTF-8, and a file in any other encoding is refused with "This file is not UTF-8 text". Export All still writes a ZIP that WGEX can import again.
 
+### Changed
+
+- Mac: the setup step for secure install no longer says that no other app can change WGEX afterwards. It says that this is made harder, and names the two ways that remain.
+- iPhone and iPad: **Connect now** and **Try Again** ask before they turn off another running tunnel, and **Add and Activate** asks again if a different tunnel is running by the time you agree.
+
 ### Security
 
 - Mac: no connection outlives the rule that allowed it. When a sign-in window closes, a rule is withdrawn or the service is updated, the connections it had let out are ended, also those an older service's rules left behind.
@@ -37,10 +43,50 @@ and versions are calendar versions (`YYYY.M.N`).
 - Mac: starting a tunnel whose kill switch is on, or switching between two tunnels, loads the blocking rules before anything else.
 - Mac: excluded host names are looked up through the tunnel's own DNS, so the network you are on cannot choose what leaves the tunnel. A tunnel without a DNS server still asks the local network, and the page says so.
 - Mac: "kill switch: on" is said only when the packet filter was measured to enforce it. Another program's rule ahead of WGEX's, and a packet filter that is off, are named as the reason that protection is unknown. Neither keeps a tunnel from being deactivated.
+- Mac: an excluded host name can no longer resolve to one of the tunnel's own server addresses, or to an IPv4 link-local address, and so take that address out of the tunnel.
+- Mac: with System DNS, a local network DNS server that only the tunnel's configuration lists is no longer added to the rules for name lookups.
+- Mac: a `wgex` request that waited in the queue can no longer be approved after the command has given up, because the two minutes now include the wait.
 
 ### Fixed
 
+- Mac: an `MTU` above 1420 in a configuration is used on a network whose frames are large enough for it. Without an `MTU` line it stays at 1420 or less.
+- Mac: the first-connection test no longer fails a quiet tunnel that carries only IPv6. It sends its one-byte datagram into a range of that tunnel.
+- iPhone and iPad: a VPN configuration that you deleted or changed in Settings during a save is no longer created again or replaced when WGEX was ended before it had undone that save.
+- iPhone and iPad: if another tunnel came up while the tunnel list or a tunnel page asked to turn one off, agreeing no longer turns off the new one; WGEX asks again with its name.
+- Mac: preferences that cannot be read at launch are no longer overwritten with the defaults shown meanwhile. Nothing is saved until they can be read again, and a damaged preferences file is kept as `mac-preferences.json.unreadable`.
 - Exported key files (single tunnel and archive) no longer keep access-control entries inherited from the folder they are saved in, so their 0600 mode means owner-only.
+- Mac: opening a `.conf` file while WGEX was starting could review it before the saved tunnels were read, so no warning came and it was added beside a tunnel of the same name. Adding now waits for the saved tunnels, and an open review follows every change to them.
+- Mac: the status no longer says system lookups use the tunnel while a resolver for some domains points at another network connection.
+- Mac: a tunnel is no longer still called healthy after the answer behind that has expired.
+- Mac: a server that has just been added or replaced is no longer reported lost because of packets sent to the old one.
+- Mac: the first-connection test no longer passes a tunnel that carries all traffic when its DNS server gives no usable address and no web request got through. With split DNS, such an answer does not fail the test.
+- Mac: the first-connection test no longer fails a working tunnel because the web reply arrived in pieces, tests only tunnels that came in through setup, shows only the tested tunnel's handshake, and **Cancel Test** also counts during its last check.
+- Mac: a start or stop that takes long, for example because of hooks, no longer makes the app give up and drop its connection to the service.
+- Mac: `wgex down` sends the stop at once, without first reading the status, which could fail.
+- Mac: the app asks the service for live updates again after being refused them, and an older connection attempt that fails no longer closes a newer connection.
+- Mac: a late or failed step no longer disturbs what came after it: a slow stop leaves the next tunnel's server addresses alone, and **More Time** is not cut short by the first deadline of the sign-in window.
+- Mac: an on-demand change whose clean-up failed is no longer reported as done, and on-demand no longer keeps trying to connect while WGEX is being updated or removed.
+- Mac: a settings change no longer overwrites a newer value, such as Lockdown being on, and a startup choice is saved to the tunnel it was made for.
+- Mac: saving a tunnel in the editor is refused if the tunnel was changed meanwhile by another copy of WGEX, instead of writing over that change.
+- Mac: removing WGEX's data is no longer undone by the app creating its command line request folder again.
+- Mac: a failed read of the service's saved data is reported as an error, not taken as fewer files, and data written by a newer version is reported as such and left alone.
+- Mac: hook time limits no longer move when the clock is corrected.
+- Command line: `wgex signin status` and `extend` exit with 12, and `end` no longer says none was open, when it is not known whether a sign-in window is open.
+- Command line: `wgex list` shows on-demand as unknown, not off, when the service cannot say.
+- iPhone and iPad: a tunnel stopped or removed outside WGEX, or restarted, no longer keeps an old status, counters or exclusions.
+- iPhone and iPad: the reason for a failed start is no longer lost, and a slow server name lookup no longer uses up the time for a server written as an IP address.
+- iPhone and iPad: a change being saved to the system's VPN settings no longer undoes a newer selection, edit or deletion, including one made in the Settings app.
+- iPhone and iPad: a working split tunnel is no longer reported as failed by the first-connection test.
+- iPhone and iPad: a scan result that arrives after you leave the scan page no longer replaces your current import, and files queued behind a refused one are imported next.
+- iPhone and iPad: **Save** in **Edit as Text** now says what is wrong with the Wi-Fi network list instead of seeming to do nothing.
+- Mac: **Hide Keys** no longer brings back the old key over one you have just typed in **Edit as Text**.
+- Mac: in the tunnel editor, an address you typed in Allowed IPs is no longer removed by a later DNS change, and a bad search domain marks the Search Domains field.
+- Mac: importing a tunnel now shows its DNS search domains before you add it, and warns when its DNS lines name no server.
+- Import and export: an export with comments that had to be cleaned no longer fails its own check, **Save** is blocked before a tunnel grows too long to import again, and an exclusion that repeats the server's name with a final dot is caught.
+- Mac: setup no longer forgets earlier imports when you import another tunnel after reopening the app.
+- Mac: a saved tunnel that cannot be read is no longer treated as missing, and one from an older version that would grow too large when updated is kept as it is, also on iPhone and iPad.
+- Mac: the diagnostics export stays within what the service can send, shows **Done** to VoiceOver after saving, and no longer opens a save panel after you dismiss it.
+- Mac: the licence notices name the copyright holder of WireGuard Go, also in the iPhone and iPad app.
 
 ### Documentation
 

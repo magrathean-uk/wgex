@@ -48,13 +48,14 @@
                 migration.resetForSetup()
                 preferences.migration.setupStep = MacOnboardingStep.bringTunnels.storedName
             }
+            restoreSavedRun()
             moveSetup(to: .bringTunnels)
         }
 
         /// A migration step is shown, and the run remembers it.
         func moveSetup(to step: MacOnboardingStep) {
             // Arriving at "Turn off WireGuard" never shows an earlier look: Continue waits for the new one.
-            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() }
+            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() } else { migration.abandonTurnOffCheck() }
             onboardingStep = step
             persistSetupProgress()
         }
@@ -71,6 +72,7 @@
 
         /// A tunnel the import saved during the run.
         func recordMigrationImport(id: UUID, name: String) {
+            restoreSavedRun()
             migration.recordImported(id: id, name: name)
             persistSetupProgress()
         }
@@ -79,6 +81,16 @@
         func setKillSwitchChoice(_ on: Bool) {
             migration.killSwitchChoice = on
             persistSetupProgress()
+        }
+
+        /// An open run's saved imports and choice, brought back into memory before anything is written over them: after a
+        /// relaunch a tunnel can be imported before setup is resumed.
+        private func restoreSavedRun() {
+            guard migrationRunActive, migration.importedIDs.isEmpty else { return }
+            migration.restore(
+                ids: preferences.migration.setupImportedIDs, names: preferences.migration.setupImportedNames,
+                killSwitch: preferences.migration.setupKillSwitchChoice,
+            )
         }
 
         private func closeMigrationRun() {
@@ -145,12 +157,7 @@
                 forgetMigratedTunnels(Set(preferences.migration.setupImportedIDs).subtracting(present))
             }
             guard migrationSetupUnfinished, let step = MacOnboardingStep(storedName: preferences.migration.setupStep) else { return false }
-            if migration.importedIDs.isEmpty {
-                migration.restore(
-                    ids: preferences.migration.setupImportedIDs, names: preferences.migration.setupImportedNames,
-                    killSwitch: preferences.migration.setupKillSwitchChoice,
-                )
-            }
+            restoreSavedRun()
             // The protection step is only reached through a clear look at WireGuard, and a look is never reused: a resumed
             // run lands on "Turn off WireGuard" and scans again. Without WireGuard on this Mac it lands on the import step, whose
             // Continue looks again.
@@ -167,6 +174,7 @@
         func finishSetupLater() {
             showsOnboarding = false
             migration.confirmingContinueAnyway = false
+            migration.abandonTurnOffCheck()
             if migrationRunActive, !migrationSetupUnfinished {
                 closeMigrationRun()
                 migration.resetForSetup()
@@ -398,7 +406,9 @@
 
         /// The rows of the test as they stand now; nil while no test runs.
         var firstConnectRows: [FirstConnectProgress.Row]? {
-            migration.firstConnect?.rows(lastHandshake: status.health.lastHandshake)
+            guard let run = migration.firstConnect else { return nil }
+            // Another tunnel's handshake says nothing about the one under test.
+            return run.rows(lastHandshake: activeProfileID == run.profileID ? status.health.lastHandshake : nil)
         }
 
         // MARK: The old setup

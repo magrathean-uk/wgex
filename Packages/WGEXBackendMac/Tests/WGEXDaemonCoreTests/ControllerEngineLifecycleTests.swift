@@ -43,6 +43,23 @@ private struct ControllerEngineLifecycleTests {
     }
 
     @Test
+    func `the fixture's host engine is the one it handed out, and none when another engine was injected`() async throws {
+        let ports = HostPorts(trace: HostTrace())
+        let configuration = EngineConfiguration(tun: .createUTun(mtu: 1280))
+        let made = try await ports.create(configuration: configuration, generation: .initial)
+        let first = try #require(await ports.engine)
+        #expect(made.engine as? HostEngine === first)
+        let own = ports.trace.makeEngine() // Not the initialiser: see `makeEngine`.
+        await ports.useEngine(own)
+        let injected = try await ports.create(configuration: configuration, generation: .initial)
+        #expect(await ports.engine === own)
+        #expect(injected.engine as? HostEngine === own)
+        try await ports.useEngine(FakeEngine(configuration: configuration))
+        _ = try await ports.create(configuration: configuration, generation: .initial)
+        #expect(await ports.engine == nil)
+    }
+
+    @Test
     func `the fake engine lifecycle stream reaches the controller`() async throws {
         let harness = try ControllerHarness(); try await harness.install()
         let engine = try FakeEngine(configuration: EngineConfiguration(tun: .createUTun(mtu: 1280)))

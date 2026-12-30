@@ -120,8 +120,15 @@ root per guest and per class, never the daily Mac's own build, and no hosted job
 **signed test** and **Release** (which must carry no Lab code: `just check-release-link`). `Tools/lab/gate-ledger.py` records, for one class
 and guest OS, the candidate, OS and Xcode/Swift versions, every step's exit (kept when non-zero), omissions with reasons, digests of the
 installed app, helper and CLI before and after, and the hosted tests actually executed (names and counts; a build-for-testing log executed
-none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and run
-`gate-ledger.py verify --qualification --initial FIRST --require-tests NAME`; changed binaries, stale logs, omissions and a missing step fail.
+none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and verify that second ledger
+against the first:
+
+```sh
+python3 -I -B Tools/lab/gate-ledger.py verify --ledger SECOND --qualification --initial FIRST --require-tests NAME
+```
+
+Changed binaries, stale logs, omissions and a missing step fail.
+
 Before any matrix row is credited, `python3 -I Tools/lab/sitting/checks.py protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
 `Tools/lab/corpus/corpus.py` and the corpus client.
 
@@ -139,7 +146,8 @@ pre-commit run --all-files
 The repository also ships opt-in hooks in [`.githooks/`](.githooks):
 `pre-commit` (calls the global `pre-commit` hook first, then the
 pre-commit framework on staged files) and `pre-push` (runs `just check`; it refuses first when a pushed commit is not the
-one checked out or when the checkout has uncommitted or new files, because the gate would then test something else).
+one checked out or when the checkout has uncommitted or new files, because the gate would then test something else, and
+when a variable such as `JUST_DRY_RUN` is set, because `just` could then exit with 0 without running the gate).
 They are not enabled automatically. To enable them for this clone only:
 
 ```sh
@@ -203,10 +211,13 @@ APP_VERSION/APP_BUILD values passed to the Go linker. Toolchain.lock minimum ver
 edits do not invalidate engine sources; preflight enforces the floors before reuse.
 Provenance and build logs record the found tool versions. Unrelated Base.xcconfig
 settings also leave the digest unchanged. It reuses a complete archive only when provenance and
-archive checksums match. The source digest is embedded in the existing
+archive checksums match and every slice holds the current headers and module map.
+The source digest is embedded in the existing
 `wgex_build_info().script_sha` field and recorded as `source_sha256` in provenance.
 `just engine --force` rebuilds; `just engine macos` writes a separate archive
-under the build root and leaves the production five-slice archive untouched.
+under the build root and leaves the production five-slice archive untouched. It
+takes the same lock as a full build, because a clean build of either kind empties
+the same Go cache.
 
 One engine build runs per tree at a time. `just engine` and `just engine-test`
 take an exclusive kernel lock (`flock`) on `Packages/WGEXEngine/.Binary.build.lock`

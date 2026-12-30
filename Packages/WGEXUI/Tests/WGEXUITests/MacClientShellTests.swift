@@ -44,44 +44,63 @@
 
         @Test(arguments: [false, true])
         func `update is user initiated and failures restore the real connection without retrying`(_ afterProgress: Bool) async throws {
-            let grants = Mutex(0)
-            let transport = ShellTransport()
-            let daemon = MacDaemonComposition(
-                transport: transport,
-                clientVersion: "1",
-                clientBuild: 11,
-                secretStore: InMemorySecretStore(),
-                systemOperationsPermitted: true,
-                authorizeSecureInstall: {
-                    grants.withLock { $0 += 1 }
-                    guard afterProgress else { throw TunnelError.cancelled }
-                    return Data([1])
-                },
-            )
-            let model = shell(client: daemon.client, profiles: [TunnelProfile(name: "Fixture")])
-            MacDaemonBridge.configure(daemon, shell: model)
-            let sawProgress = Mutex(false)
-            await transport.rejectPreparation {
-                let finishing = await model.updateHandoff == .finishing
-                sawProgress.withLock { $0 = finishing }
+            weak var released: MacShellModel?
+            do {
+                let grants = Mutex(0)
+                let transport = ShellTransport()
+                let daemon = MacDaemonComposition(
+                    transport: transport,
+                    clientVersion: "1",
+                    clientBuild: 11,
+                    secretStore: InMemorySecretStore(),
+                    systemOperationsPermitted: true,
+                    authorizeSecureInstall: {
+                        grants.withLock { $0 += 1 }
+                        guard afterProgress else { throw TunnelError.cancelled }
+                        return Data([1])
+                    },
+                )
+                let model = shell(client: daemon.client, profiles: [TunnelProfile(name: "Fixture")])
+                released = model
+                MacDaemonBridge.configure(daemon, shell: model)
+                let sawProgress = Mutex(false)
+                // Weak: the transport is held through the shell's own client, so a strong capture would keep all three alive.
+                await transport.rejectPreparation { [weak model] in
+                    guard let model else {
+                        Issue.record("The shell was gone before preparation")
+                        return
+                    }
+                    let finishing = await model.updateHandoff == .finishing
+                    sawProgress.withLock { $0 = finishing }
+                }
+                let observation = Task { await MacDaemonBridge.observeConnection(daemon.client, shell: model) }
+                _ = try await daemon.client.connect()
+                await until { model.updateAvailable }
+                #expect(grants.withLock { $0 } == 0)
+                await model.finishUpdate()
+                #expect(grants.withLock { $0 } == 1)
+                #expect(sawProgress.withLock { $0 } == afterProgress)
+                #expect(model.updateHandoff == .idle)
+                #expect(model.daemonConnection == .connected(daemonBuild: 10))
+                await daemon.client.disconnect()
+                _ = try await daemon.client.connect()
+                for _ in 0 ..< 100 {
+                    await Task.yield()
+                }
+                #expect(grants.withLock { $0 } == 1)
+                observation.cancel()
+                await observation.value
+                await daemon.client.disconnect()
+                await model.secureInstallTask?.value
             }
-            let observation = Task { await MacDaemonBridge.observeConnection(daemon.client, shell: model) }
-            _ = try await daemon.client.connect()
-            await until { model.updateAvailable }
-            #expect(grants.withLock { $0 } == 0)
-            await model.finishUpdate()
-            #expect(grants.withLock { $0 } == 1)
-            #expect(sawProgress.withLock { $0 } == afterProgress)
-            #expect(model.updateHandoff == .idle)
-            #expect(model.daemonConnection == .connected(daemonBuild: 10))
-            await daemon.client.disconnect()
-            _ = try await daemon.client.connect()
-            for _ in 0 ..< 100 {
+            await expectRelease(of: { released })
+        }
+
+        private func expectRelease(of shell: () -> MacShellModel?) async {
+            for _ in 0 ..< 1000 where shell() != nil {
                 await Task.yield()
             }
-            #expect(grants.withLock { $0 } == 1)
-            observation.cancel()
-            await daemon.client.disconnect()
+            #expect(shell() == nil)
         }
 
         @Test

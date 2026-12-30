@@ -13,6 +13,11 @@
         private let loadProfiles: () async throws -> [TunnelProfile]
         private let keepsLoginItem: () async -> Bool
 
+        /// True while a save of the tunnel changes startup: the caller's profile then holds the options to go back to, and the
+        /// stored document is the one that save wrote and will undo itself.
+        // swiftformat:disable:next redundantInternal
+        @TaskLocal internal nonisolated static var isSavingTunnel = false
+
         /// Injects daemon, login-item and storage operations.
         public init(
             saveDaemon: @escaping (TunnelProfile, MacStartupOption) async throws -> Void,
@@ -27,21 +32,27 @@
 
         /// Commits an exclusive startup choice, restoring the previous choice if a later step fails.
         public func save(_ profile: TunnelProfile, option: MacStartupOption) async throws {
-            // What a failure goes back to. Inside a save of the tunnel this is the document that save wrote, and the save undoes it.
-            let stored = try await loadProfiles().first { $0.id == profile.id } ?? profile
-            var updated = profile
+            // One list answers both what is stored now and which other tunnels connect at login.
+            let profiles = try await loadProfiles()
+            // The option goes onto the stored document: a caller's cached copy may be older, and must not undo what is newer.
+            // A failure puts it back.
+            let stored = profiles.first { $0.id == profile.id } ?? profile
+            var updated = stored
             updated.macOptions = option.profileOptions
             // The person's own "Open WGEX at login" choice keeps the item whatever the tunnels say.
             let keeps = await keepsLoginItem()
-            let others = try await loadProfiles().contains { $0.id != profile.id && $0.macOptions.autoConnectAtLogin }
-            let otherLogin = keeps || others
+            let otherLogin = keeps || profiles.contains { $0.id != profile.id && $0.macOptions.autoConnectAtLogin }
             do {
                 try await saveDaemon(updated, option)
                 try await applyLoginItem(otherLogin || option == .login)
                 try await saveDocument(updated)
             } catch {
-                let previous = MacStartupOption(options: profile.macOptions)
-                try? await saveDaemon(profile, previous)
+                var restored = stored
+                if Self.isSavingTunnel {
+                    restored.macOptions = profile.macOptions
+                }
+                let previous = MacStartupOption(options: restored.macOptions)
+                try? await saveDaemon(restored, previous)
                 try? await applyLoginItem(otherLogin || previous == .login)
                 try? await saveDocument(stored)
                 throw error

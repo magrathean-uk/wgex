@@ -92,6 +92,9 @@ func (*Endpoint) SrcIP() netip.Addr { return netip.Addr{} }
 type Receiver struct {
 	ch            chan *Packet
 	done          chan struct{}
+	// cut is closed while Swap closes one transport, so that a reader waiting
+	// for room in the queue can be joined. Swap then installs a new channel.
+	cut           atomic.Pointer[chan struct{}]
 	pool          *sync.Pool
 	endpointMu    sync.Mutex
 	endpoints     map[netip.AddrPort]*Endpoint
@@ -100,7 +103,14 @@ type Receiver struct {
 }
 
 func newReceiver(pool *sync.Pool) *Receiver {
-	return &Receiver{ch: make(chan *Packet, receiveQueue), done: make(chan struct{}), pool: pool, endpoints: make(map[netip.AddrPort]*Endpoint)}
+	r := &Receiver{ch: make(chan *Packet, receiveQueue), done: make(chan struct{}), pool: pool, endpoints: make(map[netip.AddrPort]*Endpoint)}
+	r.renewCut()
+	return r
+}
+
+func (r *Receiver) renewCut() {
+	c := make(chan struct{})
+	r.cut.Store(&c)
 }
 
 // Get returns an empty packet to fill.
@@ -110,9 +120,14 @@ func (r *Receiver) Get() *Packet { return r.pool.Get().(*Packet) }
 func (r *Receiver) Put(p *Packet) { r.pool.Put(p) }
 
 // Deliver hands p to wireguard-go. It blocks while the queue is full and
-// returns false, recycling p, once the generation has closed.
+// returns false, recycling p, once the generation has closed or while Swap is
+// closing the transport.
 func (r *Receiver) Deliver(p *Packet) bool {
+	cut := *r.cut.Load()
 	select {
+	case <-cut:
+		r.pool.Put(p)
+		return false
 	case <-r.done:
 		r.pool.Put(p)
 		return false
@@ -121,6 +136,9 @@ func (r *Receiver) Deliver(p *Packet) bool {
 	select {
 	case r.ch <- p:
 		return true
+	case <-cut:
+		r.pool.Put(p)
+		return false
 	case <-r.done:
 		r.pool.Put(p)
 		return false
@@ -263,9 +281,10 @@ func (b *SwitchBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 // interface answering EPERM, EHOSTUNREACH or ENETUNREACH), so it records
 // outbound intent.
 type SendStats struct {
-	Attempts   uint64 // datagrams handed to the inner transport
-	Failures   uint64 // of those, how many returned an error
-	FailStreak uint64 // consecutive failures ending now; 0 after any success
+	Attempts   uint64    // datagrams handed to the inner transport
+	Failures   uint64    // of those, how many returned an error
+	FailStreak uint64    // consecutive failures ending now; 0 after any success
+	Last       time.Time // when the latest datagram was handed over
 }
 
 // maxSendStats bounds the per-endpoint table against roaming peers.
@@ -349,7 +368,9 @@ func (b *SwitchBind) SendStatsFor(ep netip.AddrPort) SendStats {
 	b.statsMu.Lock()
 	defer b.statsMu.Unlock()
 	if s := b.stats[ep]; s != nil {
-		return s.SendStats
+		stats := s.SendStats
+		stats.Last = s.last
+		return stats
 	}
 	return SendStats{}
 }
@@ -390,7 +411,9 @@ func (b *SwitchBind) Swap(next Inner) error {
 		b.inner = next
 		return nil
 	}
+	close(*b.recv.cut.Load())
 	_ = prev.Close()
+	b.recv.renewCut()
 	if _, err := next.Open(b.port, b.recv); err != nil {
 		if _, rerr := prev.Open(b.port, b.recv); rerr != nil {
 			return errors.Join(err, rerr)

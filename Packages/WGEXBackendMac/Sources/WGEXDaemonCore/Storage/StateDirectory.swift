@@ -23,6 +23,11 @@ public final class StateDirectory: Sendable {
     private let observe: @Sendable (StateDirectoryWrite) throws -> Void
     /// Test-only fault seam: runs right after a rename published a file and before the directory sync.
     private let afterPublish: @Sendable (String) throws -> Void
+    /// Runs before a file is shortened, so a test can fail the clearing of the journal log.
+    private let beforeTruncate: @Sendable (String) throws -> Void
+    /// Runs each read of a directory entry; tests replace it to fail part of the way through a scan.
+    package typealias EntryReader = @Sendable (_ read: () -> UnsafeMutablePointer<dirent>?) -> UnsafeMutablePointer<dirent>?
+    private let nextEntry: EntryReader
 
     public convenience init(root: URL, ownerUID: uid_t = geteuid()) throws {
         try self.init(root: root, ownerUID: ownerUID, observingWrites: { _ in })
@@ -31,6 +36,8 @@ public final class StateDirectory: Sendable {
     package init(
         root: URL, ownerUID: uid_t = geteuid(), observingWrites: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
         afterPublish: @escaping @Sendable (String) throws -> Void = { _ in },
+        beforeTruncate: @escaping @Sendable (String) throws -> Void = { _ in },
+        nextEntry: @escaping EntryReader = { $0() },
     ) throws {
         let path = root.path
         let temporary = try Self.temporaryRoot().path
@@ -56,6 +63,8 @@ public final class StateDirectory: Sendable {
             close(parent); throw error
         }
         descriptor = parent; self.root = root; self.ownerUID = ownerUID; observe = observingWrites; self.afterPublish = afterPublish
+        self.beforeTruncate = beforeTruncate
+        self.nextEntry = nextEntry
     }
 
     /// Pure path policy; tests never open the host's production state directory.
@@ -79,8 +88,12 @@ public final class StateDirectory: Sendable {
         descriptor: Int32,
         observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
         afterPublish: @escaping @Sendable (String) throws -> Void,
+        beforeTruncate: @escaping @Sendable (String) throws -> Void,
+        nextEntry: @escaping EntryReader,
     ) {
         self.root = root; self.ownerUID = ownerUID; self.descriptor = descriptor; self.observe = observe; self.afterPublish = afterPublish
+        self.beforeTruncate = beforeTruncate
+        self.nextEntry = nextEntry
     }
 
     deinit { close(descriptor) }
@@ -100,16 +113,25 @@ public final class StateDirectory: Sendable {
             descriptor: child,
             observe: observe,
             afterPublish: afterPublish,
+            beforeTruncate: beforeTruncate,
+            nextEntry: nextEntry,
         )
     }
 
+    /// Every name in the directory, or an error: a scan that fails part of the way never passes for a shorter directory.
     public func filenames() throws -> [String] {
         let copy = openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard copy >= 0 else { throw DaemonFailure.stateSystem(errno) }
         guard let stream = fdopendir(copy) else { close(copy); throw DaemonFailure.stateSystem(errno) }
         defer { closedir(stream) }
         var names: [String] = []
-        while let entry = readdir(stream) {
+        while true {
+            // `readdir` answers nil at the end and on a failure; only errno tells them apart.
+            errno = 0
+            guard let entry = nextEntry({ readdir(stream) }) else {
+                guard errno == 0 else { throw DaemonFailure.stateSystem(errno) }
+                break
+            }
             let name = withUnsafePointer(to: &entry.pointee.d_name) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
             }
@@ -206,6 +228,7 @@ public final class StateDirectory: Sendable {
 
     /// Repairs only an incomplete final transaction or clears a log after its checkpoint is durable.
     package func truncate(_ name: String, to size: Int, durable: Bool) throws {
+        try beforeTruncate(name)
         try Self.validate(name)
         guard size >= 0 else { throw DaemonFailure.stateInvalidDocument }
         let file = openat(descriptor, name, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)

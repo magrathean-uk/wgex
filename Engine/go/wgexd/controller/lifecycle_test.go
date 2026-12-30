@@ -31,6 +31,8 @@ type lifecycleFake struct {
 	routes   ports.RouteIntent
 	resolver ports.ResolverIntent
 	engine   ports.TunnelInfo
+	// resolverErr is returned with resolver by its Observe.
+	resolverErr error
 }
 
 func (f *lifecycleFake) call(s string) error {
@@ -86,7 +88,7 @@ func (f fakeResolver) Apply(_ context.Context, v ports.ResolverIntent) error {
 	return f.call("resolver:apply")
 }
 func (f fakeResolver) Observe(context.Context, ports.Resource) (ports.ResolverIntent, error) {
-	return f.resolver, f.call("resolver:observe")
+	return f.resolver, errors.Join(f.resolverErr, f.call("resolver:observe"))
 }
 func (f fakeResolver) Remove(context.Context, ports.Resource) error                  { return f.call("resolver:remove") }
 func (f fakeResolver) ResolveUnderlay(context.Context, string) ([]netip.Addr, error) { panic("unused") }
@@ -263,8 +265,8 @@ func TestLifecycleReadbackMismatch(t *testing.T) {
 	if !errors.Is(c.Start(context.Background(), q), ErrVerification) {
 		t.Fatal("expected verification error")
 	}
-	if reflect.DeepEqual(calls(f), []string{}) {
-		t.Fatal("no effects")
+	if !containsOrder(calls(f), []string{"routes:observe"}) {
+		t.Fatal("routes not read back", calls(f))
 	}
 }
 
@@ -403,5 +405,64 @@ func TestLifecycleAcceptsImpliedRootDomain(t *testing.T) {
 	}
 	if b := (ports.ResolverIntent{Domains: []string{"example.test"}}); sameResolver(a, b) {
 		t.Fatal("missing default route accepted")
+	}
+}
+
+// linkResolver can remove DNS only while the engine's link exists.
+type linkResolver struct {
+	fakeResolver
+	link *linkEngine
+}
+
+func (r linkResolver) Remove(ctx context.Context, res ports.Resource) error {
+	if r.link.gone {
+		return errors.New("link not owned")
+	}
+	return r.fakeResolver.Remove(ctx, res)
+}
+
+type linkEngine struct {
+	*lifecycleFake
+	gone bool
+}
+
+func (e *linkEngine) Stop(ctx context.Context, r ports.Resource) error {
+	err := e.lifecycleFake.Stop(ctx, r)
+	e.gone = err == nil
+	return err
+}
+
+func TestStopRetryAfterDNSWasRemoved(t *testing.T) {
+	for _, step := range []string{"journal:removeFilter", "resolver:remove"} {
+		t.Run(step, func(t *testing.T) {
+			c, l, f, q := fixtureLifecycle(t)
+			defer l.Close()
+			engine := &linkEngine{lifecycleFake: f}
+			c.ports.Engine = engine
+			c.ports.Resolver = linkResolver{fakeResolver{f}, engine}
+			if err := c.Start(context.Background(), q); err != nil {
+				t.Fatal(err)
+			}
+			f.fail = step
+			if step == "resolver:remove" {
+				c.ports.Engine = f // the link survives, so the retry can prove ownership
+			}
+			if err := c.Stop(context.Background()); err == nil || containsOrder(calls(f), []string{"filter:remove"}) {
+				t.Fatal("hold not kept", err, calls(f))
+			}
+			f.fail = ""
+			before := len(calls(f))
+			if err := c.Stop(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			again := containsOrder(calls(f)[before:], []string{"resolver:remove"})
+			if again != (step == "resolver:remove") {
+				t.Fatal("DNS removal on retry", again, calls(f)[before:])
+			}
+			engine.gone = false
+			if err := c.Start(context.Background(), q); err != nil {
+				t.Fatal("later start refused", err)
+			}
+		})
 	}
 }

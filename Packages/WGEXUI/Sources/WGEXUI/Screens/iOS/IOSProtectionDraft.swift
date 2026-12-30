@@ -10,6 +10,8 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     private let saved: ProtectionPolicy
     /// The tunnel the policy would be saved on, to judge the draft as the save will.
     private let base: TunnelProfile
+    /// The errors the saved policy already has; the tunnel is checked for them once.
+    private let savedErrors: Set<ConfigDiagnostic.Code>
     public private(set) var policy: ProtectionPolicy
     /// The domains field as typed: a trailing comma or space survives until the person finishes.
     public var splitText: String {
@@ -19,6 +21,7 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     public init(profile: TunnelProfile) {
         profileID = profile.id; profileName = profile.name; base = profile
         saved = profile.protection; policy = profile.protection
+        savedErrors = Self.errors(of: profile)
         if case let .split(domains) = profile.protection.dnsPolicy {
             splitText = domains.joined(separator: ", ")
         } else {
@@ -31,15 +34,24 @@ public struct IOSProtectionDraft: Equatable, Sendable {
         policy
     }
 
+    /// What the page saves over `stored`. It offers no kill switch, so an edited draft never writes back the one it opened
+    /// with: the app may have turned it on since.
+    public func committed(over stored: ProtectionPolicy?) -> ProtectionPolicy {
+        var result = committed
+        if let stored { result.killSwitch = stored.killSwitch }
+        return result
+    }
+
     /// False while the policy would be refused at save, as an install refuses it (Split DNS with no domains, an invalid
     /// domain): the Save control is disabled for it. Only errors the saved policy does not already have count.
     public var isValid: Bool {
-        func errors(_ policy: ProtectionPolicy) -> Set<ConfigDiagnostic.Code> {
-            var profile = base
-            profile.protection = policy
-            return Set(profile.validate().filter { $0.severity == .error }.map(\.code))
-        }
-        return errors(policy).isSubset(of: errors(saved))
+        var profile = base
+        profile.protection = policy
+        return Self.errors(of: profile).isSubset(of: savedErrors)
+    }
+
+    private static func errors(of profile: TunnelProfile) -> Set<ConfigDiagnostic.Code> {
+        Set(profile.validate().filter { $0.severity == .error }.map(\.code))
     }
 
     /// What the Split DNS domains still need before the policy can be saved: at least one, or a valid name for the entry it
@@ -47,11 +59,7 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     public var splitProblem: String? {
         guard case let .split(domains) = policy.dnsPolicy, !isValid else { return nil }
         guard !domains.isEmpty else { return PlatformStrings.splitDomainsNeeded }
-        let wrong = domains.first { domain in
-            var alone = self
-            alone.policy.dnsPolicy = .split([domain])
-            return !alone.isValid
-        }
+        let wrong = domains.first { !TunnelProfile.splitDomainErrors($0).isSubset(of: savedErrors) }
         return wrong.map(PlatformStrings.splitDomainInvalid)
     }
 

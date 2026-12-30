@@ -63,9 +63,9 @@ lab_init() {
   [[ "$LAB_DEADLINE" =~ ^[1-9][0-9]*$ && "$LAB_DEADLINE" -le 900 ]] || lab_die 'SSH deadline must be 1..900 seconds'
   lab_harness
 }
-# Scaled harness bounds for host-side and SSH steps (M1-10i): base x WGEX_LAB_HARNESS_SCALE (1..8, default 4).
-# Keepalive keeps its 5 s interval; the count scales, so an unanswered session is dropped after 5 x count seconds.
-lab_harness() {
+# Scaled harness bounds for host-side and SSH steps (M1-10i): base x WGEX_LAB_HARNESS_SCALE (1..8, default 4). The measurement
+# commands, which reach the guest through the agent and set up no SSH, call this alone.
+lab_bounds() {
   LAB_HARNESS_SCALE="${WGEX_LAB_HARNESS_SCALE:-$HARNESS_SCALE_DEFAULT}"
   [[ "$LAB_HARNESS_SCALE" =~ ^[1-8]$ ]] || lab_die 'WGEX_LAB_HARNESS_SCALE must be an integer 1..8'
   LAB_CONNECT_PROBE=$((HARNESS_CONNECT_PROBE * LAB_HARNESS_SCALE))
@@ -73,6 +73,11 @@ lab_harness() {
   LAB_WAIT_READY=$((HARNESS_WAIT_READY * LAB_HARNESS_SCALE))
   # shellcheck disable=SC2034 # consumed by Tools/lab/profile.sh
   LAB_PEER_SHELL=$((HARNESS_PEER_SHELL * LAB_HARNESS_SCALE))
+}
+# The bounds and the SSH options. Keepalive keeps its 5 s interval; the count scales, so an unanswered session is dropped after
+# 5 x count seconds.
+lab_harness() {
+  lab_bounds
   LAB_SSH=(-F /dev/null -o IdentityAgent=none -i "$LAB_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=$((HARNESS_SSH_CONNECT_TIMEOUT * LAB_HARNESS_SCALE)) -o ServerAliveInterval=5 -o ServerAliveCountMax=$((HARNESS_SSH_ALIVE_COUNT * LAB_HARNESS_SCALE)) -o NumberOfPasswordPrompts=0 -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UserKnownHostsFile="$LAB_KNOWN_HOSTS" -o StrictHostKeyChecking=yes)
 }
 lab_print() {
@@ -185,6 +190,14 @@ guest_is_lab() {
   lab_ssh_read 'set -eu; test "$(sysctl -n kern.hv_vmm_present)" = 1; m=/var/db/wgex-lab-host; test -f "$m"; test ! -L "$m"; test "$(stat -f "%u:%Lp" "$m")" = 0:644' </dev/null || lab_die 'guest hypervisor or root-owned 0644 marker check failed'
 }
 lab_name() { [[ "${1:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || lab_die 'invalid snapshot name'; }
+# Prints the full name of snapshot NAME, for taking, restoring and checking it alike.
+# Assign the output on its own (x="$(lab_snapshot NAME)"), so that a refusal stops the caller.
+lab_snapshot() {
+  local snapshot="$LAB_SNAPSHOT_PREFIX$1"
+  # A prefix shorter than the VM name (macos27-) could name the working VM itself.
+  [[ "$snapshot" != "$LAB_VM" ]] || lab_die 'snapshot name is the working VM'
+  printf '%s\n' "$snapshot"
+}
 lab_wait_stopped() {
   local n
   for ((n = 0; n < LAB_WAIT_STOPPED; n++)); do
@@ -278,6 +291,14 @@ lab_trust() {
   # `wgex-lab-guest=macosNN` (M03-T11): trusting one guest replaces only lines
   # with its tag or its exact key (an untagged line from before the tag) and
   # keeps every other line, so the macOS 26 and macOS 27 guests both verify.
+  # A dry run without fixture tools has no guest to ask: it prints the plan and
+  # neither looks a key up nor touches the file.
+  if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
+    lab_print "$LAB_WRAPPER" ip "$LAB_VM"
+    lab_print ssh-keyscan -t ed25519 -T 5 '<guest address>'
+    printf 'ssh-host-key-pinned: plan (macos%s in %s)\n' "$LAB_GUEST_MAJOR" "$LAB_KNOWN_HOSTS"
+    return
+  fi
   local addresses address subnet key fingerprint tag line current="" kept="" written fields
   addresses="$(lab_inventory ip "$LAB_VM")"
   address="${addresses%%$'\n'*}"

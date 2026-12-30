@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import os
-import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -202,6 +202,12 @@ class LiveStepGapTests(unittest.TestCase):
 
 
 class ReceiverHealthCauseTests(unittest.TestCase):
+    def setUp(self):
+        # The receiver's own clock stands still, so each gap is exactly what the test sets.
+        clock = patch.object(R, "time", SimpleNamespace(monotonic=lambda: 100.0, time=lambda: 1000.0))
+        clock.start()
+        self.addCleanup(clock.stop)
+
     def receiver(self):
         receiver = R.Receiver.__new__(R.Receiver)
         receiver.bindings = [(None, "192.168.64.1", 8088, "http")]
@@ -210,36 +216,43 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         receiver.selector = Mock()
         receiver.selector.select.return_value = []
         receiver.controls = set()
-        receiver.healthy, receiver.last_poll = True, time.monotonic()
+        receiver.healthy, receiver.last_poll = True, R.time.monotonic()
         return receiver
 
     def test_a_two_second_poll_gap_records_pollgap_with_its_size_and_time(self):
         receiver = self.receiver()
-        receiver.last_poll = time.monotonic() - 2.0
-        before = time.time()
+        receiver.last_poll = R.time.monotonic() - 2.0
         receiver.poll()
         record = receiver.record(9)
         self.assertEqual(record["healthCause"], "pollGap")
-        self.assertAlmostEqual(record["healthPollGapSeconds"], 2.0, delta=0.2)
-        self.assertGreaterEqual(record["healthPollGapAt"], before)
-        self.assertLessEqual(record["healthPollGapAt"], time.time())
+        self.assertEqual(record["healthPollGapSeconds"], 2.0)
+        self.assertEqual(record["healthPollGapAt"], 1000.0)
         self.assertTrue(all(item["healthy"] is False for item in record["receiverCoverage"]))
 
     def test_the_largest_gap_is_kept(self):
         receiver = self.receiver()
         for gap in (3.0, 2.0):
-            receiver.last_poll = time.monotonic() - gap
+            receiver.last_poll = R.time.monotonic() - gap
             receiver.poll()
-        self.assertAlmostEqual(receiver.record(9)["healthPollGapSeconds"], 3.0, delta=0.2)
+        self.assertEqual(receiver.record(9)["healthPollGapSeconds"], 3.0)
 
     def test_a_gap_at_or_under_the_rule_changes_nothing(self):
+        for gap in (1.0, 1.5):
+            with self.subTest(gap=gap):
+                receiver = self.receiver()
+                receiver.last_poll = R.time.monotonic() - gap
+                receiver.poll()
+                record = receiver.record(9)
+                self.assertTrue(receiver.healthy)
+                self.assertNotIn("healthCause", record)
+                self.assertTrue(all(item["healthy"] is True for item in record["receiverCoverage"]))
+
+    def test_a_gap_just_over_the_rule_records_pollgap(self):
         receiver = self.receiver()
-        receiver.last_poll = time.monotonic() - 1.0
+        receiver.last_poll = R.time.monotonic() - 1.5 - 2 ** -20
         receiver.poll()
-        record = receiver.record(9)
-        self.assertTrue(receiver.healthy)
-        self.assertNotIn("healthCause", record)
-        self.assertTrue(all(item["healthy"] is True for item in record["receiverCoverage"]))
+        self.assertFalse(receiver.healthy)
+        self.assertEqual(receiver.record(9)["healthCause"], "pollGap")
 
     def test_a_failed_end_control_records_endcontrol(self):
         receiver = self.receiver()
@@ -256,7 +269,7 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         receiver.healthy = False
 
         def control(label):
-            receiver.last_poll = time.monotonic() - 2.0
+            receiver.last_poll = R.time.monotonic() - 2.0
             receiver.poll()
             return False
         with patch.object(receiver, "control", side_effect=control):
@@ -264,6 +277,19 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         record = receiver.record(9)
         self.assertEqual(record["healthCause"], "startControl")
         self.assertNotIn("healthPollGapSeconds", record)
+
+    def test_a_successful_end_control_keeps_the_gap_it_ran_into(self):
+        receiver = self.receiver()
+
+        def control(label):
+            receiver.last_poll = R.time.monotonic() - 2.0
+            receiver.poll()
+            return True
+        with patch.object(receiver, "control", side_effect=control):
+            receiver.finish()
+        record = receiver.record(9)
+        self.assertEqual(record["healthCause"], "pollGap")
+        self.assertTrue(all(item["healthy"] is False for item in record["receiverCoverage"]))
 
     def test_a_healthy_receiver_has_no_cause_fields(self):
         receiver = self.receiver()
@@ -285,7 +311,7 @@ class ReceiverHealthCauseTests(unittest.TestCase):
     def test_a_receiver_unhealthy_from_a_poll_gap_keeps_pollgap_through_finish(self):
         # M1-57 fix pass 1 (N3): the run 9b F2 ambiguity; a poll-gap receiver must not read endControl.
         receiver = self.receiver()
-        receiver.last_poll = time.monotonic() - 2.0
+        receiver.last_poll = R.time.monotonic() - 2.0
         receiver.poll()
         self.assertFalse(receiver.healthy)
         with patch.object(receiver, "control", return_value=True) as control:
@@ -300,13 +326,13 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         receiver = self.receiver()
 
         def control(label):
-            receiver.last_poll = time.monotonic() - 3.0
+            receiver.last_poll = R.time.monotonic() - 3.0
             receiver.poll()
             return True
         with patch.object(receiver, "control", side_effect=control):
             self.assertTrue(receiver.begin())
         self.assertTrue(receiver.healthy)
-        receiver.last_poll = time.monotonic() - 2.0
+        receiver.last_poll = R.time.monotonic() - 2.0
         receiver.poll()
         record = receiver.record(9)
         self.assertEqual(record["healthCause"], "pollGap")

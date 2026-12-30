@@ -27,6 +27,11 @@ def module(name, filename):
 
 
 LIVE = module("recorded_live", "verdict-live.py")
+# Every Session makes a capture folder under the build root. For this recorded driver the build root is a folder of the test
+# process, removed when the process ends, so that the evidence can still be read by the assertions that follow a run.
+BUILD = tempfile.TemporaryDirectory(prefix="wgex-lab-replay-")
+CHECKOUT = LIVE.STATE.build_root(ROOT).name
+LIVE.STATE.build_root = lambda *_: Path(BUILD.name).resolve() / CHECKOUT
 V = module("recorded_verdict", "verdict.py")
 TABLE = json.loads((ROOT / "Tools/lab/leak-expectations.json").read_text())
 ROWS = json.loads((ROOT / "Tools/lab/rows.json").read_text())["rows"]
@@ -131,6 +136,8 @@ class RecordedRunner:
         # wgex.main.profiles element, so only the helper's window fallback can press keys (L17).
         self.title_status, self.profiles_identifier = None, True
         self.names, self.importing_name = {}, None
+        # The import sheet's Keep File / Move to Trash question: while it is shown the window takes nothing else.
+        self.asking = False
         self.guest_files = {}
         self.corrupt_guest_copy = False
         self.diagnostics_tail = ("start failed, type: DaemonPortError case: system code: 5\n" * 50).encode()
@@ -352,11 +359,15 @@ class RecordedRunner:
             if self.review_remaining:
                 self.review_remaining -= 1
                 controls = [c for c in controls if not c[1].startswith("wgex.importReview.") and c[0] != "Replace"]
+            if self.asking:
+                controls = controls + [["Keep File", "wgex.importReview.keepFile", 220, 10]]
             lines = [f'{"AXRadioGroup" if identifier == "wgex.importReview.duplicate" else "AXRadioButton" if name == "Replace" else "AXStaticText" if identifier.startswith("wgex.main.tunnel.") else "AXButton"} | name={name} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true' for name,identifier,x,y in controls]
             # ax-dump.applescript leads with the window; its title is the selected profile name.
             lines.insert(0, f"AXWindow | name={self.title()} | value= | desc= | id= | pos=0,0 size=800x600 en=")
             return self.reply(argv, ("\n".join(lines) + "\n").encode())
         if args[:2] == ["gui", "keys"]:
+            if self.asking:
+                raise AssertionError("keys sent behind the import sheet's Keep File question")
             # args: gui keys APP WINDOW IDENTIFIER up|down COUNT [fallback]; SwiftUI rows follow arrow keys only.
             path = b"path=identifier\n"
             if args[4] == "wgex.main.profiles" and not self.profiles_identifier:
@@ -377,6 +388,12 @@ class RecordedRunner:
         if args[:2] in (["gui", "click"], ["gui", "press"]):
             # gui press APP WINDOW IDENTIFIER press X Y ROLE [LABEL]: the element path actuates the control at its fallback point.
             xy = press_point(args)
+            if self.asking and xy != (230, 20):
+                raise AssertionError("a press behind the import sheet's Keep File question")
+            if xy == (230, 20):
+                self.asking = False
+            if xy in [(35, 20), (30, 20)]:
+                self.asking = True
             if xy == (35, 20):
                 # The Import and Connect review button selects the profile being imported.
                 self.imported()
@@ -396,6 +413,8 @@ class RecordedRunner:
                 raise AssertionError("sidebar row clicks do not select in SwiftUI (L14)")
             return self.reply(argv, b"path=element\n" if args[1] == "press" else b"")
         if args[:2] == ["gui", "run"] and args[2:5] == ["open", "-a", "WGEX"] and len(args) > 5:
+            if self.asking:
+                raise AssertionError("a file opened while the import sheet waits for Keep File")
             self.review_remaining = self.review_delay
             profile = Path(args[-1]).stem
             self.importing_name = profile
@@ -545,6 +564,8 @@ class LiveReplayTests(unittest.TestCase):
         self.assertLess(stop, connect)
 
     def test_post_boot_probe_precedes_first_status_without_opening_the_app(self):
+        # The never-open driver of the other boot rows, REBOOT-LOCKDOWN and BOOT-SECRETS (live since M1-10h), is replayed in
+        # test_run8_rows.py with the GUI, journal and boot-observation seams this recorded runner lacks.
         runner, result = self.run_recorded("REBOOT-INTENT", accepted=False) # M1-10u fix pass 1: REBOOT-INTENT needs launchd runs == 1; this runner has no boot-observe, so the row is not accepted
         commands = [" ".join(argv) for argv in runner.commands]
         boot = next(i for i,c in enumerate(commands) if "verdict-actions.sh reboot" in c)
@@ -579,12 +600,6 @@ class LiveReplayTests(unittest.TestCase):
         commands = [" ".join(argv) for argv in runner.commands]
         self.assertTrue(any("verdict-actions.sh foreign-up" in c for c in commands))
         self.assertTrue(any("verdict-actions.sh foreign-down" in c for c in commands))
-
-    def test_boot_variants_use_the_never_open_driver(self):
-        # REBOOT-LOCKDOWN and BOOT-SECRETS are live since M1-10h; test_run8_rows.py replays them with the GUI,
-        # journal and boot-observation seams this recorded runner lacks.
-        _, result = self.run_recorded("REBOOT-INTENT", accepted=False) # M1-10u fix pass 1: REBOOT-INTENT needs launchd runs == 1; this runner has no boot-observe, so the row is not accepted
-        self.assertTrue(any(check["name"] == "zeroReceiptsBeforeFirstStatus" for check in result["checks"]))
 
     def test_app_quit_is_a_menu_command(self):
         runner, _ = self.run_recorded("M5.3-01")

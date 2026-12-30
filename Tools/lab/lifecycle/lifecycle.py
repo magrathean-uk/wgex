@@ -176,6 +176,15 @@ def digests_unchanged(before, after):
             check("keyReferencesUnchanged", keys, "a key reference digest differs" if same_ids else "the tunnel set differs")]
 
 
+def created_id(before, after):
+    """The id of the one tunnel an interrupted create added to the store of before; None when there is none, or when the tunnel
+    set changed in any other way (revision_checks fails that)."""
+    new_ids = set(after["profiles"]) - set(before["profiles"])
+    if len(new_ids) != 1 or set(before["profiles"]) - set(after["profiles"]):
+        return None
+    return new_ids.pop()
+
+
 def revision_checks(kind, before, after, target=None, mtu="1380"):
     """After an interrupted save the tunnel is the old or the new COMPLETE revision, never half of each.
 
@@ -353,9 +362,11 @@ def listed_check(view, listed):
 
 
 def interruption_landed(fields):
-    """The kill came after the service step and before the app-data step: killed, and the container was still there."""
+    """The kill came after the service step and before the app-data step: the watcher confirmed the kill (killed=1, see
+    interrupt_watch in guest-lifecycle.sh), and the container was still there once the app was gone."""
     return check("interruptedBetweenSteps", fields.get("killed") == "1" and fields.get("containerPresent") == "true",
-                 f"killed={fields.get('killed')} containerPresent={fields.get('containerPresent')}; the watcher missed the window, rerun")
+                 f"killed={fields.get('killed')} containerPresent={fields.get('containerPresent')} reason={fields.get('reason')}; "
+                 "the interruption did not land between the steps, rerun")
 
 
 def newer_check(installed, staged):
@@ -456,6 +467,7 @@ class Lab:
         if not conf.endswith(f"{name}.conf"):
             raise RuntimeError(f"the guest did not write the synthetic conf for {name}")
         rows.open_app()
+        rows.keep_import_source(required=False)  # an earlier run's question holds back this file
         # The product's own `wgex import` hands the file to the running app (its review still asks); the click route stays as the
         # fallback so a first run that finds the CLI route unusable still sets up, and says so.
         sent = self.fields("cli-import", conf)
@@ -469,6 +481,7 @@ class Lab:
         ident = rows.wait("tunnel stored", 30, lambda: rows.profile_id(name))
         if not ident:
             raise RuntimeError(f"the synthetic tunnel {name} was not stored")
+        rows.keep_import_source()
         return ident.upper()
 
     def create_draft(self, name):
@@ -502,16 +515,21 @@ class Lab:
                 return last
             time.sleep(step)
 
-    def dialog_up(self):
-        """SecurityAgent shows its one window (the real administrator dialog). Read only; nothing is typed or pressed."""
-        return self.session.gap_action("agent-state", check=False).strip() == b"agent=running windows=1"
+    def dialog_state(self):
+        """The real administrator dialog: "up" (SecurityAgent shows its one window), "closed" (no SecurityAgent, or one with no
+        window) or "unknown" (any other answer: unreadable, empty, several windows). Read only; nothing is typed or pressed."""
+        answer = self.session.gap_action("agent-state", check=False).strip()
+        if answer == b"agent=running windows=1":
+            return "up"
+        return "closed" if answer in (b"agent=absent", b"agent=running windows=0") else "unknown"
 
     def owner_dialog(self, seen_seconds, gone_seconds):
-        """The owner's step at a real administrator dialog: "never" (none appeared), "waiting" (still up at the bound) or
-        "answered" (it came and went; what the owner chose is read from the product's state, not from here)."""
-        if not self.rows.wait("administrator dialog", seen_seconds, self.dialog_up):
+        """The owner's step at a real administrator dialog: "never" (none appeared), "waiting" (not seen to close
+        within the bound: still up, or its state could not be read) or "answered" (it came and went; what the owner chose is
+        read from the product's state, not from here)."""
+        if not self.rows.wait("administrator dialog", seen_seconds, lambda: self.dialog_state() == "up"):
             return "never"
-        if not self.rows.wait("owner answer", gone_seconds, lambda: not self.dialog_up()):
+        if not self.rows.wait("owner answer", gone_seconds, lambda: self.dialog_state() == "closed"):
             return "waiting"
         return "answered"
 

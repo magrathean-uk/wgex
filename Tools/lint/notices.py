@@ -6,6 +6,7 @@ Run as `python3 -I Tools/lint/notices.py [--check] [--output PATH]`.
 
 Default: write THIRD_PARTY_NOTICES.md at the repository root.
 --check: verify the adapted and reference source, test-support and Swift package notices and the ledger, and write nothing.
+         Every row of the distributed Go module table must have its licence text, and every text its row.
          Offline: upstream source files are not fetched. Every source row links to its origin at the pinned commit and has a
          well-formed SHA-256; every licence text is present and matches its SHA-256; every origin has a NOTICE and a licence
          row; Vendor/ holds nothing else; the Status cells and the "Adapted from" headers in Packages/ agree with the
@@ -21,6 +22,8 @@ Sources:
     (test-only, listed separately as not distributed). If the module is absent
     or go-licenses fails, a clearly marked placeholder section is emitted and
     the exit status stays 0.
+  * GO_COPYRIGHTS, for a distributed Go module whose licence file has no copyright notice, compared with the module's
+    source files in the Apple builds.
 
 Standard library only. The output is deterministic (no timestamps).
 """
@@ -44,7 +47,7 @@ LEDGER = VENDOR / "PATCHES.md"
 OWN_MODULE_PREFIX = "github.com/magrathean-uk/wgex"
 GO_TEMPLATE = "{{range .}}{{.Name}}\t{{.Version}}\t{{.LicenseName}}\t{{.LicenseURL}}\n{{end}}"
 
-# Default go-licenses reports omit these build-tag-only dependencies.
+# go-licenses reads the default build without tests, so its reports omit these test-only dependencies.
 TEST_MODULES = {
     "gvisor.dev/gvisor": ("Apache-2.0", "0fbab5c58efbdf6d31e8085214f2dd821659c03d73cff3ed2b08e98826ea1cd9"),
     "github.com/google/btree": ("Apache-2.0", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
@@ -72,6 +75,19 @@ LICENCE_DIR = ROOT / "Config" / "Licences"
 # golang.org/x/* licence files; the digest below is the Go distribution's LICENSE.
 GO_STDLIB_DIGEST = "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
 GO_STDLIB_SOURCE = "Engine/go/vendor/golang.org/x/sys/LICENSE"
+
+# The copyright notice of a distributed module whose licence file has none, as the headers of the source files in the Apple
+# builds give it. The generator compares it with those files (check_go_copyrights).
+GO_COPYRIGHTS = {
+    "golang.zx2c4.com/wireguard": "Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.",
+}
+# In a licence file: a dated line of its own, so that "the above copyright notice" is not taken for one.
+LICENCE_COPYRIGHT = re.compile(r"(?m)^[ \t]*Copyright\b.*\b(?:19|20)\d\d\b")
+# In a source file: every line that may be a notice, in any form and with or without a year. A person reads what is new.
+SOURCE_COPYRIGHT = re.compile(r"(?im)^[ \t/*#]*((?:.*(?:copyright|\u00a9|\(c\)[ \t]*(?:19|20)\d\d)|\(c\)[ \t]+\w).*?)[ \t*/]*$")
+# The package and the targets of the shipped archives (Engine/scripts/lib.sh); the tvOS slices use GOOS=ios too.
+APPLE_PACKAGE = "./bridge"
+APPLE_SYSTEMS = ("darwin", "ios")
 
 # Vendored modules compiled only for Windows targets (never linked into a shipped product).
 WINDOWS_MODULES = {
@@ -403,9 +419,49 @@ def swift_section(resolved: Path = RESOLVED) -> str:
     return "\n".join(out)
 
 
-def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
-    """Full licence text of each distributed Go module, plus the Go standard library."""
-    out = ["### Licence texts\n"]
+def go_copyright(module: str, licence_text: str) -> list[str]:
+    """The line that adds a distributed module's copyright notice when its licence file has none."""
+    if LICENCE_COPYRIGHT.search(licence_text):
+        return []
+    if module not in GO_COPYRIGHTS:
+        raise LedgerError(f"licence file of distributed Go module {module} has no copyright notice; add the one in its source headers to GO_COPYRIGHTS")
+    return [f"- Copyright notice in the module's source files (the licence file has none): `{GO_COPYRIGHTS[module]}`"]
+
+
+def apple_copyrights(module: str) -> set[str]:
+    """Every copyright notice in the files of a module that the macOS, iOS and tvOS engine archives compile."""
+    module_dir = ROOT / "Engine/go"
+    template = ("{{if .Module}}{{if eq .Module.Path \"" + module + "\"}}{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}\n{{end}}"
+                "{{range .CgoFiles}}{{$d}}/{{.}}\n{{end}}{{range .CFiles}}{{$d}}/{{.}}\n{{end}}"
+                "{{range .HFiles}}{{$d}}/{{.}}\n{{end}}{{range .SFiles}}{{$d}}/{{.}}\n{{end}}{{end}}{{end}}")
+    files: set[str] = set()
+    for system in APPLE_SYSTEMS:
+        env = go_env(module_dir) | {"GOOS": system, "GOARCH": "arm64", "CGO_ENABLED": "1"}
+        try:
+            proc = subprocess.run(["go", "list", "-deps", "-f", template, APPLE_PACKAGE], cwd=module_dir, env=env,
+                                  capture_output=True, text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise LedgerError(f"go list could not run: {type(exc).__name__}") from exc
+        if proc.returncode != 0:
+            raise LedgerError(f"go list exited {proc.returncode} for {system}: {proc.stderr.strip()[:300]}")
+        found = set(proc.stdout.split("\n")) - {""}
+        if not found:
+            raise LedgerError(f"go list names no {system} source file of {module}")
+        files |= found
+    return {notice for name in files for notice in SOURCE_COPYRIGHT.findall(Path(name).read_text(encoding="utf-8"))}
+
+
+def check_go_copyrights() -> None:
+    """Hold GO_COPYRIGHTS to the sources in the Apple builds: no other notice may be there, and none may be out of date."""
+    for module, notice in GO_COPYRIGHTS.items():
+        found = apple_copyrights(module)
+        if found != {notice}:
+            raise LedgerError(f"copyright notices in the Apple sources of {module} differ from GO_COPYRIGHTS: {sorted(found)}")
+
+
+def go_text_blocks(rows: list[tuple[str, str, str, str]]) -> list[tuple[str, str]]:
+    """(name, licence section) of each distributed Go module, plus the Go standard library."""
+    blocks = []
     seen: set[str] = set()
     for name, version, lic, url in rows:
         if url in seen:
@@ -414,15 +470,39 @@ def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
         path = ROOT / url
         if not path.is_file():
             raise LedgerError(f"licence file for distributed Go module {name} not found: {url}")
-        out += [f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`\n",
-                "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+        text = path.read_text(encoding="utf-8").rstrip("\n")
+        blocks.append((name, "\n".join([
+            f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`",
+            *go_copyright(name, text), "", "```text\n" + text + "\n```\n"])))
     std = ROOT / GO_STDLIB_SOURCE
     if sha256(std) != GO_STDLIB_DIGEST:
         raise LedgerError("Go standard library licence digest changed; review before updating it")
-    out += ["#### Go standard library\n", "- Licence: BSD-3-Clause",
-            "- Linked into the engine by the Go toolchain; its licence file is identical to the one above for `golang.org/x/*`.\n",
-            "```text\n" + std.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
-    return "\n".join(out)
+    blocks.append(("Go standard library", "\n".join([
+        "#### Go standard library\n", "- Licence: BSD-3-Clause",
+        "- Linked into the engine by the Go toolchain; its licence file is identical to the one above for `golang.org/x/*`.\n",
+        "```text\n" + std.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"])))
+    return blocks
+
+
+def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
+    return "\n".join(["### Licence texts\n", *(block for _, block in go_text_blocks(rows))])
+
+
+def check_go_texts(notices: str) -> None:
+    """Hold the distributed Go licence texts to the rows of their table, without go-licenses. Whether the table names
+    every linked module at its vendored version is for check-licences.sh."""
+    section = notices.partition("\n## Go modules (distributed)\n")[2].partition("\n## ")[0]
+    rows = re.findall(r"^\| `([^`]+)` \| `([^`]+)` \| ([^|]*) \| (\S+) \|$", section, re.M)
+    if not rows:
+        raise LedgerError("no distributed Go modules are listed; regenerate THIRD_PARTY_NOTICES.md")
+    table_part, _, texts = section.partition("\n### Licence texts\n")
+    if not table_part.endswith("\n" + go_table(rows)):  # The pattern skipped a line, so its module would go unchecked.
+        raise LedgerError("the distributed Go module table has a line that is not a module row; regenerate THIRD_PARTY_NOTICES.md")
+    for name, block in go_text_blocks(rows):
+        if block.rstrip() not in section:
+            raise LedgerError(f"distributed Go licence section missing or stale: {name}; regenerate THIRD_PARTY_NOTICES.md")
+    if texts.strip() != go_texts(rows).partition("\n")[2].strip():
+        raise LedgerError("distributed Go licence sections do not match the rows of their table; regenerate THIRD_PARTY_NOTICES.md")
 
 
 def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> str:
@@ -433,6 +513,7 @@ def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> s
     else:
         out.append(go_table(rows))
         if texts:
+            check_go_copyrights()
             out.append(go_texts(rows))
         if any(r[2] == "Unknown" for r in rows):
             out.append("> **Warning:** at least one package above has an unidentified licence; resolve before release.\n")
@@ -440,11 +521,12 @@ def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> s
 
 
 def engine_test_section() -> str:
-    """Explicit notices for wgextest-only modules omitted by go-licenses' default build."""
+    """Explicit notices for test-only modules, which go-licenses omits because it reads the default build without tests."""
     module_dir = ROOT / "Engine/go"
     versions = dict(vendored_versions(module_dir))
     out = ["## Go engine test support (not distributed)\n",
-           "These vendored modules are reached only with `-tags wgextest`. They are linked "
+           "Two routes reach these vendored modules: the ordinary tests of `Engine/go/engine`, which need no build tag, "
+           "and the test support built with `-tags wgextest`. They are linked "
            "into `WGEXEngineTest.xcframework` and developer tests, never into production archives. "
            "Licence texts below come from the vendored tree.\n"]
     for module, (licence, digest) in sorted(TEST_MODULES.items()):
@@ -501,7 +583,9 @@ def render() -> str:
         go_section(
             "Go modules (not distributed)",
             "Tools/testpeer",
-            "Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only; it is **not distributed** and none of its dependencies ship in any product.",
+            "Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only, and its executable is **not distributed**. "
+            "The shipped engine also links `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys` and `golang.zx2c4.com/wireguard`, "
+            "so they are listed under \"Go modules (distributed)\" as well. The other modules in this table ship in no product.",
         ),
     ]
     return "\n".join(p.rstrip() + "\n" for p in parts)
@@ -530,6 +614,7 @@ def main() -> int:
             for expected in (source_section(rows).rstrip(), engine_test_section().rstrip(), windows_section().rstrip(), swift_section(Path(args.resolved)).rstrip()):
                 if expected not in notices:
                     raise LedgerError("adapted and reference source, test-support, Windows-only or Swift package notices stale; regenerate THIRD_PARTY_NOTICES.md")
+            check_go_texts(notices)
         except (LedgerError, OSError) as exc:
             print(f"notices: {exc}", file=sys.stderr)
             return 1

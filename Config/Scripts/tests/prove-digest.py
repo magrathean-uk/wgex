@@ -38,7 +38,17 @@ def main():
     run("digest-force", "just", "engine", "--force")
     binary = ROOT / "Packages/WGEXEngine/Binary"
 
+    def logged(label, text):
+        return text in (logs / f"{label}.log").read_bytes()
+
+    # assemble_line is what the builder prints before it writes a new XCFramework; reuse_line when it keeps the one there.
+    assemble_line, reuse_line = b"assemble WGEXEngine.xcframework", b"using existing five-slice XCFramework"
+    if not logged("digest-force", assemble_line):
+        raise RuntimeError("--force did not rebuild the production archive")
+
     def production_hashes():
+        if not any(p.is_file() for p in (binary / "WGEXEngine.xcframework").rglob("*")) or not (binary / "provenance.json").is_file():
+            raise RuntimeError("the forced build left no production archive or provenance")
         files = list((binary / "WGEXEngine.xcframework").rglob("*")) + [binary / "provenance.json"]
         return {str(p.relative_to(binary)): hashlib.sha256(p.read_bytes()).digest() for p in files if p.is_file()}
 
@@ -47,6 +57,10 @@ def main():
     if production_hashes() != before:
         raise RuntimeError("single-slice build changed the production archive or provenance")
     run("digest-warm-skip", "just", "engine")
+    if not logged("digest-warm-skip", reuse_line) or logged("digest-warm-skip", assemble_line):
+        raise RuntimeError("the warm build did not reuse the production archive")
+    if production_hashes() != before:
+        raise RuntimeError("the warm build changed the production archive or provenance")
     print("digest proof: source restored; forced rebuild, warm reuse and slice isolation passed")
 
 

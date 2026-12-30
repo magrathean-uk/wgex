@@ -2,6 +2,7 @@
 """M08-T04: the exclusion row driver's pure parts (probe plans, capture parsing, the en0 packet classes, probe outcomes,
 verdict outcome and scrubbing), the peer watcher's header parser, and the row catalogue.
 Never a VM, never a guest, never a socket."""
+import contextlib
 import importlib.util
 import io
 import ipaddress
@@ -10,6 +11,7 @@ from pathlib import Path
 import socket
 import struct
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -76,7 +78,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(by_id["tunsrc-udp"]["expect"], "blocked")
         self.assertEqual(by_id["tunsrc-tcp"]["expect"], "blocked")
         self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
-        self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
+        self.assertEqual((by_id["free-1911-udp"]["proto"], by_id["free-1911-udp"]["sport"]), ("udp", 1911))
         self.assertFalse(by_id["free-1911-udp"]["bind"])
 
     def test_physical_probes_are_the_f1_case(self):
@@ -198,6 +200,53 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(M.outcome([])[0], "failed")
 
 
+class TruncatedPeerRecordTests(unittest.TestCase):
+    """Rows.window() with a fake session and clock: one blocked probe that neither en0 nor the peer record shows."""
+
+    def window(self, dropped):
+        probe = next(p for p in M.address_probes() if p["expect"] == "blocked")
+        record = dict(packets=[[1.0, "udp", M.TUNNEL_ADDRESS, 1, M.TUNNEL_DST, 2, 0]], dropped=dropped)
+        result = dict(started=0, ended=1, probes={probe["id"]: dict(attempts=3, sent=3)})
+
+        class Session:
+            nonce, stage, captures = "n", "/stage", {}
+
+            def start_capture(self, iface, label):
+                self.captures["/remote/" + iface] = iface
+
+            def ssh(self, command, check=True, deadline=None):
+                return json.dumps(result).encode() if "m08-actions.sh probe" in command else b""
+
+            def peer(self, *args, check=True):
+                return json.dumps(record if args[-1].endswith(".json") else {}).encode()
+
+            def guest_file(self, data, name):
+                pass
+
+            def command(self, args, timeout=None):
+                return b""
+
+        session = Session()
+        rows = M.Rows(session, types.SimpleNamespace(tunnel_interfaces=lambda text: ["utun5"]), 1)
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(M, "time", types.SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None)):
+            session.output = Path(folder)
+            try:
+                return rows.window("main", [probe], M.context(GUEST))[0][probe["id"]]
+            finally:
+                self.assertEqual(json.loads((session.output / "main-peer.json").read_text()), record, "the record is kept as evidence")
+
+    def test_a_complete_record_can_show_that_a_probe_was_blocked(self):
+        self.assertTrue(self.window(0)["met"])
+
+    def test_a_record_with_omitted_packets_is_not_measured(self):
+        with self.assertRaises(M.Precondition) as caught:
+            self.window(1)
+        result, cause = M.outcome([], caught.exception)
+        self.assertEqual(result, "notMeasured")
+        self.assertIn("1 packets omitted", cause)
+
+
 class RecordTests(unittest.TestCase):
     def test_elements_and_fields(self):
         dump = "\n".join([
@@ -219,6 +268,72 @@ class RecordTests(unittest.TestCase):
         written = json.loads(text)
         self.assertEqual(written["result"], "passed")
         self.assertFalse(written["liveAcceptance"])
+
+
+class FinalDeactivationTests(unittest.TestCase):
+    """main() with a fake session and clock: the row's own steps pass or fail, then the tunnel goes down, stays up or the
+    command raises."""
+    GAP = "deactivate at the row's end failed"
+
+    def finish(self, after_down, met=True):
+        """The written verdict of a row that leaves the tunnel protected; after_down is the protection status reports once
+        `down` ran, or the exception that `down` raises."""
+        state = {"protection": "protected", "clock": 0.0}
+
+        class Session:
+            nonce, output, provenance, installation = "n", "build", {}, {}
+
+            def measure_provenance(self):
+                pass
+
+            def cleanup(self):
+                return []
+
+            def status(self, budget=None):
+                return {"phase": "active", "protection": state["protection"]}
+
+            def guest_action(self, action, *args, check=True):
+                if isinstance(after_down, Exception):
+                    raise after_down
+                state["protection"] = after_down
+                return b""
+
+        live = types.SimpleNamespace(Session=lambda *args, **kw: Session(), RowFailure=RuntimeError, PollDeadline=RuntimeError)
+        run = types.SimpleNamespace(HARNESS=types.SimpleNamespace(host_load=dict, load_record=lambda start, end: {}),
+                                    PROVENANCE=types.SimpleNamespace(provenance_errors=lambda record, major: []))
+        modules = {"m08_verdict_run": run, "m08_verdict_live": live, "m08_auth_real": None}
+        clock = types.SimpleNamespace(monotonic=lambda: state["clock"],
+                                      sleep=lambda seconds: state.update(clock=state["clock"] + seconds))
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(M, "load", lambda name, path: modules[name]), \
+                unittest.mock.patch.object(M, "time", clock), \
+                unittest.mock.patch.object(M, "environment", lambda parser: None), \
+                unittest.mock.patch.object(M.Rows, "stage", lambda rows: None), \
+                unittest.mock.patch.dict(M.RUNS, {"EXCL-ADDR": lambda rows: rows.checks.append(M.check("a", met, "s"))}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = M.main(["EXCL-ADDR", "--report-root", folder])
+            record = json.loads((Path(folder) / "EXCL-ADDR/verdict.json").read_text())
+        self.assertEqual(code, M.EXIT[record["result"]])
+        return record
+
+    def test_a_verified_deactivation_adds_no_gap(self):
+        record = self.finish("unprotected")
+        self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [], True))
+
+    def test_a_tunnel_that_stays_up_blocks_acceptance_and_keeps_the_result(self):
+        # None is a status without a readable protection: not a verified deactivation either.
+        for after_down in ("protected", None):
+            with self.subTest(after_down=after_down):
+                record = self.finish(after_down)
+                self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [self.GAP], False))
+
+    def test_a_deactivation_that_raises_blocks_acceptance_and_keeps_the_result(self):
+        record = self.finish(RuntimeError("ssh"))
+        self.assertEqual((record["result"], record["gaps"], record["liveAcceptance"]), ("passed", [self.GAP], False))
+
+    def test_a_failed_row_stays_a_product_failure_with_its_own_cause(self):
+        record = self.finish("protected", met=False)
+        self.assertEqual((record["result"], record["firstCause"], record["gaps"]), ("failed", "a: s", [self.GAP]))
 
 
 class FindTests(unittest.TestCase):
@@ -319,6 +434,7 @@ class FakeGuest:
     def __init__(self, reviews=0, tunnel=True, deletes=True, alert_identified=True, cancels=True):
         self.reviews, self.tunnel, self.deletes = reviews, tunnel, deletes
         self.alert_identified, self.cancels, self.alert, self.log = alert_identified, cancels, False, []
+        self.asking = False  # the import sheet's Keep File question; while shown, a later file waits
 
 
 class FakeSession:
@@ -329,7 +445,7 @@ class FakeSession:
 
     def lab(self, *args, check=True):
         self.guest.log.append(("lab",) + args)
-        if args[:4] == ("gui", "run", "open", "-a") and len(args) == 6:
+        if args[:4] == ("gui", "run", "open", "-a") and len(args) == 6 and not self.guest.asking:
             self.guest.reviews += 1
         return b""
 
@@ -375,19 +491,24 @@ class FakeRows(M.Rows):
             "wgex.importReview.importLabel": self.g.reviews == 1,
             "wgex.importReview.duplicate": self.g.reviews == 1 and self.g.tunnel,
             "wgex.main.confirmDelete": self.g.alert and self.g.alert_identified,
+            "wgex.importReview.keepFile": self.g.asking,
         }
         return {"role": "AXButton"} if visible.get(identifier) else None
 
     def press(self, identifier):
         self.g.log.append(("press", identifier))
-        if identifier == "wgex.importReview.cancel" and self.g.cancels:
+        if self.g.asking and identifier != "wgex.importReview.keepFile":
+            raise AssertionError("a press behind the import sheet's Keep File question")
+        if identifier == "wgex.importReview.keepFile":
+            self.g.asking = False
+        elif identifier == "wgex.importReview.cancel" and self.g.cancels:
             self.g.reviews -= 1
         elif identifier == "wgex.main.deleteTunnel":
             self.g.alert = True
         elif identifier == "wgex.main.confirmDelete" and self.g.deletes:
             self.g.tunnel, self.g.alert = False, False
         elif identifier == "wgex.importReview.importLabel":
-            self.g.reviews, self.g.tunnel = 0, True
+            self.g.reviews, self.g.tunnel, self.g.asking = 0, True, True
 
 
 class InstallProfileTests(unittest.TestCase):
@@ -415,8 +536,15 @@ class InstallProfileTests(unittest.TestCase):
             ("press", "wgex.main.confirmDelete"),
             conf,
             ("press", "wgex.importReview.importLabel"),
+            ("press", "wgex.importReview.keepFile"),
         ])
         self.assertLess(guest.log.index(("select_tunnel",)), guest.log.index(conf))
+
+    def test_a_question_an_earlier_run_left_is_answered_before_the_import(self):
+        guest = FakeGuest(tunnel=False)
+        guest.asking = True
+        self.assertEqual(FakeRows(guest).install_profile("198.51.100.0/24"), FakeGuest.UUID)
+        self.assertFalse(guest.asking)
 
     def test_the_first_row_imports_without_deleting(self):
         guest = FakeGuest(reviews=0, tunnel=False)
@@ -441,6 +569,88 @@ class InstallProfileTests(unittest.TestCase):
             FakeRows(guest).install_profile("198.51.100.0/24")
 
 
+class WindowRows(M.Rows):
+    """Rows over canned `wgex status --json` documents, one per read; the window itself carries clean traffic."""
+
+    def __init__(self, *documents):
+        super().__init__(FakeSession(FakeGuest()), type("Live", (), dict(CLI="wgex")), 1)
+        self.documents, self.measured = list(documents), []
+
+    def status_document(self):
+        return self.documents.pop(0)
+
+    def protection(self):
+        return "protected"
+
+    def window(self, label, probes, ctx, seconds=0, resolve=()):
+        self.measured.append(label)
+        return {}, dict(leakCount=0, leaks=[]), dict(started=0, ended=seconds)
+
+
+class KillSwitchEvidenceTests(unittest.TestCase):
+    """The daemon calls a connection protected with its kill switch on or off, so protection alone never credits the switch."""
+    ON = dict(protection="protected", killSwitchActive=True)
+    NOT_ON = (dict(protection="protected", killSwitchActive=False), dict(protection="protected", killSwitchActive=None),
+              dict(protection="protected"), dict(protection="protected", killSwitchActive="true"), dict(protection="protected", killSwitchActive=1),
+              dict(protection="unknown", killSwitchActive=True), {}, None)
+
+    def test_a_window_does_not_start_without_the_switch(self):
+        for document in self.NOT_ON:
+            for label in ("main", "edit"):
+                with self.subTest(document=document, label=label):
+                    rows = WindowRows(document, self.ON)
+                    with self.assertRaisesRegex(M.Precondition, "killSwitchActive true") as caught:
+                        rows.traffic(label, [], {})
+                    self.assertEqual(rows.measured, [])
+                    self.assertEqual(rows.checks, [])
+                    self.assertEqual(M.outcome(rows.checks, caught.exception)[0], "notMeasured")
+
+    def test_a_missing_switch_never_hides_a_check_that_already_failed(self):
+        off = dict(protection="protected", killSwitchActive=False)
+        for interface, result in (("utun5", "failed"), ("en0", "notMeasured")):
+            with self.subTest(interface=interface):
+                rows = WindowRows(off)
+                rows.route = lambda dst, interface=interface: interface if dst == M.EXCLUDED_DST else "utun5"
+                rows.routes("", excluded=True)
+                with self.assertRaises(M.Precondition) as caught:
+                    rows.traffic("main", [], {})
+                record = M.verdict("EXCL-ADDR", 1, rows.checks, caught.exception, {}, {}, {})
+                self.assertEqual((record["result"], record["rowCompleted"], record["expectationsMet"]), (result, False, False))
+                self.assertIn("killSwitchActive true", record["firstCause"])
+                self.assertEqual("excludedRoute" in record["firstCause"], result == "failed")
+
+    def test_a_switch_that_is_not_on_after_the_window_fails_the_end_check(self):
+        for document in self.NOT_ON:
+            with self.subTest(document=document):
+                rows = WindowRows(self.ON, document)
+                rows.traffic("main", [], {})
+                self.assertEqual([item["name"] for item in rows.checks if not item["met"]], ["stillProtected"])
+                result, cause = M.outcome(rows.checks)
+                self.assertEqual(result, "failed")
+                self.assertIn("stillProtected", cause)
+
+    def test_the_switch_on_at_both_samples_leaves_the_result_to_the_other_checks(self):
+        rows = WindowRows(self.ON, self.ON)
+        rows.traffic("edit", [], {})
+        self.assertEqual(M.outcome(rows.checks), ("passed", None))
+        self.assertEqual(rows.evidence["edit:killSwitch"], dict(before=("protected", True), after=("protected", True)))
+        rows.window = lambda *args: ({}, dict(leakCount=1, leaks=["packet"]), dict(started=0, ended=0))
+        rows.documents = [self.ON, self.ON]
+        rows.traffic("main", [], {})
+        self.assertEqual([item["name"] for item in rows.checks if not item["met"]], ["noLeak"])
+
+    def test_a_window_with_the_tunnel_down_reads_no_switch(self):
+        rows = WindowRows()
+        rows.traffic("main", [], {}, protected=False)
+        self.assertEqual([item["name"] for item in rows.checks], ["noLeak"])
+
+    def test_activation_claims_only_the_protection_it_read(self):
+        rows = WindowRows()
+        rows.session.ssh = lambda *args, **kwargs: b""
+        rows.activate(FakeGuest.UUID)
+        self.assertEqual(rows.checks, [M.check("activated", True, "the daemon reported protection protected")])
+
+
 ANCHOR = "pass out quick on en0 inet from any to 192.0.2.0/24 no state\npass in quick on en0 inet from 192.0.2.0/24 to any no state\nblock drop all"
 
 
@@ -453,6 +663,97 @@ def observed(**change):
 
 def failed(checks):
     return {item["name"].split(":", 1)[1] for item in checks if not item["met"]}
+
+
+class LifecycleStatusTests(unittest.TestCase):
+    """EXCL-REPLACE-SWITCH reads the active profile and the exclusions from the whole `wgex status --json` document: the shared
+    Session.status returns only the phase and the protection. The guest and the clock are faked."""
+    FIRST, SECOND = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-00000000000a"
+    APPLIED = dict(notApplied=[], heldToIPv4=[], unresolved=[], resolved=[])
+
+    def rows(self, *documents):
+        """Rows whose guest answers each status read with the next document (the last one stays), or with raw bytes."""
+        answers = list(documents)
+
+        class Session:
+            nonce = "n"
+
+            def __init__(self):
+                self.commands = []
+
+            def status(self, budget=None):
+                return dict(phase="active", protection="protected")
+
+            def ssh(self, command, check=True, deadline=None):
+                self.commands.append(command)
+                if command != "wgex status --json":
+                    return b""
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                return answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+
+        class Rows(M.Rows):
+            def anchor(self, label):
+                return ANCHOR
+
+            def read(self, identifier):
+                return "1 exclusion"
+
+            def route(self, destination):
+                return observed()["routes"][destination]
+
+            def nothing(self, *args, **kwargs):
+                pass
+
+            open_app = select_named = traffic = nothing
+
+        rows = Rows(Session(), types.SimpleNamespace(CLI="wgex"), 1)
+        rows.guest, rows.ever = GUEST, set()
+        return rows
+
+    def document(self, **change):
+        return dict(phase="active", protection="protected", activeProfileID=self.SECOND.upper(), exclusions=self.APPLIED) | change
+
+    def switch(self, *documents):
+        """What switch_to returns, and the number of times it read the status."""
+        now = [0.0]
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+        rows = self.rows(*documents)
+        with unittest.mock.patch.object(M, "time", clock):
+            switched = rows.switch_to(self.SECOND)
+        self.assertEqual(rows.session.commands[0], f"wgex up {self.SECOND} --json")
+        return switched, len(rows.session.commands) - 1
+
+    def stage(self, document):
+        rows = self.rows(document)
+        rows.observe_stage("switch", M.SECOND_TUNNEL, 1, ["192.0.2.0/24"], True, M.SECOND_ADDRESS)
+        return failed(rows.checks), rows.evidence["switch"]
+
+    def test_the_requested_profile_ends_the_polling(self):
+        self.assertEqual(self.switch(self.document()), (True, 1))
+        self.assertEqual(self.switch(self.document(activeProfileID=self.FIRST), b"", self.document()), (True, 3))
+
+    def test_another_missing_or_unreadable_profile_is_no_switch(self):
+        unnamed = self.document()
+        del unnamed["activeProfileID"]
+        for answer in (self.document(activeProfileID=self.FIRST), self.document(activeProfileID=None), unnamed, b"", b"not json"):
+            with self.subTest(answer=answer):
+                switched, reads = self.switch(answer)
+                self.assertFalse(switched)
+                self.assertGreater(reads, 1, "it keeps asking until the time is up")
+
+    def test_the_exclusions_reach_the_stage_checks_and_the_evidence(self):
+        result, evidence = self.stage(self.document())
+        self.assertEqual(result, set())
+        self.assertEqual((evidence["protection"], evidence["statusExclusions"]), ("protected", self.APPLIED))
+        result, _ = self.stage(self.document(exclusions=dict(self.APPLIED, notApplied=["192.0.2.0/24"])))
+        self.assertEqual(result, {"statusLists"})
+
+    def test_a_stage_without_readable_exclusions_fails(self):
+        missing = self.document()
+        del missing["exclusions"]
+        for answer in (missing, self.document(exclusions=None), b"", b"not json"):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.stage(answer)[0], {"statusReadable"})
 
 
 class LifecycleTests(unittest.TestCase):
@@ -550,6 +851,57 @@ class LifecycleTests(unittest.TestCase):
                 else:
                     with self.assertRaises(Refused):
                         M.environment(Parser())
+
+
+class RemovalPageTests(unittest.TestCase):
+    """EXCL-REMOVE after Save: only a page that states an empty list shows that the exclusion is gone. The guest is faked; the
+    page reading goes through the driver's own read()."""
+
+    def page_check(self, element):
+        class Removal(M.Rows):
+            def __init__(self):
+                self.checks, self.evidence, self.guest = [], {}, GUEST
+                self.editor = True
+
+            def find(self, identifier, window="1"):
+                if identifier == "wgex.main.detail.exclusions":
+                    return element
+                return dict(role="AXButton") if self.editor else None
+
+            def press(self, identifier):
+                self.editor = identifier != "wgex.editor.save"
+
+            def anchor(self, label):
+                return "block drop all"
+
+            def install_profile(self, exclusions):
+                return "uuid"
+
+            def deactivate(self):
+                return True
+
+            def nothing(self, *args, **kwargs):
+                pass
+
+            ensure_service = en0 = activate = routes = traffic = open_app = select_tunnel = nothing
+
+        rows = Removal()
+        rows.row_remove()
+        return next(item["met"] for item in rows.checks if item["name"] == "pageShowsNone")
+
+    def test_the_empty_list_as_displayed_passes(self):
+        self.assertTrue(self.page_check(dict(value="None", title="", label="Exclusions")))
+
+    def test_a_page_that_still_reports_exclusions_fails(self):
+        for value in ("1 exclusion", "2 exclusions", M.EXCLUDED_RANGE):
+            with self.subTest(value=value):
+                self.assertFalse(self.page_check(dict(value=value, title="", label="Exclusions")))
+
+    def test_blank_text_and_a_missing_control_fail(self):
+        for element in (dict(value="", title="", label=""), dict(value=" ", title="", label=""),
+                        dict(value="", title="", label="Exclusions"), None):
+            with self.subTest(element=element):
+                self.assertFalse(self.page_check(element))
 
 
 class SittingBlockedIPv6Tests(unittest.TestCase):

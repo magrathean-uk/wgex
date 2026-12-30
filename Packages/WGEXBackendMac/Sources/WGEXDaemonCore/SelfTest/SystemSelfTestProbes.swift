@@ -9,8 +9,8 @@ import Synchronization
 /// carry the HEAD over the underlay and let a broken tunnel pass. Nothing is logged: the host, addresses and answers never
 /// leave this type.
 ///
-/// Not exercised by the unit tests beyond the parameters (they would need a live utun); the lab run in
-/// docs/design/migration.md section 8 does.
+/// The unit tests reach only the parameters and the status line reader (the rest would need a live utun); the lab run
+/// in docs/design/migration.md section 8 does the rest.
 public struct SystemSelfTestProbes: SelfTestProbing {
     public init() {}
 
@@ -66,11 +66,34 @@ public struct SystemSelfTestProbes: SelfTestProbing {
         guard await connection.ready(timeout: timeout) else { return connection.timedOut ? .timedOut : .noAnswer }
         let request = "HEAD / HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n"
         guard await connection.send(Data(request.utf8)) else { return .noAnswer }
-        guard let bytes = await connection.receive(maximum: 512, timeout: timeout) else {
-            return connection.timedOut ? .timedOut : .noAnswer
+        // One deadline for the whole line, however many pieces it arrives in.
+        let deadline = ContinuousClock.now + timeout
+        let answered = await Self.readStatusLine { maximum in
+            await connection.receive(maximum: maximum, timeout: ContinuousClock.now.duration(to: deadline))
         }
-        // Any HTTP status line is a pass.
-        return bytes.starts(with: Data("HTTP/".utf8)) ? .success : .noAnswer
+        if answered { return .success }
+        return connection.timedOut ? .timedOut : .noAnswer
+    }
+
+    /// Whether the stream starts with a whole HTTP status line, with any status code. TCP may cut the line anywhere,
+    /// so pieces are collected until the line feed. `receive` takes the most bytes wanted and returns nil when no more
+    /// will come.
+    // swiftformat:disable:next redundantInternal
+    internal static func readStatusLine(receive: (Int) async -> Data?) async -> Bool {
+        let limit = 512
+        var bytes: [UInt8] = []
+        while bytes.count < limit, !Task.isCancelled {
+            guard let chunk = await receive(limit - bytes.count), !chunk.isEmpty else { return false }
+            bytes.append(contentsOf: chunk)
+            if let end = bytes.firstIndex(of: UInt8(ascii: "\n")) { return isStatusLine(bytes[..<end]) }
+        }
+        return false
+    }
+
+    /// `HTTP/1.1 204 No Content`: the version, a space, three digits, then a space or the end of the line.
+    private static func isStatusLine(_ line: ArraySlice<UInt8>) -> Bool {
+        let text = String(decoding: line.last == UInt8(ascii: "\r") ? line.dropLast() : line, as: UTF8.self)
+        return text.wholeMatch(of: #/HTTP/[0-9]\.[0-9] [0-9]{3}( .*)?/#) != nil
     }
 
     public func tcpConnect(address: String, port: UInt16, interfaceIndex: UInt32, timeout: Duration) async -> SelfTestProbeOutcome {

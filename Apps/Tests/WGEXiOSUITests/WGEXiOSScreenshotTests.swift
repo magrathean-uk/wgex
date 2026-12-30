@@ -4,7 +4,7 @@ import XCTest
 
 /// Walks the main screens with demo tunnels on the fake backend and saves one PNG per screen. Run with `just screenshots ios`,
 /// which names the folder in `WGEX_SCREENSHOT_DIR` (inside the build output, never the repository) and the device in
-/// `WGEX_SCREENSHOT_DEVICE`. Without them the tests skip, so no other run writes files.
+/// `WGEX_SCREENSHOT_DEVICE`. Without both, or with an empty one, the tests skip, so no other run writes files.
 ///
 /// The tunnels are generated fixtures under neutral names; their keys are random and never shown: the editor keeps the
 /// private key hidden and the review lists the public side only. Home is switched on, which the fake backend can show.
@@ -22,11 +22,10 @@ public final nonisolated class WGEXiOSScreenshotTests: XCTestCase {
     @MainActor
     private func walk(appearance: String) throws {
         let environment = ProcessInfo.processInfo.environment
-        let root = try XCTUnwrap(
-            environment["WGEX_SCREENSHOT_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) },
-            "screenshots run through `just screenshots ios`",
-        )
-        let device = environment["WGEX_SCREENSHOT_DEVICE"] ?? "device"
+        guard let directory = environment["WGEX_SCREENSHOT_DIR"], !directory.isEmpty,
+              let device = environment["WGEX_SCREENSHOT_DEVICE"], !device.isEmpty
+        else { throw XCTSkip("screenshots run through `just screenshots ios`") }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
         let folder = root.appendingPathComponent(device, isDirectory: true).appendingPathComponent(appearance, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 

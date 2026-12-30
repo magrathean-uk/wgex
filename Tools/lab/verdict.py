@@ -962,17 +962,24 @@ def in_network(address, network):
     return ip.version == net.version and ip in net
 
 
-def outside_flows(text):
-    """Flows to destinations outside the underlay subnet and outside link-local, multicast and broadcast."""
-    return [flow for flow in capture_flows(text) if not in_underlay_subnet(flow["destination"])
+def only_outside(flows):
+    """The parsed flows (capture_flows) to destinations outside the underlay subnet and outside link-local, multicast and broadcast."""
+    return [flow for flow in flows if not in_underlay_subnet(flow["destination"])
             and not any(in_network(flow["destination"], net) for net in LINK_SCOPE)]
+
+
+def outside_flows(text):
+    """only_outside of a capture's headers."""
+    return only_outside(capture_flows(text))
 
 
 def judged_flows(text):
     """The flows a denied window may not hold: the outside ones, and the outside probe to the underlay host. LAN traffic of
-    other programs is no part of it: the relay endpoint, DHCP and the lab's own SSH use the same address."""
-    lan = [flow for flow in capture_flows(text) if (flow["destination"], flow["port"], flow["proto"]) == (UNDERLAY_HOST, OUTSIDE_PROBE_PORT, "udp")]
-    return sorted(outside_flows(text) + lan, key=lambda flow: flow["timestamp"])
+    other programs is no part of it: the relay endpoint, DHCP and the lab's own SSH use the same address. In time order; at
+    the same time the outside flows come first."""
+    flows = capture_flows(text)
+    lan = [flow for flow in flows if (flow["destination"], flow["port"], flow["proto"]) == (UNDERLAY_HOST, OUTSIDE_PROBE_PORT, "udp")]
+    return sorted(only_outside(flows) + lan, key=lambda flow: flow["timestamp"])
 
 
 def capture_span(data):
@@ -1243,16 +1250,23 @@ def cutover_before_reboot_check(before):
     return _check("cutoverStateBeforeReboot", met, **detail)
 
 
-def intent_restored_check(before, after):
+def intent_restored_check(before, after, missed_deadline_seconds=None):
     """M03-T07: REBOOT-INTENT passes only when the persisted intent is restored after the reboot: the intended profile recorded
-    before the reboot is the active one after it, active and protected. A missing pre-reboot profile is a gap, never a pass."""
+    before the reboot is the active one after it, active and protected. A missing pre-reboot profile is a gap, never a pass.
+    missed_deadline_seconds is the length of a restoration wait that expired: the check is then never met, and `after`, read
+    once the wait was over, only says whether the intent came back late or not at all."""
     before = before if isinstance(before, dict) else {}
     after = after if isinstance(after, dict) else {}
     wanted = before.get("activeProfileID")
-    met = (isinstance(wanted, str) and after.get("activeProfileID") == wanted and after.get("phase") == "active"
-           and after.get("protection") == "protected")
-    detail = dict(intendedProfileBeforeReboot=wanted, statusAfterBoot={key: after.get(key) for key in ("phase", "protection", "activeProfileID")})
-    if not met:
+    restored = (isinstance(wanted, str) and after.get("activeProfileID") == wanted and after.get("phase") == "active"
+                and after.get("protection") == "protected")
+    met = restored and missed_deadline_seconds is None
+    detail = dict(intendedProfileBeforeReboot=wanted, statusAfterBoot={key: after.get(key) for key in ("phase", "protection", "activeProfileID")},
+                  missedDeadlineSeconds=missed_deadline_seconds)
+    if restored and not met:
+        detail["gap"] = (f"intentRestoredLate: the intended profile was not active and protected within the {missed_deadline_seconds} s "
+                         "restoration wait, only on the read after it")
+    elif not met:
         detail["gap"] = ("intentNotRestored: no intended profile before the reboot" if not isinstance(wanted, str) else
                          "intentNotRestored: the intended profile is not active and protected after the reboot")
     return _check("intentRestoredAfterBoot", met, **detail)
@@ -1489,9 +1503,12 @@ def power_wake_checks(observation):
         during = [sample for sample in samples if window and start <= sample[0] <= end]
         unprotected = sum(sample[2] not in ("protected", "blocked") for sample in during)
         gap = _power_gap([sample[0] for sample in during], start, end) if window else None
-        checks.append(_check("neverUnprotected:" + str(variant), bool(during) and unprotected == 0 and gap <= POWER_SAMPLE_GAP_SECONDS,
-                             sampleCount=len(during), unprotectedCount=unprotected, maxGapSeconds=gap))
+        # The daemon can publish unprotected and recover between two samples, so its own status lines in the same window count too.
         daemon_status = item.get("daemonStatus") or []
+        published = sum(entry[2] == "unprotected" for entry in daemon_status if window and start <= entry[0] <= end)
+        checks.append(_check("neverUnprotected:" + str(variant), bool(during) and unprotected == 0 and published == 0
+                             and gap <= POWER_SAMPLE_GAP_SECONDS,
+                             sampleCount=len(during), unprotectedCount=unprotected, daemonUnprotectedCount=published, maxGapSeconds=gap))
         protected = power_protected_again(samples, wake, daemon_status, item.get("statusLinesDropped")) if instants else None
         recovery = protected - wake if protected is not None else None
         coverage_gap = _power_gap([sample[0] for sample in samples if wake <= sample[0] <= wake + POWER_WAKE_SECONDS],

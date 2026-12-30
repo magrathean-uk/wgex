@@ -27,6 +27,8 @@ public protocol ProfileRepository: Sendable {
     func all() throws -> [RegisteredProfile]
     /// The registrations whose record cannot be read, so that one damaged file is reported and never stops the others.
     func damagedRegistrations() throws -> [DamagedRegistration]
+    /// `all()` and `damagedRegistrations()` for one decision that needs both, so that a repository reads each record once.
+    func registrations() throws -> (readable: [RegisteredProfile], damaged: [DamagedRegistration])
     /// Reads accepted repair metadata without losing the recorded owner.
     func recordForRepair(_ id: UUID) throws -> RegisteredProfile?
     /// Optional legacy metadata; unsupported repositories rethrow the original read failure.
@@ -53,6 +55,11 @@ public extension ProfileRepository {
     /// A repository without files has no damaged record.
     func damagedRegistrations() throws -> [DamagedRegistration] {
         []
+    }
+
+    /// A repository with nothing to share between the two asks both.
+    func registrations() throws -> (readable: [RegisteredProfile], damaged: [DamagedRegistration]) {
+        try (all(), damagedRegistrations())
     }
 
     /// In-memory repositories use their ordinary record.

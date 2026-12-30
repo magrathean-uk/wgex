@@ -30,8 +30,9 @@ accepts every rendered rule or prints it in the expected form. To record it, cop
 rules into the guest (`PacketFilterGoldens` or `KillSwitchOff`, below
 `Packages/WGEXBackendMac/Tests/WGEXDaemonCoreTests/Fixtures`), with WGEX not running there, and pass it
 as the second argument of the script. It loads each rule set into the anchor while pf is disabled, writes
-`loaded-<name>-sr.txt`, `-vsr.txt` and `-sn.txt`, and empties the anchor. Then compare them with the
-rendered text through `PacketFilterReadback` in `PacketFilterTests`.
+`loaded-<name>-sr.txt`, `-vsr.txt` and `-sn.txt`, and empties the anchor. If the anchor cannot be emptied, the
+script says so and fails. After a run that ended with 0, compare the files with the rendered text through
+`PacketFilterReadback` in `PacketFilterTests`.
 
 The numeric token is an ephemeral pf reference, not a cryptographic key. `PFTranscripts`
 loads these files; fakes substitute their journalled reference while preserving the format.

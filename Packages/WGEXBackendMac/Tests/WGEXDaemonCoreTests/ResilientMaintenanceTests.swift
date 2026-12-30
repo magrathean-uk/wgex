@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 
 @Suite(.timeLimit(.minutes(1)))
 private struct ResilientMaintenanceTests {
@@ -16,6 +18,23 @@ private struct ResilientMaintenanceTests {
         #expect(harness.trace.calls.isEmpty)
         #expect(harness.journal.snapshot().settings == .defaults)
         #expect(await harness.controller.status == .idle)
+    }
+
+    @Test
+    func `a settings write the journal rejects leaves the old values in the controller`() async throws {
+        let fault = TeardownFaultSwitch()
+        let harness = try ControllerHarness(journalTransform: { base in
+            TeardownJournalFault(base, fault) { before, after in before.settings != after.settings }
+        })
+        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 180
+        fault.on.withLock { $0 = true }
+        await #expect(throws: HostTestError.self) { try await harness.controller.setGlobalSettings(settings) }
+        #expect(harness.journal.snapshot().settings == .defaults)
+        #expect(await harness.controller.currentSettings() == .defaults)
+        fault.on.withLock { $0 = false }
+        try await harness.controller.setGlobalSettings(settings)
+        #expect(harness.journal.snapshot().settings == settings)
+        #expect(await harness.controller.currentSettings() == settings)
     }
 
     @Test(arguments: [false, true])
@@ -55,6 +74,23 @@ private struct ResilientMaintenanceTests {
             }
         }
         #expect(sawReasserting)
+    }
+
+    @Test
+    func `an event queued behind a failed operation is delivered before newer ones`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        let peer = harness.profile.peers[0].publicKey
+        let first = harness.clock.wallNow, second = first.addingTimeInterval(1)
+        await #expect(throws: HostTestError.self) {
+            try await harness.controller.maintenance { controller, generation in
+                await controller.consume(.handshakeCompleted(peer: peer, at: first), generation: generation)
+                throw HostTestError.injected
+            }
+        }
+        #expect(await harness.controller.status.health.lastHandshake == first)
+        await harness.controller.consume(.handshakeCompleted(peer: peer, at: second), generation: epoch)
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(await harness.controller.status.health.lastHandshake == second)
     }
 
     /// Routes, DNS, rules and the engine being right again says nothing about the server.

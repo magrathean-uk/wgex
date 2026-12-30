@@ -4,6 +4,7 @@ daemon's launchd throttle read from the installed plist (never a number assumed)
 request, and the tunnel list the product itself prints. What is proven is the logic around the guest's tools, not the guest."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -54,11 +55,12 @@ class Harness(unittest.TestCase):
         (self.state / "status").write_text(status)
 
     def call(self, snippet, ages="5", path=None):  # ages: the daemon's age in seconds, one value per look
-        text = GUARD.read_text().replace("/Applications/WGEX.app", str(self.app))
+        # Relative to the working directory: the scripts use the app's path unquoted, and the scratch path may hold spaces.
+        text = GUARD.read_text().replace("/Applications/WGEX.app", "./WGEX.app")
         script = self.root / "guard.sh"
         script.write_text(text)
         env = {"PATH": path or f"{self.bin}:/usr/bin:/bin", "STATE": str(self.state), "AGES": ages, "HOME": str(self.root)}
-        return subprocess.run(["bash", "-c", f"source {script}; {snippet}"], env=env, capture_output=True, text=True, timeout=60, check=False)
+        return subprocess.run(["bash", "-c", f"source {shlex.quote(str(script))}; {snippet}"], cwd=self.root, env=env, capture_output=True, text=True, timeout=60, check=False)
 
     def sleeps(self):
         path = self.state / "sleeps"
@@ -122,6 +124,34 @@ class GuardHelpers(Harness):
         result = self.call("guest_tunnel_field wgex-lab-default id")
         self.assertEqual((result.returncode, result.stdout), (2, ""))
 
+    def test_a_tunnel_in_row_65_is_found(self):
+        others = [tunnel(f"wgex-lab-other-{index}") for index in range(64)]
+        self.set_wgex(LIST % ",".join([*others, tunnel("wgex-lab-default", False)]))
+        result = self.call("guest_tunnel_field wgex-lab-default killSwitch")
+        self.assertEqual((result.returncode, result.stdout), (0, "false\n"), result.stderr)
+
+    def test_one_name_in_rows_64_and_65_is_refused(self):
+        others = [tunnel(f"wgex-lab-other-{index}") for index in range(63)]
+        self.set_wgex(LIST % ",".join([*others, tunnel("wgex-lab-default"), tunnel("wgex-lab-default")]))
+        result = self.call("guest_tunnel_field wgex-lab-default id")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+    def test_no_name_counts_while_a_saved_tunnel_cannot_be_read(self):
+        complete = LIST % tunnel("wgex-lab-default")
+        for name, text in (("one unreadable", complete.replace('"unreadable":0', '"unreadable":1')),
+                           ("no count", complete.replace('"unreadable":0,', "")),
+                           ("cut short", complete[:-1])):
+            with self.subTest(name):
+                self.assertNotEqual(text, complete)
+                self.set_wgex(text)
+                result = self.call("guest_tunnel_field wgex-lab-default id")
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+
+    def test_a_field_the_tunnel_does_not_have_is_no_value(self):
+        self.set_wgex(LIST % tunnel("wgex-lab-default"))
+        result = self.call("guest_tunnel_field wgex-lab-default nope")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
     def test_an_unreadable_list_is_not_an_empty_one(self):
         self.set_wgex("")
         self.fake_wgex.write_text("#!/bin/bash\nexit 16\n")
@@ -134,7 +164,7 @@ class RestartOrder(Harness):
     def run_script(self, path, *args, ages="3 80"):
         guest = self.root / "guest"
         guest.mkdir(exist_ok=True)
-        replaced = lambda text: text.replace("/Applications/WGEX.app", str(self.app))  # noqa: E731
+        replaced = lambda text: text.replace("/Applications/WGEX.app", "./WGEX.app")  # noqa: E731
         (guest / "guard.sh").write_text(replaced(GUARD.read_text()) + "\nguest_guard() { :; }\n")
         script = guest / Path(path).name
         # As the clean route sends it: the guard first, the script after (the scripts that source the guard find it beside them).
@@ -142,7 +172,7 @@ class RestartOrder(Harness):
         self.fake("sudo", 'printf "sudo %s\\n" "$*" >>"$STATE/calls"; case "$*" in *kickstart*) echo kicked >>"$STATE/calls" ;; esac\n')
         self.fake("sleep", 'echo sleep >>"$STATE/calls"\n')
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "STATE": str(self.state), "AGES": ages, "HOME": str(self.root)}
-        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=60, check=False)
+        return subprocess.run(["bash", str(script), *args], cwd=self.root, env=env, capture_output=True, text=True, timeout=60, check=False)
 
     def calls(self):
         return (self.state / "calls").read_text().splitlines()
@@ -158,7 +188,11 @@ class RestartOrder(Harness):
         script = Path(__file__).resolve().parents[1] / "tart/guest/bootstrap.sh"
         result = self.run_script(script, "restart", "com.magrathean.test", ages="3 80")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("sleep", self.calls())
+        calls = self.calls()
+        kicks = [i for i, line in enumerate(calls) if line == "sudo -n launchctl kickstart -k system/com.magrathean.test"]
+        self.assertEqual(len(kicks), 1, calls)
+        self.assertIn("sleep", calls)
+        self.assertLess(max(i for i, line in enumerate(calls) if line == "sleep"), kicks[0])
         (self.state / "calls").unlink()
         (self.state / "ps").unlink()
         result = self.run_script(script, "restart", "com.magrathean.test", ages="500")

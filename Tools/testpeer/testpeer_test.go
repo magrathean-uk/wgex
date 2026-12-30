@@ -134,7 +134,6 @@ func mustKey(t *testing.T) (Key, Key) {
 type testClient struct {
 	dev  *device.Device
 	tnet *netstack.Net
-	pub  Key
 }
 
 // handshaked reports whether the client completed a handshake.
@@ -189,8 +188,7 @@ func newClient(t *testing.T, priv Key, serverPub Key, bindAddr, endpoint netip.A
 		t.Fatal(err)
 	}
 	t.Cleanup(dev.Close)
-	pub, _ := priv.Public()
-	return &testClient{dev: dev, tnet: tnet, pub: pub}
+	return &testClient{dev: dev, tnet: tnet}
 }
 
 func startTestServer(t *testing.T, cfg Config) (*Server, *eventSink, Key) {
@@ -552,6 +550,20 @@ func TestLatency(t *testing.T) {
 	}
 }
 
+// eventNames lists the event of each JSON log line and nothing else of it, for failure messages that must not copy output.
+func eventNames(log string) []string {
+	var names []string
+	for _, line := range strings.Split(log, "\n") {
+		var entry struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Event != "" {
+			names = append(names, entry.Event)
+		}
+	}
+	return names
+}
+
 func TestRunDoesNotPrintSecretsWithoutPrintKeys(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -566,7 +578,8 @@ func TestRunDoesNotPrintSecretsWithoutPrintKeys(t *testing.T) {
 		code := run(ctx, args, &stdout, &stderr)
 		cancel()
 		if code != 0 {
-			t.Fatalf("run exit %d: %s %s", code, stdout.String(), stderr.String())
+			// stderr holds keys with --print-keys, so failures name the events only.
+			t.Fatalf("print-keys=%v: run exit %d, events %v", printKeys, code, eventNames(stdout.String()))
 		}
 		serverKey, err := readKeyFile("testdata/server.key")
 		if err != nil {
@@ -587,7 +600,7 @@ func TestRunDoesNotPrintSecretsWithoutPrintKeys(t *testing.T) {
 			}
 		}
 		if !strings.Contains(stdout.String(), `"event":"started"`) || !strings.Contains(stdout.String(), `"event":"client"`) {
-			t.Fatalf("missing started/client events:\n%s", stdout.String())
+			t.Fatalf("missing started/client events, got %v", eventNames(stdout.String()))
 		}
 	}
 }

@@ -22,8 +22,13 @@ private struct HealthEvaluatorTests {
     func `thirty minutes idle without keepalive remains idle without a probe`() {
         let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
         clock.advance(.seconds(1800))
-        #expect(evaluator.evaluate().level == .idle)
-        #expect(evaluator.evaluate().requests.isEmpty)
+        // An evaluation changes the probe state, so both facts are read from the first one.
+        let first = evaluator.evaluate()
+        #expect(first.level == .idle)
+        #expect(first.requests.isEmpty)
+        let again = evaluator.evaluate()
+        #expect(again.level == .idle)
+        #expect(again.requests.isEmpty)
     }
 
     @Test
@@ -158,6 +163,18 @@ private struct HealthEvaluatorTests {
     }
 
     @Test
+    func `the reported start is that of the earliest open episode, whenever it was heard`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let first = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let second = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        clock.advance(.seconds(60))
+        _ = evaluator.consume(.txWithoutRx(peer: first, since: .seconds(40)))
+        #expect(evaluator.consume(.txWithoutRx(peer: second, since: .seconds(10))).txWithoutRxSince == .seconds(10))
+        #expect(evaluator.consume(.handshakeCompleted(peer: second, at: Date())).txWithoutRxSince == .seconds(40))
+        #expect(evaluator.consume(.handshakeCompleted(peer: first, at: Date())).txWithoutRxSince == nil)
+    }
+
+    @Test
     func `the tunnel is unresponsive only once the last answering peer is silent too`() throws {
         let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
         let first = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
@@ -191,6 +208,71 @@ private struct HealthEvaluatorTests {
         #expect(evaluator.consume(.handshakeCompleted(peer: idle, at: Date())).level == .healthy)
         clock.advance(.seconds(180))
         #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).requests.isEmpty)
+    }
+
+    /// Between two reports of the silent server only the tick runs. It must not call the tunnel healthy on an answer that has
+    /// expired, and it must leave the new handshake to the next report, whose requests are executed.
+    @Test
+    func `an answer that expires between two failure events lowers the level at once and is asked again once`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let answered = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let silent = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: answered, at: Date()))
+        clock.advance(.seconds(155))
+        #expect(evaluator.consume(.txWithoutRx(peer: silent, since: clock.now)).requests == [.forceHandshakeWith(silent)])
+        clock.advance(.seconds(15))
+        #expect(evaluator.consume(.txWithoutRx(peer: silent, since: clock.now)).requests.isEmpty)
+        clock.advance(.seconds(10))
+        #expect(evaluator.evaluate().level == .healthy) // 180 s: the session still stands.
+        clock.advance(.seconds(1))
+        #expect(evaluator.evaluate().level == .unresponsive)
+        #expect(evaluator.evaluate().level == .unresponsive)
+        #expect(evaluator.evaluate().requests.isEmpty)
+        clock.advance(.seconds(4))
+        let next = evaluator.consume(.txWithoutRx(peer: silent, since: clock.now))
+        #expect(next.requests == [.forceHandshakeWith(answered)] && next.level == .unresponsive)
+        clock.advance(.seconds(15))
+        #expect(evaluator.consume(.txWithoutRx(peer: silent, since: clock.now)).requests.isEmpty)
+        #expect(evaluator.consume(.handshakeCompleted(peer: answered, at: Date())).level == .healthy)
+        #expect(evaluator.evaluate().level == .healthy)
+    }
+
+    /// The silent server may send again on its old session: then its reports stop, and nothing says that the tunnel is down.
+    @Test
+    func `something received since the last failure event keeps the level until the next one`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let answered = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let silent = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: answered, at: Date()))
+        clock.advance(.seconds(170))
+        _ = evaluator.consume(.txWithoutRx(peer: silent, since: clock.now))
+        clock.advance(.seconds(5))
+        _ = evaluator.consume(.rx)
+        clock.advance(.seconds(20))
+        #expect(evaluator.evaluate().level == .healthy)
+        #expect(evaluator.consume(.txWithoutRx(peer: silent, since: clock.now)).level == .unresponsive)
+    }
+
+    @Test
+    func `a path change asks nobody for an answer that expired`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let answered = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let silent = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: answered, at: Date()))
+        clock.advance(.seconds(170))
+        _ = evaluator.consume(.txWithoutRx(peer: silent, since: clock.now))
+        clock.advance(.seconds(11))
+        #expect(evaluator.updatePath(.satisfied).requests.isEmpty)
+    }
+
+    @Test
+    func `an old answer of an idle tunnel without failures expires nothing`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let peer = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: peer, at: Date()))
+        clock.advance(.seconds(1800))
+        #expect(evaluator.evaluate().level == .idle)
+        #expect(evaluator.evaluate().requests.isEmpty)
     }
 
     @Test

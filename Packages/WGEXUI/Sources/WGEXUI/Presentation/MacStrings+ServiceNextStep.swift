@@ -21,6 +21,8 @@ public nonisolated extension MacStrings {
     static let uninstallAndRemoveTunnelsEllipsis = "Uninstall and Remove Tunnels…"
     /// Destructive retry button when tunnels and settings are also removed.
     static let tryAgainAndRemoveTunnels = "Try Again and Remove Tunnels"
+    /// Destructive retry button of a finish that clears the background service's data; the app's tunnels stay.
+    static let tryAgainAndClearServiceData = "Try Again and Clear Service Data"
     /// Uninstall button once the background service turned out not to run: the rest can still be removed.
     static let uninstallRemoveRest = "Remove the Rest"
     /// The same button when tunnels and settings are also removed.
@@ -54,6 +56,7 @@ public nonisolated extension MacStrings {
     static let serviceNextStepCatalogue: [String] = [
         nextStepRegistrationNeeded, nextStepApprovalPending, nextStepStarting, nextStepUpdatePending, nextStepRegistering, nextStepReady,
         uninstallAndRemoveTunnelsEllipsis, tryAgainAndRemoveTunnels, finishUninstallAndClearServiceData, finishUninstallConsequenceClear,
+        tryAgainAndClearServiceData,
         uninstallConsequenceKeep, uninstallConsequenceRemove, uninstallKeepChoice, uninstallAfterLabel,
         uninstallRemoveRest, uninstallRemoveRestAndTunnels, uninstallServiceNotRunning, uninstallServiceUnchecked,
         uninstallServiceRemains, uninstallResultUnknown, uninstallNotFinished,

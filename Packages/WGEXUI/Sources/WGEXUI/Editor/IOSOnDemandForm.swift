@@ -173,6 +173,11 @@ public nonisolated enum IOSOnDemandStrings {
     public static let wifiOnly = "Wi-Fi only"
     public static let wifiOrCellular = "Wi-Fi or cellular"
     public static let detailRow = "On-demand"
+
+    /// A list problem said away from the form, where the list is not in view.
+    package static func listProblem(_ message: String) -> String {
+        "Return to the form, under \(section): \(message)"
+    }
 }
 
 #if os(iOS)
@@ -271,8 +276,8 @@ public nonisolated enum IOSOnDemandStrings {
 
         /// iOS shares the current SSID with an app whose VPN configuration is installed; no location prompt is shown.
         private func addCurrent() async {
-            guard let connectedNetwork else { return }
-            switch await connectedNetwork() {
+            guard let connectedNetwork, let reading = await model.readConnectedNetwork(connectedNetwork) else { return }
+            switch reading {
             case let .ssid(name):
                 switch model.iosOnDemand.add(name) {
                 case .added: listMessage = nil

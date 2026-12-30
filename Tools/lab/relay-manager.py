@@ -76,7 +76,7 @@ class RelayManager:
         self.script = str(root / "Tools/lab/tart/host/udp-relay.py")
         self.state, self.runner = state, runner or RelayRunner()
         self.control = state / "control.json"
-        # The peer this tree's relay was started for. `stop` and `status` find the relay by it, so they need no address.
+        # The peer this tree's relay was last started for. `stop`, `status` and a later `start` need no address because of it.
         self.peer_file = state / "relay.peer"
         self.endpoint = endpoint or self.remembered() or PEER_ENDPOINT
 
@@ -173,8 +173,7 @@ class RelayManager:
         if foreign:
             raise RuntimeError("foreign listener retained; PID(s): " + ",".join(map(str, foreign)))
         (self.state / "relay.pid").unlink(missing_ok=True)
-        if not self.peer_file.is_symlink():
-            self.peer_file.unlink(missing_ok=True)
+        # relay.peer stays: a fault row stops the relay and starts it again without naming the peer.
         return "relay stopped"
 
     def status(self):

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -163,6 +164,69 @@ func TestRoamBackToEarlierEndpointIsNotIntent(t *testing.T) {
 	}
 }
 
+// A peer that replaces another one at the same destination does not take over
+// its send attempts; its own first send, although it fails, is intent.
+func TestReplacementPeerDoesNotInheritTheDestinationsAttempts(t *testing.T) {
+	r := newSendRig(t)
+	const a = "192.0.2.1:51820"
+	r.send(a, 3, true)
+	r.rx = 100
+	r.sample(0, a)
+	r.sample(1, a) // the last attempt is now older than the previous sample
+	r.take()
+	r.pk, r.tx, r.rx = [32]byte{8}, 0, 0
+	for sec := 2; sec <= 40; sec++ {
+		r.sample(sec, a)
+	}
+	if len(r.win) != 0 {
+		t.Fatalf("an idle new peer raised %+v", r.win)
+	}
+}
+
+func TestNewPeersFailedFirstSendStartsAWindow(t *testing.T) {
+	r := newSendRig(t)
+	const a = "192.0.2.1:51820"
+	r.sample(0, a)
+	r.take()
+	r.pk = [32]byte{8}
+	r.send(a, 1, false)
+	r.sample(1, a)
+	r.sample(15, a)
+	if len(r.win) != 0 {
+		t.Fatalf("before the window: %+v", r.win)
+	}
+	r.sample(16, a)
+	if len(r.win) != 1 || r.win[0].Since != rfc3339(r.t0.Add(time.Second)) {
+		t.Fatalf("want one window from the first sample of the peer, got %+v", r.win)
+	}
+}
+
+// Two peers may name one destination: what reaches it for one is not intent of
+// the other.
+func TestSharedDestinationSendsOfOnePeerAreNotAnothersIntent(t *testing.T) {
+	r := newSendRig(t)
+	const a = "192.0.2.1:51820"
+	busy, idle := [32]byte{7}, [32]byte{8}
+	rx := uint64(0)
+	for sec := 0; sec <= 40; sec++ {
+		r.send(a, 1, true)
+		rx += 32 // the busy peer is answered
+		st := uapiState{Peers: []uapiPeer{
+			{PublicKey: busy, Endpoint: a, TxBytes: r.tx, RxBytes: rx},
+			{PublicKey: idle, Endpoint: a},
+		}}
+		attachSendStats(&st, r.bind)
+		r.h.observe(r.t0.Add(time.Duration(sec)*time.Second), st, func(_ EventKind, v any) {
+			if w, ok := v.(txWithoutRxEvent); ok {
+				r.win = append(r.win, w)
+			}
+		})
+	}
+	if len(r.win) != 0 {
+		t.Fatalf("the idle peer raised %+v", r.win)
+	}
+}
+
 // Failing sends are outbound intent, but never shorten the window: a few
 // seconds of EHOSTUNREACH (wake, roam, a pf reload) must not raise it early.
 func TestFailingSendsCountAsIntentButNeverRaiseTheWindowEarly(t *testing.T) {
@@ -209,5 +273,35 @@ func TestReplyEndsFailingSendEpisode(t *testing.T) {
 	r.sample(40, a)
 	if len(r.win) != 0 {
 		t.Fatalf("window after a reply: %+v", r.win)
+	}
+}
+
+func TestSendWarningNeedsASendToEnd(t *testing.T) {
+	var lines []string
+	w := sendWarnings{}
+	key := [32]byte{1}
+	sample := func(endpoint string, attempts, failures, streak uint64) int {
+		before := len(lines)
+		w.observe([]uapiPeer{{PublicKey: key, Endpoint: endpoint, SendAttempts: attempts, SendFailures: failures, SendFailStreak: streak}},
+			func(f string, _ ...any) { lines = append(lines, f) })
+		return len(lines) - before
+	}
+	const a, b = "192.0.2.1:1", "192.0.2.2:1"
+	if sample(a, 5, 5, 5) != 1 || sample(a, 9, 9, 9) != 0 {
+		t.Fatal("not warned once", lines)
+	}
+	if sample(a, 9, 9, 0) != 0 || len(w) != 0 {
+		t.Fatal("a reset counted as a success", lines)
+	}
+	if sample(a, 14, 14, 5) != 1 || sample(a, 15, 14, 0) != 1 || !strings.Contains(lines[len(lines)-1], "succeeding") {
+		t.Fatal("success not reported", lines)
+	}
+	if sample(a, 20, 19, 5) != 1 || sample(b, 0, 0, 0) != 0 || len(w) != 0 {
+		t.Fatal("endpoint change", lines)
+	}
+	sample(a, 25, 24, 5)
+	w.observe(nil, func(string, ...any) {})
+	if len(w) != 0 || sample(a, 25, 24, 5) != 1 {
+		t.Fatal("removed peer kept", lines)
 	}
 }

@@ -373,6 +373,7 @@ extension DaemonClient {
     /// is older than this app, is reported as ``DaemonClientError/serviceOutdated(daemonBuild:protocolVersion:)``. Any other
     /// mismatch (a newer daemon, or one older than the oldest hand-over version) keeps the first refusal.
     package func greet() async throws -> HelloReply {
+        let connection = epoch
         do {
             guard case let .hello(hello) = try await exchange(.hello(clientVersion: version, clientBuild: clientBuild)) else {
                 throw DaemonError.malformedMessage
@@ -381,7 +382,7 @@ extension DaemonClient {
         } catch DaemonError.appTooOld {
             throw DaemonClientError.appTooOld
         } catch let refusal as DaemonError where refusal.isProtocolMismatch {
-            guard let older = try await greetOlderService() else { throw refusal }
+            guard let older = try await greetOlderService(on: connection) else { throw refusal }
             throw DaemonClientError.serviceOutdated(daemonBuild: older.daemonBuild, protocolVersion: older.protocolVersion)
         }
     }
@@ -393,9 +394,11 @@ extension DaemonClient {
         preparingOlderService = true
         defer { preparingOlderService = false }
         await disconnect()
+        // From here the transport is the hand-over's: an earlier connection attempt that fails late must not close it.
+        transportAttempt = nil
         do {
             try await transport.connect(callbacks: XPCClientCallbacks())
-            guard let older = try await greetOlderService() else { throw DaemonError.disconnected }
+            guard let older = try await greetOlderService(on: epoch) else { throw DaemonError.disconnected }
             let reply = try await exchangeOlder(.prepareForUpdate, protocolVersion: older.protocolVersion, authorization: authorization)
             guard case .ok = reply else { throw DaemonError.malformedMessage }
         } catch {
@@ -407,9 +410,11 @@ extension DaemonClient {
     }
 
     /// The hello of a daemon that is older than this app, in the newest older protocol version it answers; nil when none does.
-    private func greetOlderService() async throws -> HelloReply? {
+    /// `connection` is the epoch it belongs to: one that replaced it is not asked in an older version.
+    private func greetOlderService(on connection: Int) async throws -> HelloReply? {
         let hello = Request.hello(clientVersion: version, clientBuild: clientBuild)
         for candidate in (ProtocolCompatibility.oldestHandoverProtocolVersion ..< Envelope.currentProtocolVersion).reversed() {
+            guard epoch == connection else { throw DaemonError.disconnected }
             do {
                 guard case let .hello(older) = try await exchangeOlder(hello, protocolVersion: candidate) else { return nil }
                 return older.protocolVersion == candidate && older.daemonBuild < clientBuild ? older : nil

@@ -60,6 +60,9 @@ case "$name" in
       get)
         [[ "${FAKE_SNAPSHOT:-1}" == 1 || "$2" != *-approved ]] || exit 1
         if [[ "$2" == *-approved && "${FAKE_RUNNING_SNAPSHOT:-0}" == 1 ]]; then printf 'running\n'; exit; fi
+        # One clone by its full name, so that a case can tell two `approved` snapshots apart.
+        [[ "$2" != "${FAKE_MISSING_CLONE:-}" ]] || exit 1
+        if [[ "$2" == "${FAKE_RUNNING_CLONE:-}" ]]; then printf 'running\n'; exit; fi
         if [[ "$2" == macos2[67]-wgex && -f "$FAKE_STATE" ]]; then cat "$FAKE_STATE"; else printf 'stopped\n'; fi
         ;;
       list) printf 'Source Name State\nlocal macos26-wgex-approved stopped\nlocal macos27-wgex stopped\nlocal macos27-base stopped\n' ;;
@@ -91,7 +94,8 @@ case "$name" in
             printf '%s\n' "${FAKE_ADMIN:-system-dialog}"
             ;;
           # The guest's daemon (a guest script's name travels on stdin, so its first argument is what the command line shows): facts come from the files 1, 2, ... of FAKE_FACTS_DIR (one per call, the last file repeats),
-          # the build floor from FAKE_FLOOR (1: it is the cause) and FAKE_RESET_FAIL (1: floor.sh reset fails).
+          # the build floor from FAKE_FLOOR (1: above the bundle until floor.sh reset or clear removes it, stuck: always above) and
+          # FAKE_RESET_FAIL (1: floor.sh reset removes the floor, then fails to load the daemon).
           *' bash facts '*)
             n=0
             if [[ -f "$FAKE_FACTS_DIR/n" ]]; then read -r n <"$FAKE_FACTS_DIR/n"; fi
@@ -99,12 +103,16 @@ case "$name" in
             printf '%s\n' "$n" >"$FAKE_FACTS_DIR/n"
             if [[ -f "$FAKE_FACTS_DIR/$n" ]]; then cat "$FAKE_FACTS_DIR/$n"; else cat "$FAKE_FACTS_DIR/last"; fi
             ;;
-          # settings-check.sh: the saved kill switch (FAKE_KILLSWITCH true|false, FAKE_KILLSWITCH_FAIL=1 unreadable) and the pf and
+          # settings-check.sh: the saved kill switch (FAKE_KILLSWITCH true|false, FAKE_KILLSWITCH_FAIL=1 unreadable,
+          # FAKE_KILLSWITCH_FAIL=late: fails after the value; FAKE_KILLSWITCH_NOTICE and _EXTRA: a line on stderr or stdout) and the pf and
           # route read, whose neighbour row carries an Expire countdown that differs on every call (FAKE_RULES_CHANGE=1: the
           # rules differ from the second read on).
           *' bash killswitch '*)
+            [[ -z "${FAKE_KILLSWITCH_NOTICE:-}" ]] || printf '%s\n' "$FAKE_KILLSWITCH_NOTICE" >&2
             [[ "${FAKE_KILLSWITCH_FAIL:-0}" != 1 ]] || exit 1
             printf 'killSwitch=%s\n' "${FAKE_KILLSWITCH:-true}"
+            [[ -z "${FAKE_KILLSWITCH_EXTRA:-}" ]] || printf '%s\n' "$FAKE_KILLSWITCH_EXTRA"
+            [[ "${FAKE_KILLSWITCH_FAIL:-0}" != late ]] || exit 1
             ;;
           *' bash pf-routes'*)
             n=0
@@ -116,11 +124,18 @@ case "$name" in
             printf 'at %s.5\n== pf anchor\n%s\n== routes\nInternet:\nDestination        Gateway            Flags               Netif Expire\ndefault            192.168.64.1       UGScg                 en0\n192.168.64.1       0:1c:42:11:22:33   UHLWIir               en0   %s\n' "$n" "$rule" "$((1200 - n * 31))"
             ;;
           *' bash cause'*)
-            [[ "${FAKE_FLOOR:-0}" == 1 ]] || exit 1
+            if [[ "${FAKE_FLOOR:-0}" == 0 || ("$FAKE_FLOOR" == 1 && -f "$FAKE_FACTS_DIR/floor-removed") ]]; then
+              printf 'floor: not the cause (floor 0, bundle build 1)\nfloor: latest daemon failure in the log: startup failed, type: StateError case: synthetic code: 7\n'
+              exit 1
+            fi
             printf 'floor: daemon build floor 3 is above this bundle (build 1): FloorError downgradeDetected\n'
             ;;
-          *' bash reset'*) [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1 ;;
-          *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
+          *' bash reset'*)
+            : >"$FAKE_FACTS_DIR/floor-removed"
+            [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1
+            ;;
+          *' bash clear'*) : >"$FAKE_FACTS_DIR/floor-removed" ;;
+          *LaunchDaemons*plist*'basename'*) printf '%s\n' "${FAKE_LABEL:-com.magrathean.WGEXApp.dev.daemon}" ;;
           *'launchctl print'*) printf '\tstate = running\n' ;;
         esac
         ;;
@@ -146,6 +161,7 @@ case "$name" in
         [[ "${FAKE_HV:-1}" == 1 ]] || exit 1
         if [[ "$command" == *wgex-lab-host* ]]; then [[ "${FAKE_MARKER:-1}" == 1 ]] || exit 1; fi
         ;;
+      *stop-capture.sh*) [[ "${FAKE_CAPTURE_ENDED:-0}" != 1 ]] || { echo 'capture had already ended before it was stopped: en0' >&2; exit 1; } ;;
       *shutdown*) printf 'stopped\n' >"$FAKE_STATE" ;;
       *ax-dump.applescript* | *ax-action.applescript*)
         [[ "${FAKE_AX_FAIL:-0}" == 0 ]] || exit 1
@@ -156,7 +172,10 @@ case "$name" in
   sysctl) printf '0\n' ;;
   ssh-keyscan) [[ "${FAKE_KEYSCAN:-1}" == 1 ]] && printf '%s ssh-ed25519 %s\n' "${!#}" "${FAKE_HOSTKEY:-AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTheLabTrustTestOnly0000000000000}" ;;
   codesign) [[ "${FAKE_SIGNED:-1}" == 1 ]] ;;
-  shasum) [[ "${FAKE_RECEIPT:-1}" == 1 ]] ;;
+  shasum)
+    # `-c` checks the build receipt; without it the caller wants a digest (the scripts saved beside an evidence file).
+    if [[ " $* " == *' -c '* ]]; then [[ "${FAKE_RECEIPT:-1}" == 1 ]]; else printf '%064d  -\n' 0; fi
+    ;;
   scp | ditto) : ;;
   *) printf 'unexpected fake %s\n' "$name" >&2; exit 1 ;;
 esac
@@ -229,6 +248,11 @@ absent 'host refusal precedes create' 'vm-tart create'
 run_ok 'host 26 accepted' env FAKE_HOST_VERSION=26.6.2 bash "$base/create.sh" --dry-run
 run_ok 'create without approval only plans' bash "$base/create.sh" --dry-run
 absent 'no implicit download or VM mutation' 'vm-tart (create|set|run)'
+# Provisioning reads only the lab's own known-hosts file, so the printed steps must fill it first.
+# Each command stands alone on its line: a pasted trailing comment reaches `trust` as arguments in zsh, and it refuses them.
+if [[ "$(rg -o '^  (just lab trust|bash Tools/lab/tart/provision\.sh)$' "$work/output")" == $'  just lab trust\n  bash Tools/lab/tart/provision.sh' ]]; then
+  ok 'the printed steps pin the host key before provisioning'
+else bad 'the printed steps pin the host key before provisioning'; fi
 run_ok 'approved creation argv' bash "$base/create.sh" --dry-run --yes-download
 lifecycle_sequence 'create then resource settings in order' $'vm-tart create --from-ipsw=latest macos26-wgex\nvm-tart set macos26-wgex --cpu 4 --memory 8192 --disk-size 64'
 contains 'latest IPSW creation' 'vm-tart create --from-ipsw=latest macos26-wgex'
@@ -293,7 +317,26 @@ run_refuse 'suite error propagates after reset' 'simulated smoke failure' env FA
 contains 'failed suite still restores approved' 'vm-tart clone macos26-wgex-approved macos26-wgex'
 run_ok 'keep suppresses reset' bash "$base/run-tests.sh" --dry-run smoke --keep
 absent 'keep has no lifecycle mutations' 'vm-tart (delete|clone|run)'
+# The suite name is optional, with and without --keep.
+run_ok 'no suite name runs smoke' bash "$base/run-tests.sh" --dry-run
+contains 'the default suite is smoke' 'pfctl\ -s\ info'
+contains 'the default suite resets approved snapshot' 'vm-tart clone macos26-wgex-approved macos26-wgex'
+run_ok 'a lone keep runs smoke' bash "$base/lab.sh" --dry-run test --keep
+contains 'a lone keep still selects smoke' 'pfctl\ -s\ info'
+absent 'a lone keep has no lifecycle mutations' 'vm-tart (delete|clone|run)'
+run_ok 'keep needs no reset source' env FAKE_SNAPSHOT=0 bash "$base/run-tests.sh" --dry-run smoke --keep
+contains 'smoke without a reset source still runs under keep' 'pfctl\ -s\ info'
+for state in FAKE_SNAPSHOT=0 FAKE_RUNNING_SNAPSHOT=1; do
+  run_refuse "smoke refuses its reset source under $state" 'approved snapshot missing or running' env "$state" bash "$base/run-tests.sh" --dry-run smoke
+  absent "smoke does not start under $state" 'pfctl|vm-tart (delete|clone|run)'
+done
 run_refuse 'unknown suites refused' 'unknown suite' bash "$base/run-tests.sh" --dry-run invented
+run_refuse 'an unknown suite with keep is refused' 'unknown suite' bash "$base/run-tests.sh" --dry-run invented --keep
+run_refuse 'a repeated keep is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run --keep --keep
+run_refuse 'a repeated keep after the suite is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run smoke --keep --keep
+run_refuse 'a suite after keep is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run --keep smoke
+run_refuse 'a second suite is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run smoke smoke
+absent 'a refused command line never reaches the guest' 'vm-tart|ssh|scp'
 run_refuse 'reset needs explicit consent' 'explicit reset-btm' bash "$base/lab.sh" --dry-run reset-btm
 run_ok 'explicit remote reset wrapper' bash "$base/lab.sh" --dry-run reset-btm --yes-reset
 contains 'reset is invoked over SSH' 'reset-btm.sh'
@@ -303,6 +346,8 @@ run_refuse 'pcaps cannot land in repository' 'outside.*repository' env -u WGEX_B
 run_ok 'pcap fetch is guest scp only' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/tmp bash "$base/fetch-pcaps.sh" --dry-run
 contains 'pcap fetch uses scp' 'scp -F /dev/null'
 contains 'capture stops inside guest before fetch' 'capture/stop-capture.sh'
+run_refuse 'an ended capture fails the fetch' 'already ended before it was stopped: en0' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/tmp FAKE_CAPTURE_ENDED=1 bash "$base/fetch-pcaps.sh" --dry-run
+contains 'what an ended capture holds is fetched all the same' 'scp -F /dev/null'
 run_ok 'pcap override uses checkout-scoped manual captures' env WGEX_BUILD_ROOT="$work/builds" bash "$base/fetch-pcaps.sh" --dry-run
 tree="$(basename "$(python3 -I -B "$base/../../../Config/Scripts/build_root.py")")"
 contains 'manual captures use the canonical build root' "$work/builds/$tree/lab-captures/manual"
@@ -342,6 +387,16 @@ absent 'working-VM snapshot clones nothing' 'vm-tart (delete|clone|run)'
 run_refuse 'snapshot prefix of another family refused' 'snapshot prefix must start macos27-' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos26-wgex- bash "$base/snapshot.sh" --dry-run restore approved
 absent 'foreign prefix deletes nothing' 'vm-tart (delete|clone|run)'
 run_refuse 'snapshot prefix must end with a dash' 'snapshot prefix must start macos27-' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27-base bash "$base/snapshot.sh" --dry-run restore x
+# Smoke checks the very snapshot its reset restores, also when the prefix is not the VM name.
+smoke27=("${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27-)
+run_ok 'macOS 27 smoke ignores a missing macos27-wgex-approved' "${smoke27[@]}" FAKE_MISSING_CLONE=macos27-wgex-approved bash "$base/run-tests.sh" --dry-run smoke
+contains 'macOS 27 smoke ran' 'pfctl\ -s\ info'
+lifecycle_sequence 'macOS 27 smoke restores macos27-approved' $'vm-tart delete macos27-wgex\nvm-tart clone macos27-approved macos27-wgex\nvm-tart run --vnc-experimental --no-graphics macos27-wgex'
+absent 'macOS 27 smoke never reads macos27-wgex-approved' 'macos27-wgex-approved'
+for state in FAKE_MISSING_CLONE FAKE_RUNNING_CLONE; do
+  run_refuse "macOS 27 smoke refuses macos27-approved under $state" 'approved snapshot missing or running' "${smoke27[@]}" "$state=macos27-approved" bash "$base/run-tests.sh" --dry-run smoke
+  absent "macOS 27 smoke does not start under $state" 'pfctl|vm-tart (delete|clone|run)'
+done
 run_ok 'macOS 27 snapshot list' "${g27[@]}" WGEX_LAB_SNAPSHOT_PREFIX=macos27- bash "$base/snapshot.sh" --dry-run list
 output_has 'macOS 27 list shows macos27-base' 'macos27-base'
 output_lacks 'macOS 27 list hides the working VM' 'macos27-wgex stopped'
@@ -373,6 +428,20 @@ if cmp -s "$kh" "$work/known_hosts.before"; then ok 'refused trust keeps both li
 rm -f "$kh"
 run_ok 'trust creates a missing file' "${g27[@]}" WGEX_LAB_KNOWN_HOSTS="$kh" FAKE_HOSTKEY="$k27" bash "$base/lab.sh" --dry-run trust
 trust_lines 'a new file holds the one tagged line' "192.0.2.* ssh-ed25519 $k27 wgex-lab-guest=macos27"
+# Without fixture tools a dry run only plans. The recording stubs stay on PATH, so a lookup would show in the log.
+mkdir "$work/trust-plan"
+kh="$work/trust-plan/known_hosts"
+trust_plan=(env -u WGEX_LAB_TEST_BIN WGEX_LAB_VM_ROOT="$work/bin" WGEX_LAB_KNOWN_HOSTS="$kh" bash "$base/lab.sh" --dry-run trust)
+run_ok 'ordinary dry-run trust succeeds without a known-hosts file' "${trust_plan[@]}"
+output_has 'ordinary dry-run trust prints the lookup it would make' '^dry-run: ssh-keyscan -t ed25519 '
+output_has 'ordinary dry-run trust says the pin is only planned' '^ssh-host-key-pinned: plan '
+absent 'ordinary dry-run trust looks nothing up' '^(vm-tart|ssh|ssh-keyscan)( |$)'
+if [[ -z "$(ls -A "$work/trust-plan")" ]]; then ok 'ordinary dry-run trust writes no file'; else bad 'ordinary dry-run trust wrote a file'; fi
+printf '192.0.2.* ssh-ed25519 %s wgex-lab-guest=macos26\n' "$k26" >"$kh"
+run_ok 'ordinary dry-run trust succeeds over a pinned key' "${trust_plan[@]}"
+absent 'ordinary dry-run trust over a pinned key looks nothing up' '^(vm-tart|ssh|ssh-keyscan)( |$)'
+trust_lines 'ordinary dry-run trust leaves the pinned key alone' "192.0.2.* ssh-ed25519 $k26 wgex-lab-guest=macos26"
+if [[ "$(ls -A "$work/trust-plan")" == known_hosts ]]; then ok 'ordinary dry-run trust leaves no temporary file'; else bad 'ordinary dry-run trust left another file'; fi
 # Guest scripts read the lab user from the marker (guard.sh guest_lab_user); {} keeps labuser.
 mkdir -p "$work/marker-bin"
 # The marker's bytes: none with FAKE_MARKER_EMPTY=1, else FAKE_MARKER_CONTENT, else {"user":FAKE_MARKER_USER}, else {}
@@ -531,6 +600,61 @@ for script in asu.sh seed-tcc.sh gap-actions.sh verdict-actions.sh wrapping-key.
   if [[ "$order" == ok ]]; then ok "$script runs guest_guard before acting"; else bad "$script runs guest_guard before acting"; fi
 done
 if [[ -e "$work/pfctl-out" ]]; then bad 'pfctl capture made no output directory before its guard'; else ok 'pfctl capture made no output directory before its guard'; fi
+# The rule capture reports a failed cleanup. The fake sudo answers for pfctl and runs nothing; FAKE_PF_FAIL holds ;-separated
+# status:pattern pairs, and a pfctl call whose arguments match a pattern fails with that status. "held " precedes the arguments
+# once the reference was acquired.
+mkdir -p "$work/pf-bin" "$work/pf-rules"
+printf 'block drop all\n' >"$work/pf-rules/one.pf"
+cat >"$work/pf-bin/sudo" <<'SUDO'
+#!/usr/bin/env bash
+call="$*"
+if grep -q 'pfctl -E$' "$FAKE_LOG"; then call="held $call"; fi
+printf 'sudo %s\n' "$*" >>"$FAKE_LOG"
+IFS=';' read -r -a failures <<<"${FAKE_PF_FAIL:-}"
+for failure in ${failures[@]+"${failures[@]}"}; do
+  # shellcheck disable=SC2053 # the right side is a pattern on purpose
+  if [[ "$call" == ${failure#*:} ]]; then exit "${failure%%:*}"; fi
+done
+case "$*" in
+  '-n pfctl -E') printf 'Token : 7\n' ;;
+  '-n pfctl -s info') printf 'Status: Disabled\n' ;;
+esac
+SUDO
+chmod +x "$work/pf-bin/sudo"
+capture_run=0
+# pf_capture TITLE STATUS FAILURES [RULES]: one capture into a new folder that must end with exactly this status.
+pf_capture() {
+  local title="$1" want="$2" failures="$3" got=0
+  shift 3
+  capture_run=$((capture_run + 1))
+  : >"$FAKE_LOG"
+  env PATH="$work/pf-bin:$work/marker-bin:$PATH" FAKE_PF_FAIL="$failures" bash "$stage/pfctl-capture.sh" "$work/pf-capture-$capture_run" "$@" >"$work/output" 2>&1 || got=$?
+  if [[ "$got" == "$want" ]]; then ok "$title"; else
+    bad "$title (status $got, expected $want)"
+    cat "$work/output"
+  fi
+}
+empties='sudo -n pfctl -o none -a com.apple/wgex -f /dev/null'
+releases='sudo -n pfctl -X 7'
+pf_capture 'rule capture without rule sets succeeds' 0 ''
+absent 'rule capture without rule sets leaves the anchor alone' '-a com.apple/wgex -f'
+pf_capture 'rule capture and its cleanup succeed' 0 '' "$work/pf-rules"
+contains 'rule capture empties the anchor' "$empties"
+contains 'rule capture releases its reference' "$releases"
+output_lacks 'a clean rule capture reports no cleanup failure' 'could not be'
+pf_capture 'rule capture fails when the anchor cannot be emptied' 1 '4:*-f /dev/null' "$work/pf-rules"
+output_has 'rule capture says the anchor could not be emptied' 'the WGEX anchor could not be emptied'
+pf_capture 'a refused rule set stays a failure after a good cleanup' 1 '3:*/one.pf' "$work/pf-rules"
+contains 'a refused rule set still empties the anchor' "$empties"
+pf_capture 'a failed cleanup keeps the status of an earlier capture failure' 3 '3:*wgex -vsr;4:*-f /dev/null' "$work/pf-rules"
+output_has 'an earlier capture failure does not hide the failed cleanup' 'the WGEX anchor could not be emptied'
+pf_capture 'a capture failure with the reference held keeps its status' 5 '5:held *-s References' "$work/pf-rules"
+contains 'a capture failure with the reference held still releases it' "$releases"
+pf_capture 'a failed release keeps the status of an earlier capture failure' 5 '5:held *-s References;4:*pfctl -X 7' "$work/pf-rules"
+output_has 'an earlier capture failure does not hide the failed release' 'the pf reference could not be released'
+pf_capture 'a failed release is a failure' 4 '4:*pfctl -X 7' "$work/pf-rules"
+output_has 'rule capture says the reference could not be released' 'the pf reference could not be released'
+absent 'no rule set is loaded after a failed release' '-a com.apple/wgex -f'
 for script in gap-actions.sh start-capture.sh stop-capture.sh; do
   case "$script" in gap-actions.sh) argv=(none) ;; start-capture.sh) argv=(en0 audit) ;; *) argv=() ;; esac
   run_refuse "$script refuses a whitespace-only marker before acting" 'lab marker is empty' "${mb[@]}" FAKE_MARKER_CONTENT='  ' bash "$stage/$script" ${argv[@]+"${argv[@]}"}
@@ -778,8 +902,19 @@ if [[ ! -e "$work/traffic-out" ]]; then ok 'a traffic dry run writes nothing'; e
 run_refuse 'traffic refuses an unknown profile' 'usage: just lab' bash "$traffic" --dry-run run --profile everything --out "$work/traffic-out"
 run_refuse 'traffic refuses a run without an evidence folder' 'say where the evidence goes' bash "$traffic" --dry-run run --profile split
 run_refuse 'traffic refuses an echo port that is not a port' 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 22x
-for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
-  run_refuse "the traffic guest script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' bash -c 'cat "$1/guard.sh" "$1/traffic.sh" | env "$2" bash -s -- snapshot' _ "$stage" "$setting"
+run_ok 'traffic accepts the highest TCP port as the echo port' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 65535
+for port in 65536 99999; do
+  run_refuse "traffic refuses echo port $port in a dry run" 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port "$port"
+  # Without --out a live run can start nothing even if this check is lost; the usage error shows that the port is checked first.
+  run_refuse "traffic refuses echo port $port in a live run before it prepares evidence" 'usage: just lab' bash "$traffic" run --profile split --echo-port "$port"
+  absent "traffic with echo port $port touches neither guest nor peer" 'vm-tart|limactl'
+done
+if [[ ! -e "$work/traffic-out" ]]; then ok 'a refused echo port writes no evidence'; else bad 'a refused echo port wrote evidence'; fi
+# The guest stubs (mb) honour both settings; the host's fake sysctl always answers 0. The marker is missing, so that a VM check
+# that let a case through still ends in a refusal (for the wrong reason, a failure) and never in the observer on this host.
+for case in '26.6.2 0' '25.6 1'; do
+  read -r version hv <<<"$case"
+  run_refuse "the traffic guest script refuses a failed guest VM check (macOS $version, hypervisor $hv)" 'macOS 26 or 27 VM required' bash -c 'stage="$1"; shift; cat "$stage/guard.sh" "$stage/traffic.sh" | "$@" bash -s -- snapshot' _ "$stage" "${mb[@]}" FAKE_GUEST_VERSION="$version" FAKE_HV="$hv" FAKE_MARKER_STAT=
 done
 mkdir -p "$work/m07-stage"
 cp "$base/guest/guard.sh" "$base/../m07/guest/export-restore.sh" "$work/m07-stage/"
@@ -846,6 +981,94 @@ run_refuse 'clean ssh keeps the guest marker check before anything changes' 'mar
 absent 'no guest script ran after the refused check' "vm-tart exec -i macos26-wgex $gp bash -s"
 run_refuse 'the guest script refuses a host that is not a VM, before sudo' 'VM required' bash "$base/guest/clean-ssh.sh" admin apply 'ssh-ed25519 AAAA'
 run_refuse 'the guest script refuses a mode other than apply or remove' 'mode must be' bash "$base/guest/clean-ssh.sh" admin enable
+# The whole guest script on inert text: a copy whose absolute paths lead into the work directory, with fakes for every system
+# tool it calls. The fake sudo runs nothing.
+cs="$work/clean-ssh"
+cs_file="$cs/Users/admin/.ssh/authorized_keys"
+mkdir -p "$cs/bin" "$cs/read-fail" "$cs/filter-fail" "$cs/temp-fail" "$cs/Users/admin/.ssh"
+: >"$cs/marker"
+sed -e "s|/Users/|$cs/Users/|g" -e "s|/var/db/wgex-lab-host|$cs/marker|g" -e "s|/etc/ssh/|$cs/etc-ssh/|g" -e "s|/usr/bin/nc |nc |g" "$base/guest/clean-ssh.sh" >"$cs/clean-ssh.sh"
+cat >"$cs/bin/fake" <<'FAKE'
+#!/usr/bin/env bash
+case "${0##*/} $*" in
+  'sw_vers -productVersion') echo 26.6.2 ;;
+  'sysctl -n kern.hv_vmm_present') echo 1 ;;
+  'id -un') echo admin ;;
+  stat*) echo 0:644 ;;
+  'sudo -n tee '*) cat >/dev/null ;;
+  'sudo -n /usr/sbin/sshd -T '*) printf '%s\n' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes' 'authenticationmethods publickey' ;;
+  'sudo -n launchctl enable '*) : >"$FAKE_SSHD" ;;
+  'sudo -n launchctl disable '*) rm -f "$FAKE_SSHD" ;;
+  sudo*) ;;
+  nc*) [[ -e "$FAKE_SSHD" ]] ;;
+  *) exit 97 ;;
+esac
+FAKE
+chmod +x "$cs/bin/fake"
+for tool in sw_vers sysctl id stat sudo nc; do ln -s fake "$cs/bin/$tool"; done
+# A read that breaks off after the first line, and a filter that fails.
+cat >"$cs/read-fail/cat" <<'FAKE'
+#!/bin/sh
+head -n 1 "$2"
+exit 1
+FAKE
+printf '#!/bin/sh\nexit 2\n' >"$cs/filter-fail/grep"
+printf '#!/bin/sh\nexit 1\n' >"$cs/temp-fail/mktemp"
+chmod +x "$cs/read-fail/cat" "$cs/filter-fail/grep" "$cs/temp-fail/mktemp"
+cs_run=(env PATH="$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin)
+same_file() { if cmp -s "$2" "$3"; then ok "$1"; else
+  bad "$1"
+  diff "$2" "$3" || true
+fi; }
+cs_body="AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'A%.0s' {1..43})"
+cs_key="ssh-ed25519 $cs_body"
+{
+  printf '# lab notes: wgex-lab-ssh\n\n'
+  printf '%s wgex-lab-ssh-backup\n' "$cs_key"
+  printf '%s wgex-lab-ssh old\n' "$cs_key"
+  printf '%s my wgex-lab-ssh\n' "$cs_key"
+  printf '%s  wgex-lab-ssh\n' "$cs_key"
+  printf '%s wgex-lab-ssh \n' "$cs_key"
+  printf 'restrict %s wgex-lab-ssh\n' "$cs_key"
+  printf '#%s wgex-lab-ssh\n' "$cs_key"
+  printf 'ssh-ed25519 AAAA wgex-lab-ssh\n'
+  printf 'ssh-rsa AAAAB3Nza wgex-lab-ssh\n'
+  printf '%s someone@example.com\n\n\n' "$cs_key"
+} >"$cs/others"
+{
+  cat "$cs/others"
+  printf '%s wgex-lab-ssh\n' "$cs_key"
+} >"$cs/applied"
+cp "$cs/others" "$cs_file"
+for turn in first second; do
+  run_ok "clean ssh apply succeeds on text fixtures ($turn)" "${cs_run[@]}" apply "$cs_key"
+  same_file "apply keeps every other line and holds one lab entry ($turn)" "$cs/applied" "$cs_file"
+done
+run_ok 'clean ssh apply replaces an earlier lab key' "${cs_run[@]}" apply "ssh-ed25519 ${cs_body%A}B"
+if [[ "$(rg -c '^ssh-ed25519 \S{68} wgex-lab-ssh$' "$cs_file")" == 1 ]]; then ok 'a new lab key leaves one lab entry'; else bad 'a new lab key leaves one lab entry'; fi
+for turn in first second; do
+  run_ok "clean ssh remove succeeds on text fixtures ($turn)" "${cs_run[@]}" remove
+  same_file "remove keeps every other line and no lab entry ($turn)" "$cs/others" "$cs_file"
+done
+printf '%s someone@example.com' "$cs_key" >"$cs_file"
+run_ok 'clean ssh apply accepts a last line without a newline' "${cs_run[@]}" apply "$cs_key"
+printf '%s someone@example.com\n%s wgex-lab-ssh\n' "$cs_key" "$cs_key" >"$cs/joined"
+same_file 'the lab entry does not join a last line without a newline' "$cs/joined" "$cs_file"
+for fault in read filter; do
+  for mode in apply remove; do
+    args=("$mode")
+    if [[ "$mode" == apply ]]; then args+=("$cs_key"); fi
+    cp "$cs/applied" "$cs_file"
+    : >"$cs/sshd-on"
+    run_refuse "clean ssh $mode stops on a $fault error" 'cannot read or filter authorized_keys' env PATH="$cs/$fault-fail:$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin "${args[@]}"
+    same_file "a $fault error in $mode leaves the file as it was" "$cs/applied" "$cs_file"
+  done
+  if [[ ! -e "$cs/sshd-on" ]]; then ok "a $fault error in remove still turns Remote Login off"; else bad "a $fault error in remove still turns Remote Login off"; fi
+done
+printf '%s wgex-lab-ssh\n' "$cs_key" >"$cs_file"
+run_ok 'clean ssh remove succeeds when only the lab entry is there' "${cs_run[@]}" remove
+if [[ -z "$(ls -A "$cs/Users/admin/.ssh")" ]]; then ok 'no empty or temporary file is left behind'; else bad 'no empty or temporary file is left behind'; fi
+run_ok 'clean ssh remove needs no temporary file without authorized_keys' env PATH="$cs/temp-fail:$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin remove
 # `ondemand`: the on-demand rows of issue 10. Plans and refusals only here; the scenarios run in a VM.
 od="$base/ondemand.sh"
 run_ok 'ondemand list names the five runnable rows' bash "$od" --dry-run list
@@ -859,7 +1082,7 @@ run_refuse 'run needs an evidence directory' 'usage: just lab' env -u WGEX_LAB_E
 run_refuse 'an unknown row is refused before the guest' 'unknown row' bash "$od" --dry-run run OD-NOPE --out "$work/od-out"
 run_refuse 'a loss that is not whole seconds is refused' 'usage: just lab' bash "$od" --dry-run run OD-DUP-EVENTS --out "$work/od-out" --loss 0
 run_refuse 'a pending row never runs and never passes' 'OD-SIGNIN-EXTEND: FAIL cannot be made' bash "$od" --dry-run run OD-SIGNIN-EXTEND --out "$work/od-out"
-output_has 'the pending reason is printed with the failure' 'No product surface'
+output_has 'the pending reason is printed with the failure' 'No lab driver yet'
 run_refuse 'a hardware row never runs and never passes' 'OD-WIFI-ROAM: FAIL cannot be made' bash "$od" --dry-run run OD-WIFI-ROAM --out "$work/od-out"
 run_ok 'the pending list is generated from the catalogue' bash "$od" pending
 output_has 'pending lists a gap row from rows.json' 'M5.4-06 \| gap'
@@ -911,6 +1134,56 @@ contains 'the guest is stopped through the wrapper' 'vm-tart stop macos26-wgex'
 absent 'the floor file is left alone when the floor is not the cause' ' bash (reset|clear)'
 set_facts 500
 run_refuse 'a daemon that is still old after the reboot fails with the reason' 'older-than-install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap --reboot
+# The floor was the first cause and is gone; the restarted daemon fails for another reason. The verdict comes from a fresh read.
+set_facts 500
+run_refuse 'a different failure after the floor was removed is not called a floor refusal' 'not running after the restart and the build floor was not found above the bundle' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor --reboot
+if [[ "$(rg -o ' bash (cause|reset|clear)$|^vm-tart (stop|run) ' "$FAKE_LOG" | tr '\n' ',' || true)" == ' bash cause, bash reset, bash clear,vm-tart stop ,vm-tart run , bash cause,' ]]; then ok 'the floor is read again after the restart'; else bad 'no fresh floor read after the restart'; fi
+output_has 'the fresh reading and the latest daemon failure are shown' 'latest daemon failure in the log: startup failed, type: StateError'
+output_lacks 'no second reset is advised' 'Rerun bootstrap with --reset-floor'
+set_facts 500
+run_refuse 'a floor that is above the bundle after the restart is named, with the reset' 'the build floor is above the bundle. Rerun bootstrap with --reset-floor --reboot' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=stuck FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor --reboot
+# floor.sh itself, against a fake bundle, state file and log: only the current numbers name the floor.
+floor_root="$work/floor"
+mkdir -p "$floor_root/bin" "$floor_root/WGEX.app/Contents/Library/LaunchDaemons"
+: >"$floor_root/WGEX.app/Contents/Library/LaunchDaemons/com.magrathean.WGEXApp.dev.daemon.plist"
+cat >"$floor_root/bin/sudo" <<'SUDO'
+#!/usr/bin/env bash
+[[ "$1" != -n ]] || shift
+[[ "${FAKE_SUDO_FAIL:-0}" != 1 ]] || exit 1
+exec "$@"
+SUDO
+printf '#!/usr/bin/env bash\necho 7\n' >"$floor_root/bin/plutil"
+printf '#!/usr/bin/env bash\ncat "%s/log.txt"\n' "$floor_root" >"$floor_root/bin/log"
+chmod +x "$floor_root/bin/"*
+{
+  echo 'guest_guard() { :; }'
+  sed -e "s|^app=.*|app='$floor_root/WGEX.app'|" -e "s|^floor_file=.*|floor_file='$floor_root/min-build'|" -e "s|/usr/bin/log show|'$floor_root/bin/log' show|" "$base/guest/floor.sh"
+} >"$floor_root/floor.sh"
+floor_cause=(env PATH="$floor_root/bin:$PATH" bash "$floor_root/floor.sh" cause)
+refusal='startup failed, type: FloorError case: downgradeDetected code: 1'
+printf '%s\nLab adapter failure; detailed data withheld\nstartup failed, type: StateError case: synthetic code: 7\nLab adapter failure; detailed data withheld\n' "$refusal" >"$floor_root/log.txt"
+echo 3 >"$floor_root/min-build"
+run_refuse 'an old refusal in the log does not make a lower floor the cause' 'floor: not the cause .floor 3, bundle build 7.' "${floor_cause[@]}"
+output_has 'the old refusal is reported as an earlier one' 'holds an earlier build floor refusal'
+output_has 'the latest daemon failure is shown' 'latest daemon failure in the log: startup failed, type: StateError case: synthetic code: 7$'
+output_lacks 'the numbers are not contradicted' 'is above this bundle'
+for failure in 'Lab system adapter failure, code: 13' 'Lab host guard refused an adapter'; do
+  printf '%s\nLab adapter failure; detailed data withheld\n%s\n' "$refusal" "$failure" >"$floor_root/log.txt"
+  run_refuse "an old refusal is not the cause before: $failure" 'floor: not the cause' "${floor_cause[@]}"
+  output_has "the latest failure is: $failure" "latest daemon failure in the log: $failure\$"
+done
+rm "$floor_root/min-build"
+run_refuse 'a removed floor file is a floor of 0' 'floor: not the cause .floor 0, bundle build 7.' "${floor_cause[@]}"
+run_refuse 'a floor that cannot be read is unknown, whatever the log holds' 'floor: unknown' env FAKE_SUDO_FAIL=1 "${floor_cause[@]}"
+output_lacks 'an unread floor gives no numbers' 'above this bundle|not the cause'
+output_has 'a refusal beside an unread floor may be current' 'holds a build floor refusal; without the numbers it may be current or settled'
+output_lacks 'a refusal beside an unread floor is not called earlier' 'earlier'
+echo 9 >"$floor_root/min-build"
+run_ok 'a floor above the bundle is the cause' "${floor_cause[@]}"
+output_has 'the two numbers are named' 'build floor 9 is above this bundle .build 7.'
+: >"$floor_root/log.txt"
+run_ok 'a floor above the bundle is the cause with an empty log too' "${floor_cause[@]}"
+output_lacks 'an empty log gives no failure line' 'latest daemon failure'
 # A daemon that was started after the install, at the installed path, and shows as running, but answers no status request (a
 # daemon that refuses to start on purpose stays alive for 60 s): not a success, and not the "previous build" either.
 set_facts 1010
@@ -919,6 +1192,19 @@ cp "$facts_dir/1" "$facts_dir/last"
 run_refuse 'bootstrap does not accept a running daemon that answers no request' 'not-answering' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
 absent 'a daemon that is new but silent is not restarted as if it were old' ' bash restart '
 run_refuse 'bootstrap refuses an unknown argument' 'usage: clean-guest.sh' bash "$clean" --dry-run bootstrap --force
+# Without the test tools a dry run has no guest to ask: it prints the plan and runs nothing. The wrapper here only logs.
+mkdir -p "$work/plan-vm"
+# shellcheck disable=SC2016 # expanded by the logging wrapper
+printf '#!/usr/bin/env bash\necho vm-tart >>"$FAKE_LOG"\nexit 1\n' >"$work/plan-vm/vm-tart"
+chmod +x "$work/plan-vm/vm-tart"
+for flags in '' '--reset-floor' '--reboot' '--reset-floor --reboot'; do
+  # shellcheck disable=SC2086 # the flags are separate words
+  run_ok "clean bootstrap dry run prints its plan ($flags)" env -u WGEX_LAB_TEST_BIN WGEX_LAB_VM_ROOT="$work/plan-vm" bash "$base/lab.sh" --dry-run clean bootstrap $flags
+  output_has 'the plan is printed' '^Plan: load the daemon'
+  absent 'the plan runs no guest command' 'vm-tart'
+done
+run_refuse 'bootstrap refuses a guest whose daemon label is not the product one' 'no single daemon plist' env FAKE_LABEL=com.example.daemon bash "$clean" --dry-run bootstrap
+absent 'no daemon is loaded under a refused label' ' bash load '
 # Header: WGEX_LAB_ALLOW_DIRTY=1 reaches the evidence header as --allow-dirty (the measurement commands cannot pass a flag);
 # what the header then says about a dirty tree is tested in test_evidence_header.py.
 mkdir -p "$work/py-bin"
@@ -969,7 +1255,50 @@ run_refuse 'check killswitch fails when the saved value differs' 'killswitch: FA
 if rg -q '^killswitch: FAIL ' "$ev/killswitch-split-on.txt"; then ok 'the failing check is in the evidence file too'; else bad 'failing killswitch evidence'; fi
 rm -rf "$ev"
 run_refuse 'check killswitch fails, and says so, when the value cannot be read' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_KILLSWITCH_FAIL=1 bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+rm -rf "$ev"
+# A notice on stderr is not part of the saved value: on macOS 27 the host's readiness check (a macos26 VM) and the guest's guard
+# each print one. The value alone is compared, exactly; the notice stays visible.
+host_notice='lab: macOS 27 guest accepted; macOS 26 acceptance remains required'
+guest_notice='guest: macOS 27 accepted; macOS 26 acceptance remains required'
+ks_env=(env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_GUEST_VERSION=27.2)
+ks27=("${ks_env[@]}" WGEX_LAB_VM=macos27-wgex FAKE_KILLSWITCH_NOTICE="$guest_notice")
+ks_check=(bash "$base/lab.sh" --dry-run check killswitch --profile split --out "$ev" --expect)
+for setting in on:true off:false; do
+  expect="${setting%:*}" value="${setting#*:}"
+  run_ok "check killswitch $expect passes on the default VM running macOS 27" "${ks_env[@]}" FAKE_KILLSWITCH="$value" "${ks_check[@]}" "$expect"
+  output_has "the host's macOS 27 notice stays visible ($expect)" "^$host_notice\$"
+  if rg -qx "saved killSwitch=$value, expected killSwitch=$value" "$ev/killswitch-split-$expect.txt"; then ok "the evidence holds the value without the host's notice ($expect)"; else bad "killswitch evidence with a host notice ($expect)"; fi
+  rm -rf "$ev"
+  run_ok "check killswitch $expect passes on a macos27 VM whose guard prints a notice" "${ks27[@]}" FAKE_KILLSWITCH="$value" "${ks_check[@]}" "$expect"
+  output_has "the guest's macOS 27 notice stays visible ($expect)" "^$guest_notice\$"
+  if rg -qx "saved killSwitch=$value, expected killSwitch=$value" "$ev/killswitch-split-$expect.txt"; then ok "the evidence holds the value without the guest's notice ($expect)"; else bad "killswitch evidence with a guest notice ($expect)"; fi
+  rm -rf "$ev"
+done
+run_refuse 'a notice does not hide a saved value that differs' 'killswitch: FAIL the saved kill switch is killSwitch=false, expected killSwitch=true' "${ks27[@]}" FAKE_KILLSWITCH=false "${ks_check[@]}" on
+rm -rf "$ev"
+run_refuse 'an extra line on stdout fails the check' 'killswitch: FAIL the saved kill switch is killSwitch=true' "${ks27[@]}" FAKE_KILLSWITCH_EXTRA=unexpected "${ks_check[@]}" on
+rm -rf "$ev"
+run_refuse 'a read that fails after printing the expected value fails the check' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' "${ks27[@]}" FAKE_KILLSWITCH_FAIL=late "${ks_check[@]}" on
+output_has 'the reason of a failed read stays visible' "^$guest_notice\$"
 rm -rf "$ev" "$facts_dir/reads"
+# The guest script itself, with a fake plutil: only true or false is a saved value, and anything else says why it is refused.
+ks_home="$work/ks-home"
+mkdir -p "$ks_home/Library/Application Support/WGEX/profiles" "$work/ks-bin"
+touch "$ks_home/Library/Application Support/WGEX/profiles/one.json"
+cat >"$work/ks-bin/plutil" <<'PLUTIL'
+#!/usr/bin/env bash
+case "$2" in profile.name) echo wgex-lab-default ;; profile.protection.killSwitch) echo "$FAKE_SAVED" ;; *) exit 1 ;; esac
+PLUTIL
+chmod +x "$work/ks-bin/plutil"
+# As in the guest, the guard stands in front of the script: here a stub that allows everything.
+{
+  echo 'guest_guard() { :; }'
+  cat "$base/guest/settings-check.sh"
+} >"$work/ks-settings-check.sh"
+ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash "$work/ks-settings-check.sh" killswitch wgex-lab-default)
+run_ok 'the guest reads a saved kill switch' env FAKE_SAVED=true "${ks_read[@]}"
+output_has 'the guest prints the saved value' '^killSwitch=true$'
+run_refuse 'the guest says why an invalid saved kill switch is refused' '^FAIL wgex-lab-default has a saved killSwitch that is neither true nor false$' env FAKE_SAVED=invalid "${ks_read[@]}"
 run_ok 'check exclusions passes when only the Expire countdown moved' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
 output_has 'exclusions prints its check line' '^exclusions: ok pf rules and routes unchanged across the dump$'
 rm -rf "$ev" "$facts_dir/reads"

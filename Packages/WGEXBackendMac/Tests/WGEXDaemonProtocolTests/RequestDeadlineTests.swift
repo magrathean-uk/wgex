@@ -10,12 +10,13 @@ private struct RequestDeadlineTests {
     func `deadlines cover default hello and mutating long requests`() {
         #expect(RequestDeadline.duration(for: .status) == .seconds(5))
         #expect(RequestDeadline.duration(for: .hello(clientVersion: "1", clientBuild: 10)) == .seconds(10))
-        #expect(RequestDeadline.duration(for: .startIntent(profileID: UUID(), transport: nil, hasSecrets: false)) == .seconds(30))
-        #expect(RequestDeadline.duration(for: .stopCurrent(reason: .userRequested)) == .seconds(30))
-        #expect(RequestDeadline.duration(for: .performSecureInstall) == .seconds(30))
-        #expect(RequestDeadline.duration(for: .armOnDemand(profileID: UUID(), hasSecrets: false)) == .seconds(30))
-        #expect(RequestDeadline.duration(for: .disarmOnDemand(profileID: UUID())) == .seconds(30))
-        #expect(RequestDeadline.duration(for: .stop(profileID: UUID(), reason: .userRequested)) == .seconds(30))
+        #expect(RequestDeadline.duration(for: .startIntent(profileID: UUID(), transport: nil, hasSecrets: false)) == .seconds(90))
+        #expect(RequestDeadline.duration(for: .stopCurrent(reason: .userRequested)) == .seconds(90))
+        #expect(RequestDeadline.duration(for: .performSecureInstall) == .seconds(90))
+        #expect(RequestDeadline.duration(for: .armOnDemand(profileID: UUID(), hasSecrets: false)) == .seconds(90))
+        #expect(RequestDeadline.duration(for: .disarmOnDemand(profileID: UUID())) == .seconds(90))
+        #expect(RequestDeadline.duration(for: .diagnostics(.init(includeLogs: false, since: nil, profileIDs: []))) == .seconds(30))
+        #expect(RequestDeadline.duration(for: .stop(profileID: UUID(), reason: .userRequested)) == .seconds(90))
     }
 
     /// The daemon runs these behind, or as, a stop and does not end them with the client's wait, so a short budget would
@@ -28,7 +29,7 @@ private struct RequestDeadlineTests {
         ] {
             #expect(RequestDeadline.duration(for: request) == stop)
         }
-        // A whole stop with its two hooks of 30 s runs inside these.
+        // A whole stop with its hooks runs inside these.
         for request in [Request.removeProfile(UUID(), purgeSecrets: true), .prepareForUpdate] {
             #expect(RequestDeadline.duration(for: request) > .seconds(60))
         }
@@ -37,7 +38,10 @@ private struct RequestDeadlineTests {
 
     @Test(.timeLimit(.minutes(1)))
     func `a disarm or arm behind a slow stop is not timed out`() async throws {
-        for request in [Request.disarmOnDemand(profileID: UUID()), .armOnDemand(profileID: UUID(), hasSecrets: false)] {
+        for request in [
+            Request.disarmOnDemand(profileID: UUID()), .armOnDemand(profileID: UUID(), hasSecrets: false),
+            .stopCurrent(reason: .userRequested),
+        ] {
             let clock = ManualDeadlineClock()
             let deadline = RequestDeadline(clock: clock.xpc)
             let reply = Mutex<(@Sendable (Result<Data, any Error>) -> Void)?>(nil)
@@ -48,8 +52,8 @@ private struct RequestDeadlineTests {
             }
             var registered = clock.registrations.makeAsyncIterator()
             _ = await registered.next()
-            // A stop holding the serial control lane for 20 s would have timed out the old 5 s budget.
-            clock.advance(by: .seconds(20))
+            // Two hooks of 20 s in a stop.
+            clock.advance(by: .seconds(40))
             reply.withLock { $0 }?(.success(Data([7])))
             #expect(try await task.value == Data([7]))
         }
@@ -64,7 +68,7 @@ private struct RequestDeadlineTests {
         }
         var registered = clock.registrations.makeAsyncIterator()
         _ = await registered.next()
-        clock.advance(by: .seconds(29))
+        clock.advance(by: .seconds(89))
         clock.advance(by: .seconds(1))
         await #expect(throws: DaemonError.disconnected) { try await task.value }
     }

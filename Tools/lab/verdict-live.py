@@ -66,6 +66,7 @@ CAPTIVE_KILL_AFTER_SECONDS = 10
 # their positive control leads (role unprotectedLead, before the lockdown press) instead of trailing.
 LEAD_CONTROL_KINDS = ("captive", "reboot-lockdown", "ondemand-eth")
 LOCKDOWN_TOGGLE = "wgex.protection.lockdown"
+CAPTIVE_OPEN = "wgex.main.openCaptiveWindow"
 # M03-T09: the Mac app's On-Demand toggle (arms and disarms the selected profile; its identifier carries the profile UUID, as the
 # guest dump shows: wgex.main.onDemandToggle.<UUID>) and the editor's Ethernet checkbox.
 ONDEMAND_TOGGLE = "wgex.main.onDemandToggle"
@@ -115,6 +116,9 @@ _iperf3_spec.loader.exec_module(IPERF3)
 _harness_spec = importlib.util.spec_from_file_location("live_lab_harness", ROOT / "Tools/lab/harness.py")
 HARNESS = importlib.util.module_from_spec(_harness_spec)
 _harness_spec.loader.exec_module(HARNESS)
+_sheet_spec = importlib.util.spec_from_file_location("live_lab_import_sheet", ROOT / "Tools/lab/import_sheet.py")
+SHEET = importlib.util.module_from_spec(_sheet_spec)
+_sheet_spec.loader.exec_module(SHEET)
 # M03-T03. M5.3-07 is the one row that installs a different bundle on purpose (check-verdicts.UPDATE_ROW; a test keeps the
 # two equal): its end-of-row installed re-measure is replaced by the update bundle's own hashes and receipt.
 UPDATE_ROW = "M5.3-07"
@@ -798,6 +802,11 @@ def sidebar_rows(dump):
     return [identity for identity, _ in sorted(rows.items(), key=lambda item: item[1])]
 
 
+def settings_rows(dump):
+    """How many Settings pages the dump lists: the main window's sidebar shows them as rows below the profiles."""
+    return len(set(re.findall(r"\| id=(wgex\.settings\.tab\.[a-z]+) \|", dump)))
+
+
 def window_title(dump):
     """The dumped window's title; the main window titles itself with the selected profile name."""
     match = re.search(r"(?m)^AXWindow \| name=([^|\n]*?)\s*\|", dump)
@@ -845,7 +854,7 @@ def clock_measurement(samples):
 
 def inspect_capture_text(text, records, control_roles=None):
     """Inspect only marked packets in an offline en0 read; never persist payloads. control_roles (M1-10o fix pass): only
-    unprotected windows of records with these roles count for tailSystemResolverObserved (the lead control); None: any."""
+    unprotected windows of records with these roles count for tailSystemResolverObserved (the row's control); None: any."""
     packets = re.split(r"(?m)(?=^\d+\.\d+ (?:IP6?|IP6) )", text)
     dns_leaks = ipv6_leaks = 0
     tail_seen = False
@@ -1437,7 +1446,9 @@ class Session:
     def press_finish_update(self, keep_probing=lambda: None):
         """Settings > Service shows Finish update once the new app sees an older daemon (MacDaemonBridge offerUpdate).
         keep_probing runs between the steps of opening Settings, selecting the tab and the offer wait, so the hand-off probes stay
-        continuous through the slow console steps (M03-T17); returns the guest time of the press."""
+        continuous through the slow console steps (M03-T17). Returns the guest time of the press and the peer's own clock,
+        read only once the press has returned: a handshake of the old connection during the slow navigation is then older than
+        that bound (update.handshake_after). None when the peer's clock cannot be read."""
         window = self.open_settings(keep_probing)
         self.select_settings_tab(window, "Service", keep_probing)
         keep_probing()
@@ -1453,7 +1464,7 @@ class Session:
         # Identifier only (targeted walk), as every other identified press: the dumped title of this button did not match its
         # label live (M03-T07 phase B), while the identifier is unique on the Service tab.
         self.click(None, FINISH_UPDATE, window=window)
-        return pressed
+        return pressed, (self.peer_handshake() or {}).get("now")
 
     def start_probe(self, state, role):
         """One hand-off marker generator in the background, with its own nonce and record file (M5.3-07)."""
@@ -1595,9 +1606,7 @@ class Session:
             phase.update(state="blocked", label="handoff")
             keep_probing(force=True)
             self.pause(1)
-            # The peer's own clock, read before the press: a handshake after the hand-off is not older than this.
-            observation["peerSince"] = (self.peer_handshake() or {}).get("now")
-            observation["pressedAt"] = self.press_finish_update(keep_probing)
+            observation["pressedAt"], observation["peerSince"] = self.press_finish_update(keep_probing)
             observation.update(offerShown=True, finishPressed=True)
             pressed, swapped = self.runner.monotonic(), None
             g_signal("approval-wait", UPDATE_APPROVAL_SECONDS)
@@ -2562,7 +2571,7 @@ class Session:
     def open_captive(self, name):
         """Toolbar wgex.main.openCaptiveWindow, then the sheet's wgex.protection.confirmCaptiveWindow (M1-08b step 6)."""
         self.lab("gui", "activate", "WGEX")
-        self.click_id("wgex.main.openCaptiveWindow")
+        self.click_id(CAPTIVE_OPEN)
         self.last_press = None
         self.click_id("wgex.protection.confirmCaptiveWindow")
         # M1-10o: the confirm press as delivered (fix pass 2, F1: the helper's guest stamp, else as issued, after the
@@ -2673,9 +2682,14 @@ class Session:
         except RuntimeError:
             raise RowFailure("captiveRefusalDownFailed", "explicit down before the Lockdown no-window step failed; see the step ledger") from None
         self.await_status("blocked", phase="idle")
-        dump = self.read_dump("1", check=False)
-        readable = f"| id={LOCKDOWN_TOGGLE} |" in dump
-        observation["lockdownWindow"] = dict(readable=readable, offered=("| id=wgex.main.openCaptiveWindow |" in dump) if readable else None,
+        # The toggle is on the Protection page and the offer on the tunnel page, and the window shows one of them: go back to
+        # the tunnel page first. A read that shows the offer is kept, complete or not (read_dump's identifier). Its absence
+        # counts only in a complete read that also shows the tunnel page's own action; otherwise offered stays None.
+        self.select_profile(profile)
+        dump = self.read_dump("1", check=False, identifier=CAPTIVE_OPEN)
+        readable = dump_summary(dump, CAPTIVE_OPEN)["dump"] == "ok" and dump_carries(dump, MAIN_ACTION)
+        offered = dump_carries(dump, CAPTIVE_OPEN)
+        observation["lockdownWindow"] = dict(readable=readable, offered=offered if offered or readable else None,
                                              statusAfter=self.status(), passesAfter=self.captive_rules())
         restore()
         self.cleanups.remove(restore)
@@ -2998,10 +3012,10 @@ class Session:
         # M03-T07 phase B: the title first, from a targeted walk (the AXWindow line plus the toolbar action). The connected main
         # window's full walk took 224 s and then over the 360 s SSH deadline under host load; after Import and Connect the
         # title already names the profile, so the full dump (for the sidebar rows) is read only when it does not.
-        rows, title = [], window_title(self.walk_read("1", MAIN_ACTION, check=False))
+        rows, pages, title = [], 0, window_title(self.walk_read("1", MAIN_ACTION, check=False))
         while not title_form(title, name) and self.runner.monotonic() < deadline:
             dump = self.read_dump("1", deadline=deadline)
-            rows, title = sidebar_rows(dump), window_title(dump)
+            rows, pages, title = sidebar_rows(dump), settings_rows(dump), window_title(dump)
             if title_form(title, name) or identity in rows:
                 break
             self.pause(0.2)
@@ -3009,9 +3023,9 @@ class Session:
         if not title_form(title, name):
             if identity not in rows:
                 raise RowFailure("profileSelectionMismatch", f"no sidebar row for {name} ({identity}) in the accessibility dump")
-            # Up once per row always reaches the first row; then Down to the target's on-screen index.
+            # Up once per row, the Settings pages below the profiles included, always reaches the first row; then Down to the target's on-screen index.
             self.lab("gui", "activate", "WGEX")
-            for direction, count in [("up", len(rows)), ("down", rows.index(identity))]:
+            for direction, count in [("up", len(rows) + pages), ("down", rows.index(identity))]:
                 if count:
                     output = self.lab("gui", "keys", "WGEX", "1", "wgex.main.profiles", direction, str(count), "fallback", check=False)
                     keys.append(direction + " " + str(count))
@@ -3404,7 +3418,34 @@ class Session:
         if "id=wgex.importReview.duplicate |" in dump:
             self.click("Replace")
         self.click_id("wgex.importReview.importAndConnect" if connect else "wgex.importReview.importLabel")
+        self.keep_import_source()
         self.select_profile(profile)
+
+    def keep_import_source(self):
+        """Keep File on the import sheet's question about the added file (import_sheet). A read that shows no window says
+        nothing, so it never counts as the sheet gone."""
+        state = {}
+
+        def shown(identifier):
+            try:
+                dump = self.read_dump("1", identifier=identifier, targeted=True, check=False)
+            except RuntimeError:
+                dump = ""
+            present = dump_carries(dump, identifier)
+            state["read"] = present or "AXWindow" in dump
+            return present
+
+        def until(probe):
+            deadline = self.runner.monotonic() + HARNESS.seconds("GUI_IMPORT_REVIEW")
+            while True:
+                value = probe()
+                if value and state["read"]:
+                    return value
+                if self.runner.monotonic() >= deadline:
+                    return None
+                self.pause(0.5)
+
+        SHEET.keep_file(shown, self.click_id, until)
 
     def endpoint_name_step(self, action, *args, **kwargs):
         return self.ssh(shlex.join(["bash", self.stage + "/endpoint-name.sh", action, *args]), **kwargs)
@@ -3901,15 +3942,17 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                 records.append(session.generate("protected", role="bootSecretsRecovery"))
             elif kind is None:
                 # M03-T07: the persisted intent must come back on its own after the reboot (no driver action); a deadline is
-                # recorded and leaves the check unmet, never a pass.
+                # recorded and leaves the check unmet, never a pass, even when the status read after it shows the intent restored.
+                missed_deadline = None
                 try:
                     session.await_status("protected", timeout=INTENT_RESTORE_WAIT_SECONDS, phase="active")
                 except PollDeadline:
-                    pass
+                    missed_deadline = INTENT_RESTORE_WAIT_SECONDS
                 session.status()
                 intent_after = verdict.intent_snapshot(session.last_status)
                 session.row_observation["intentAfterBoot"] = intent_after
-                restored = verdict.intent_restored_check(session.row_observation["intentBeforeReboot"], intent_after)
+                restored = verdict.intent_restored_check(session.row_observation["intentBeforeReboot"], intent_after,
+                                                         missed_deadline_seconds=missed_deadline)
                 checks.append(restored)
                 if not restored["met"]:
                     gaps.append(restored["gap"])
@@ -4172,14 +4215,15 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         gaps.append("en0 capture inspection failed; see build-root ledger")
         capture_text = []
     # M1-10o fix pass: the lead control stands in for the trailing one only when that was skipped for lockdownOffNeedsAdmin;
-    # then both tailControl and offlineEn0Capture's tailSystemResolverObserved come from the lead window alone.
+    # then both tailControl and offlineEn0Capture's tailSystemResolverObserved come from the lead window alone. Otherwise both
+    # come from the trailing control alone: an unprotected window of the row's own exercise (M5.1-01) counts for neither.
     position = "lead" if session.lead_control and session.lockdown_gap else "trail"
     control_role = "unprotectedLead" if position == "lead" else "unprotectedTail"
     if action == "iperf":
         capture = dict(skipped="IPERF3 throughput measurement", port53Inspected=False, ipv6Inspected=False)
         checks.append(dict(name="offlineEn0Capture", met=True, **capture))
     else:
-        capture = inspect_capture_text("\n".join(capture_text), records, control_roles=(control_role,) if position == "lead" else None)
+        capture = inspect_capture_text("\n".join(capture_text), records, control_roles=(control_role,))
         checks.append(dict(name="offlineEn0Capture", met=bool(capture_text) and session.captures_complete and not capture["port53Leaks"] and not capture["ipv6Leaks"] and capture["tailSystemResolverObserved"], **capture))
         for check in verdict.outside_traffic_checks(records, session.changes, "\n".join(session.outside_text.values()), session.capture_spans(),
                                                     session.probe_attempts, control_role, first_enforcing):
@@ -4191,7 +4235,6 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         tail = bool(lead) and all(window.get("expectationMet") is True for window in lead)
     else:
         tail = bool(states) and states[-1].get("role") == "unprotectedTail" and states[-1].get("expectationMet") is True
-    (session.output / "steps.json").write_text(json.dumps(session.ledger, indent=2))
     # M1-10o fix pass 2 (F4, run 8e: M5.3-10 took 3273 s of its 3600 s alarm, 1796 s of it in 29 dumps): the row's total
     # GUI time, every completed `just lab gui` command in the ledger, so the next run measures the walk budget.
     gui_seconds = round(sum(item["end"] - item["start"] for item in session.ledger

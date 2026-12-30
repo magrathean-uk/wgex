@@ -391,8 +391,7 @@
                 guard let connection = try? await daemon.verifiedConnection() else { return }
                 var loginItemLost = false
                 do {
-                    try await repository.registerMissing { profile in
-                        let behind = repository.isUnacknowledged(profile.id)
+                    try await repository.registerMissing { profile, behind in
                         let sent: Bool
                         do { sent = try await daemon.installMissing(profile, onConnection: connection, replacing: behind) }
                         catch DaemonError.tunnel(.revisionConflict) {
@@ -404,7 +403,7 @@
                         // Recorded until the rest has followed: the next pass repeats what fails here.
                         try repository.setUnacknowledged(profile.id, true)
                         loginItemLost = loginItemLost || (!behind && profile.macOptions.autoConnectAtLogin)
-                        do { try await daemon.restoreAutomaticStart(profile) }
+                        do { try await daemon.restoreAutomaticStart(profile, onConnection: connection) }
                         catch DaemonError.multipleBootProfiles { try await turnOffStartup(of: profile, shell: shell, store: store) }
                         return true
                     }

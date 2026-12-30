@@ -17,6 +17,8 @@ package final class ModelStack: Sendable {
     package let model = DarwinRouteKernelModel()
     package let controller: TunnelController
     package let policy: ModelPolicy
+    /// The DNS adapter of the first controller; a replacement gets its own.
+    package let dns = AcceptingDNS()
     package var journal: DaemonJournal {
         host.journal
     }
@@ -34,7 +36,7 @@ package final class ModelStack: Sendable {
         self.drift = drift; self.engineName = engineName
         policy = ModelPolicy(base: host.ports, model: model)
         controller = Self.controller(
-            host: host, model: model, policy: policy, journal: host.journal, drift: drift, failing: failingVerification,
+            host: host, model: model, policy: policy, dns: dns, journal: host.journal, drift: drift, failing: failingVerification,
             engineName: engineName,
         )
     }
@@ -43,16 +45,16 @@ package final class ModelStack: Sendable {
     package func replacement() throws -> TunnelController {
         let journal = try DaemonJournal(directory: StateDirectory(root: host.root))
         return Self.controller(
-            host: host, model: model, policy: policy, journal: journal, drift: drift, failing: nil, engineName: engineName,
+            host: host, model: model, policy: policy, dns: AcceptingDNS(), journal: journal, drift: drift, failing: nil,
+            engineName: engineName,
         )
     }
 
     private static func controller(
-        host: ControllerHarness, model: DarwinRouteKernelModel, policy: ModelPolicy, journal: DaemonJournal, drift: Drift,
-        failing: Int?, engineName: String,
+        host: ControllerHarness, model: DarwinRouteKernelModel, policy: ModelPolicy, dns: AcceptingDNS, journal: DaemonJournal,
+        drift: Drift, failing: Int?, engineName: String,
     ) -> TunnelController {
         let table = RouteTable(journal: journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 321)
-        let dns = AcceptingDNS()
         let verifier = GatedVerifier(
             base: NetworkProtectionVerifier(routes: table, dns: dns, identities: model, policy: policy), failing: failing,
         )
@@ -76,6 +78,20 @@ package final class ModelStack: Sendable {
     }
 }
 
+package extension NetworkPortHarness {
+    /// Records the model's utun7 as this harness's tunnel, with the canary route over its en0 and `router`.
+    func journalCanary(model: DarwinRouteKernelModel, router: String) throws -> OwnedCanaryRoute {
+        guard let physical = model.identity(named: "en0") else { throw HostTestError.injected }
+        let canary = try OwnedCanaryRoute(identity: physical, router: router)
+        try journal.mutate(generation: generation) {
+            $0.resources[0].identity = model.identity(named: "utun7")
+            $0.resources[0].canaryRoute = canary
+            $0.resources[0].routes.append(canary.route)
+        }
+        return canary
+    }
+}
+
 /// The host policy fake whose evaluation canary is a datagram bound to en0 (index 4) and sent to 192.0.2.1 through the
 /// route model. Like SystemCanaryProbe under PolicyEnforcer, a send without a route fails the evaluation with
 /// pfCanaryFailed and leaves the loaded policy unmeasured (M1-19 D15).
@@ -85,6 +101,14 @@ package actor ModelPolicy: DaemonPolicyManaging {
     private var failuresAfterRouteFailure = 0
     /// The bound send's result for every evaluation: 0 or ENETUNREACH.
     package private(set) var probes: [Int32] = []
+    /// How one evaluation after a failed RTM_ADD ended, and how many of the tunnel's /1 routes it ran under.
+    package struct Evaluation: Sendable {
+        package let injected: Bool
+        package let succeeded: Bool
+        package let tunnelRoutes: Int
+    }
+
+    package private(set) var evaluationsAfterRouteFailure: [Evaluation] = []
     package init(base: HostPorts, model: DarwinRouteKernelModel) {
         self.base = base; self.model = model
     }
@@ -125,12 +149,22 @@ package actor ModelPolicy: DaemonPolicyManaging {
     package func verifyEvaluation() async throws {
         let code = try model.boundSend(to: "192.0.2.1", interfaceIndex: 4)
         probes.append(code)
-        if failuresAfterRouteFailure > 0, model.failedAdds > 0 {
+        let afterFailure = model.failedAdds > 0, tunnelRoutes = model.owned.filter { $0.prefix == 1 }.count
+        func record(injected: Bool, succeeded: Bool) {
+            guard afterFailure else { return }
+            evaluationsAfterRouteFailure.append(.init(injected: injected, succeeded: succeeded, tunnelRoutes: tunnelRoutes))
+        }
+        if failuresAfterRouteFailure > 0, afterFailure {
             failuresAfterRouteFailure -= 1
+            record(injected: true, succeeded: false)
             throw DaemonFailure(code: .pfCanaryFailed)
         }
-        guard code == 0 else { throw DaemonFailure(code: .pfCanaryFailed) }
+        guard code == 0 else {
+            record(injected: false, succeeded: false)
+            throw DaemonFailure(code: .pfCanaryFailed)
+        }
         try await base.verifyEvaluation()
+        record(injected: false, succeeded: true)
     }
 
     package func configureProfile(_ profile: TunnelProfile) async throws {
@@ -217,8 +251,11 @@ private actor GatedVerifier: ProtectionVerifying {
 /// Publishes and verifies the synthetic resolver in memory.
 package actor AcceptingDNS: DaemonDNSConfiguring {
     private var published: [Generation: DNSConfiguration] = [:]
+    /// Every publication asked for, also one removed since.
+    package private(set) var applications: [Generation] = []
     package init() {}
     package func apply(_ configuration: DNSConfiguration, generation: Generation) async throws(DaemonFailure) {
+        applications.append(generation)
         published[generation] = configuration
     }
 

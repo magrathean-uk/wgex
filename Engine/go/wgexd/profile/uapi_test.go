@@ -102,6 +102,12 @@ func TestFullUAPIRefusesInconsistentProfilesAndWipesPartialOutput(t *testing.T) 
 	if _, err := FullUAPI(p, c.Secrets, nil); err != ErrInvalidProfile {
 		t.Fatal(err)
 	}
+	p.Peers[1] = c.Profile.Peers[1]
+	doc, err := FullUAPI(p, c.Secrets, nil)
+	if err != nil {
+		t.Fatal("corrected peers refused", err)
+	}
+	doc.Release()
 	p.Peers = append(p.Peers, p.Peers[0])
 	if _, err := FullUAPI(p, c.Secrets, nil); err != ErrInvalidProfile {
 		t.Fatal(err)

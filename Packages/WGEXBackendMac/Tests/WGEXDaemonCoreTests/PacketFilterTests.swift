@@ -260,7 +260,7 @@ private struct PacketFilterTests {
 @Suite(.timeLimit(.minutes(15)))
 private struct PacketFilterRunnerTests {
     @Test
-    func `cancelled enable child is reaped before compensation can inspect references`() async throws {
+    func `failed write ahead callback prevents enable execution and reaps the child`() async throws {
         let fixture = try PFFixture(); defer { fixture.cleanup() }
         let child = Mutex<Int32>(0)
         await #expect(throws: DaemonFailure.pfJournal) {
@@ -291,18 +291,6 @@ private struct PacketFilterRunnerTests {
         #expect(try fixture.recorded(1, "durable") == "durable\n")
         #expect(try PacketFilterReadback.token(result.stderr) == "42")
         #expect(fixture.count == 1)
-    }
-
-    @Test
-    func `failed write ahead callback prevents enable execution`() async throws {
-        let fixture = try PFFixture(); defer { fixture.cleanup() }
-        await #expect(throws: DaemonFailure.pfJournal) {
-            try await fixture.system.enable(deadline: PFFixture.processDeadline) { _ in
-                fixture.expectNoExecutionDuringCallback()
-                throw DaemonFailure.pfJournal
-            }
-        }
-        #expect(fixture.count == 0)
     }
 
     @Test

@@ -171,10 +171,6 @@ public extension DaemonDispatcher {
         let qualified = await service.qualifyStatus(measurement.status, profileID: measurement.status.activeProfileID)
         var telemetry = try await StatusTelemetry(current: StatusPublication(measurement.replacing(status: measured(qualified.status))))
         telemetry.startup = startupRecord(uid: context.peer.uid)
-        // The current sample always answers; the record gives way rather than push the reply past the cap.
-        if telemetry.startup != nil, (try? WireCodec.encode(Reply.statusTelemetry(telemetry)).count) ?? .max > Self.maximumPayloadSize {
-            telemetry.startup = nil
-        }
         return .statusTelemetry(telemetry)
     }
 

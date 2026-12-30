@@ -12,6 +12,19 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         let global = LogRing()
         var profiles: [UUID: LogRing] = [:]
         var changes = DaemonDiagnosticChanges()
+        /// Removed profiles, whose late lines are dropped, and the lines their rings had taken.
+        var retired: Set<UUID> = []
+        var retiredLines: UInt64 = 0
+
+        /// The ring of `profileID`, or the daemon-wide one when nil; none for a removed profile.
+        mutating func ring(for profileID: UUID?) -> LogRing? {
+            guard let id = profileID else { return global }
+            guard !retired.contains(id) else { return nil }
+            if let ring = profiles[id] {
+                return ring
+            }
+            let ring = LogRing(); profiles[id] = ring; return ring
+        }
     }
 
     private let rings = Mutex(Rings())
@@ -32,7 +45,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// Lines taken by the daemon-wide ring and every profile's ring since this process started; a count, no content.
     public var logLinesTaken: UInt64? {
         rings.withLock { state in
-            state.profiles.values.reduce(state.global.linesTaken) { $0 &+ $1.linesTaken }
+            state.profiles.values.reduce(state.global.linesTaken &+ state.retiredLines) { $0 &+ $1.linesTaken }
         }
     }
 
@@ -92,8 +105,18 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         preparation.withLock { $0 = action }
     }
 
+    /// Frees the removed profile's ring; the count of lines taken keeps what it took.
+    public func retire(_ profileID: UUID) {
+        rings.withLock { state in
+            state.retired.insert(profileID)
+            state.retiredLines &+= state.profiles.removeValue(forKey: profileID)?.linesTaken ?? 0
+            state.changes.forget(profileID)
+        }
+    }
+
     /// Register every installed profile, including other owners, before collecting global system sections.
     public func register(_ profile: TunnelProfile) {
+        rings.withLock { _ = $0.retired.remove(profile.id) }
         redactor.register(
             [profile.name] + profile.interface.dns.map(\.stringRepresentation)
                 + profile.interface.searchDomains + profile.peers.compactMap { $0.endpoint?.host }
@@ -143,11 +166,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         }
         let ring: LogRing? = rings.withLock { state in
             guard state.changes.receive(event) else { return nil }
-            guard let id = event.profileID else { return state.global }
-            if let ring = state.profiles[id] {
-                return ring
-            }
-            let ring = LogRing(); state.profiles[id] = ring; return ring
+            return state.ring(for: event.profileID)
         }
         guard let ring else { return nil }
         #if WGEX_LAB_BUILD
@@ -173,13 +192,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     }
 
     private func append(_ message: String, category: LogCategory, date: Date, profileID: UUID?) {
-        let ring: LogRing = rings.withLock { state in
-            guard let id = profileID else { return state.global }
-            if let ring = state.profiles[id] {
-                return ring
-            }
-            let ring = LogRing(); state.profiles[id] = ring; return ring
-        }
+        guard let ring = rings.withLock({ $0.ring(for: profileID) }) else { return }
         var text = message
         if text.utf8.count > Self.engineLineByteLimit {
             text = Self.prefix(text, bytes: Self.engineLineByteLimit)
@@ -197,6 +210,8 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// Message bytes plus a fixed per-line allowance that one `logs` reply may carry, well inside the XPC payload limit.
     public static let replyByteBudget = 128 * 1024
     private static let replyLineOverhead = 160
+    /// The XPC payload limit less room for the property list around the archive.
+    private static let archiveByteBudget = DaemonDispatcher.maximumPayloadSize - 4096
     /// Base64, base64url and hexadecimal characters.
     private static let keyAlphabet = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_")
 
@@ -231,28 +246,26 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         since: Date?, limit: Int, visibleProfileIDs: Set<UUID>, exporting: Bool = false,
     ) -> (kept: [RedactedLogLine], omitted: Int) {
         let bound = max(0, min(limit, 512))
-        var matching = 0
-        let newest = scoped(visibleProfileIDs).flatMap { id, ring -> [RedactedLogLine] in
-            // Each ring gives at most the whole reply, so older lines are skipped before they are redacted.
-            let recent = ring.recentLines(using: redactor, since: since, limit: bound, excluding: exporting ? .hook : nil)
-            matching += recent.matching
-            return recent.lines.map { line in
-                RedactedLogLine(
-                    date: line.date,
-                    category: line.category,
-                    message: Self.prefix(line.message, bytes: Self.replyLineByteLimit),
-                    profileID: id,
-                )
-            }
-        }.sorted { $0.date < $1.date }
-        let lines = newest.suffix(bound)
+        // The newest by date over all visible rings, chosen before anything is redacted.
+        let rings = scoped(visibleProfileIDs)
+        let recent = LogRing.newestLines(
+            in: rings.map(\.1), using: redactor, since: since, limit: bound, excluding: exporting ? .hook : nil,
+        )
+        let lines = recent.lines.map { ring, line in
+            RedactedLogLine(
+                date: line.date,
+                category: line.category,
+                message: Self.prefix(line.message, bytes: Self.replyLineByteLimit),
+                profileID: rings[ring].0,
+            )
+        }
         var kept: [RedactedLogLine] = [], used = 0
         for line in lines.reversed() {
             used += line.message.utf8.count + Self.replyLineOverhead
             guard used <= Self.replyByteBudget else { break }
             kept.append(line)
         }
-        return (Array(kept.reversed()), matching - kept.count)
+        return (Array(kept.reversed()), recent.matching - kept.count)
     }
 
     public func bundle(_ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>) async throws -> DiagnosticsBundle {
@@ -278,7 +291,9 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         }
         let source = CollectedDaemonSections(sections: collected)
         try Task.checkCancellation()
-        let archive = try DiagnosticsBundleBuilder(redactor: redactor).build(
+        // The archive travels in one reply, so it is bounded by the XPC payload, not by the builder's own limit.
+        let builder = DiagnosticsBundleBuilder(redactor: redactor, maximumBytes: Self.archiveByteBudget)
+        let archive = try builder.build(
             rings: request.includeLogs ? [filtered] : [],
             sources: [source],
             context: DiagnosticsBundleContext(collectorStartedAt: startedAt, omittedLogLines: omitted),

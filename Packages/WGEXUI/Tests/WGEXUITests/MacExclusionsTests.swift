@@ -216,6 +216,16 @@
             #expect(EditorField.exclusions.automationKey == "exclusions")
         }
 
+        @Test func `Add refuses a bad entry while a listed one has the same problem`() throws {
+            let model = try editor(exclusions: ["198.51.100.0/24"])
+            model.draft.addresses = "198.51.100.5/32"
+            #expect(model.exclusionValidation("198.51.100.5") == .invalid(UserStrings.exclusionOverlapsTunnel))
+            #expect(!model.addExclusion("198.51.100.5"))
+            #expect(model.exclusionValidation("198.51.100.0/24") == .invalid(MacStrings.exclusionAlreadyListed))
+            #expect(model.draft.exclusions == ["198.51.100.0/24"])
+            #expect(model.addExclusion("203.0.113.0/24"), "an unrelated entry is still taken during the repair")
+        }
+
         // MARK: Edit as Text
 
         @Test func `the exclude line round-trips through Edit as Text`() throws {

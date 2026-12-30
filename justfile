@@ -86,10 +86,9 @@ lab-compile:
     bash Tools/lab/corpus/build.sh
     bash Tools/lab/update/build.sh --dry-run
 
-# Remove generated project and build output [P0-01]
+# Remove generated project and build output [P0-01]; a refused build base removes nothing and fails the recipe
 clean:
-    rm -rf -- WGEX.xcodeproj Engine/build Packages/WGEXEngine/Binary
-    bash -c 'source Config/Scripts/lib.sh; rm -rf -- "$(build_root)"'
+    bash -c 'source Config/Scripts/lib.sh && root="$(build_root)" && [[ -n "$root" ]] && rm -rf -- WGEX.xcodeproj Engine/build Packages/WGEXEngine/Binary "$root"'
 
 # Generate WGEX.xcodeproj with XcodeGen, then run the post-checks [P0-03]
 gen:

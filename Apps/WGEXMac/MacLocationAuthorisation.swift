@@ -24,7 +24,8 @@
         func changes() -> AsyncStream<MacLocationStatus>
     }
 
-    /// The production adapter. It creates no manager until asked, so launch never touches Location.
+    /// The production adapter. The relay subscribes to authorisation changes at startup; subscribing creates the manager
+    /// without requesting permission.
     @MainActor
     public final class MacLocationAuthorisation: NSObject, MacLocationAuthorising {
         private var manager: CLLocationManager?

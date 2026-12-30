@@ -17,7 +17,7 @@ private struct KeychainPersistentReferenceTests {
             kSecAttrAccount as String: id.account,
             kSecAttrSynchronizable as String: "false",
         ]
-        #if !WGEX_LAB_BUILD
+        #if !(WGEX_LAB_BUILD || targetEnvironment(simulator))
             expected[kSecAttrAccessGroup as String] = BuildIdentifiers.current.keychainAccessGroup
             #if os(macOS)
                 expected[kSecUseDataProtectionKeychain as String] = "true"

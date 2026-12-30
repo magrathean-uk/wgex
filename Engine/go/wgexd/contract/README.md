@@ -1,6 +1,6 @@
 # Portable daemon contract
 
-The canonical JSON messages are translated at the Mac XPC boundary, not sent as Swift Codable plists. Operation bodies are domain-owned JSON objects. Secret bytes and native authorisation tokens travel separately, after authentication and authorisation, and never belong in fixtures or control messages. The authenticated connection supplies the owner. Nil expected revision means CAS creation; a zero revision is distinct. Generation fences protect mutations and effect completions.
+The Go contract defines portable JSON messages. The Mac service does not use them: its XPC messages are Swift binary property lists, and a bridge between the two, which does not exist, would have to translate them. Operation bodies are domain-owned JSON objects. Secret bytes and native authorisation tokens travel separately, after authentication and authorisation, and never belong in fixtures or control messages. The authenticated connection supplies the owner. Nil expected revision means CAS creation; a zero revision is distinct. Generation fences protect mutations and effect completions.
 
 Fixtures are JSON objects with `version` (currently 1), `name`, `domain`, `input` and `expected`. Domain owners define the two value shapes and reject unknown fixture versions. Example:
 

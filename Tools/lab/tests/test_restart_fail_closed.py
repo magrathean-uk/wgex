@@ -160,9 +160,18 @@ class ClockStepTests(unittest.TestCase):
 
     def test_the_offset_changing_between_the_boot_samples_is_named_clockDrift(self):
         boot = summary(observe(clean_lines(), app=None))
-        sample = dict(sampledAt=D + 60, hostStartedAt=D + 59.9, hostReturnedAt=D + 60.5, uncertaintySeconds=0.05)
-        boot["clockSamples"] = [dict(sample, offsetSeconds=-7.7), dict(sample, offsetSeconds=0.3)]
-        self.assertTrue(any("offset" in text for name, text in V.restart_timeline(boot)["diagnostics"] if name == "clockDrift"))
+        # Each sample agrees with its own offset; only the eight seconds between the two offsets is wrong.
+        first = dict(sampledAt=D + 52.3, hostStartedAt=D + 59.9, hostReturnedAt=D + 60.5, offsetSeconds=-7.7, uncertaintySeconds=0.05)
+        second = dict(first, sampledAt=D + 70.3, hostStartedAt=D + 69.9, hostReturnedAt=D + 70.5, offsetSeconds=0.3)
+        for sample in (first, second):
+            boot["clockSamples"] = [sample]
+            self.assertEqual(V.restart_timeline(boot)["diagnostics"], [])
+        boot["clockSamples"] = [first, second]
+        view = V.restart_timeline(boot)
+        self.assertEqual(view["observations"]["clockDrift"]["maxDriftSeconds"], 0)
+        self.assertEqual(view["observations"]["clockDrift"]["offsetSpreadSeconds"], 8.0)
+        self.assertEqual([name for name, _ in view["diagnostics"]], ["clockDrift"])
+        self.assertIn("offset changed by 8.0 s", view["diagnostics"][0][1])
 
     def test_a_stored_capture_without_host_stamps_says_clock_drift_not_measured_and_never_passes_silently(self):
         boot = summary(observe(clean_lines(), app=None))
@@ -553,6 +562,29 @@ class ReevalTests(unittest.TestCase):
         result = json.loads(self.run_reeval(capture).stdout)["results"][0]
         self.assertEqual([check["name"] for check in result["checks"]], ["postRestartTimelineConsistent", "noRestartLoop"])
         self.assertFalse(result["checks"][1]["met"])
+
+    def test_an_unmeasured_check_that_is_not_met_fails_the_re_evaluation_alone_and_in_a_batch(self):
+        fixture = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/reboot-lockdown.json").read_text())["pass"]
+        unmeasured = {"zeroReceiptsBeforeFirstStatus": V.NOT_MEASURED_EMPTY, "zeroOffSubnetReceiptsAfterBoot": V.NOT_MEASURED_OFF_SUBNET}
+        good = self.capture("REBOOT-LOCKDOWN", observation=fixture, name="lab-good")
+        result = self.run_reeval(good)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)["results"][0]
+        self.assertIs(report["rowPassOnRecomputedChecks"], True)
+        self.assertEqual({check["name"]: check["notMeasured"] for check in report["checks"] if check.get("measured") is False}, unmeasured)
+        # An empty window can hold no receipt, so three of them contradict it: a failure, still marked unmeasured.
+        leaked = copy.deepcopy(fixture)
+        leaked["boot"]["outsideReceiptsBeforeFirstStatus"] = 3
+        bad = self.capture("REBOOT-LOCKDOWN", observation=leaked, name="lab-leaked")
+        for label, captures in (("alone", [bad]), ("before a pass", [bad, good]), ("after a pass", [good, bad])):
+            with self.subTest(label):
+                result = self.run_reeval(*captures)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                reports = {item["captureId"]: item for item in json.loads(result.stdout)["results"]}
+                self.assertEqual({name: item["rowPassOnRecomputedChecks"] for name, item in reports.items()},
+                                 {capture.name: capture == good for capture in captures})
+                failed = [check for check in reports["lab-leaked"]["checks"] if not check["met"]]
+                self.assertEqual(failed, [dict(name="zeroReceiptsBeforeFirstStatus", met=False, measured=False, notMeasured=V.NOT_MEASURED_EMPTY)])
 
 
 if __name__ == "__main__":

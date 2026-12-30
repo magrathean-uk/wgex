@@ -444,7 +444,7 @@
         "Open from wgex.main.openCaptiveWindow and confirm wgex.protection.confirmCaptiveWindow; read the anchor while open; let it expire; read back; probe blocked",
         "Open again; End with wgex.protection.endCaptiveWindow; read back; probe blocked",
         "Open again; SIGKILL the app 10 s after opening; wait for the deadline with the app absent; read back; probe blocked",
-        "Turn Lockdown on (wgex.protection.lockdown) after an explicit down (idle/blocked, no intent): the main window must not offer wgex.main.openCaptiveWindow, and the anchor holds no window pass",
+        "Turn Lockdown on (wgex.protection.lockdown) after an explicit down (idle/blocked, no intent): select the tunnel page again: it must not offer wgex.main.openCaptiveWindow, and the anchor holds no window pass",
         "Restart the relay; Lockdown stays on (turning it off raises the macOS administrator prompt, which the driver never answers), so no trailing tail: the lead control stands in for it (lockdownOffNeedsAdmin, tailControlPosition lead)"
       ],
       "expected": [
@@ -455,7 +455,7 @@
         "Manual End closes it within 15 s: blocked, no 80/443 pass left",
         "An app SIGKILL 10 s after opening cannot extend the deadline: the window closes on time with the app absent, blocked, no pass left",
         "No captive pass survives into the blocking policy: every blocked window after a close has no outside receipt",
-        "Lockdown on with no intent: the main window offers no sign-in window (the service refuses one, captiveLockdown); idle/blocked and no pass",
+        "Lockdown on with no intent: a complete read of the tunnel page shows no sign-in window offer (the service refuses one, captiveLockdown); idle/blocked and no pass",
         "The unprotected lead window, before Lockdown on, requires receipts for every configured host protocol"
       ],
       "state": "blocked",
@@ -594,7 +594,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "RT-16": {
@@ -715,7 +715,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "CRASH-PF-DISABLE": {
@@ -735,7 +735,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "REBOOT-INTENT": {
@@ -854,7 +854,7 @@
       ],
       "expected": [
         "Both injected-event log lines (lab power inject sleep, then lab power inject wake) are in the daemon log, one each, in order, the sleep held for the requested time",
-        "Never unprotected from the injected sleep until the first protected sample after the wake",
+        "Never unprotected from the injected sleep until protected again after the wake, in the guest samples and in the daemon's own status lines",
         "Traffic (protected) within 3 s after the wake, timed from the wake log line to the first protected sample after the last non-protected one (a stale protected status never counts)",
         "Exactly one pf reference in every sample throughout",
         "Zero outside-tunnel marked receipts from the sleep until protected again, with probes attempted (full4)",
@@ -972,7 +972,7 @@
         "After a daemon restart the replacement daemon (new pid and start time, kept only when identical before and after the status read) reports protected again with no GUI action: armed, activated, an evaluation made by that daemon, network ethernet, decision connect; no post-start sample is unprotected (judged on the post-start daemon's samples only)",
         "After en0 returns the tunnel is protected again within 10 s with no user action, as without on-demand: loss noticed, never unprotected from en0 down to protected, exactly one pf reference in every sample, zero outside-tunnel marked receipts while en0 is down (full4), still armed and activated afterwards",
         "Removing the rule (disarm with deactivate) takes the tunnel down: not armed, not activated, idle; with Lockdown on protection is blocked (never unprotected), one pf reference, no outside receipts",
-        "With the rule withdrawn an en0 loss and return does not bring the tunnel back: every sample stays idle and never protected or unprotected, blocked except for a transient unknown while the link is down and for 10 s after it returns, with one pf reference throughout, and the status stays not armed",
+        "With the rule withdrawn an en0 loss and return does not bring the tunnel back: every sample stays idle and never protected or unprotected, blocked except for a transient unknown while the link is down and for 10 s after it returns, with one pf reference throughout, and the status stays not armed; the samples cover the loss, the 10 s after it and the time up to the last sample with no gap over 5 s",
         "Lockdown and the kill switch behave as they do without on-demand: Lockdown journal true, blocked windows have no outside leak, the blocking policy never lapses through the loss or the removal",
         "The unprotected lead window requires receipts for every configured host protocol"
       ],
@@ -1001,7 +1001,8 @@
       "expected": [
         "At least one attempt had the stop still running when the start was issued (otherwise the row says the overlap was not measured; it never passes by default)",
         "Every start request is accepted and wins: active and protected within 90 s, with no GUI action",
-        "One daemon throughout and exactly one pf reference after the last start"
+        "One daemon throughout and exactly one pf reference after the last start",
+        "The record holds all three attempts with their gaps and the final mark; a run that ended early fails, whatever it reached"
       ],
       "state": "protected",
       "action": "none",
@@ -1027,7 +1028,8 @@
         "Every link change was delivered (the marks count them)",
         "One daemon pid throughout; never an unprotected sample from the first change to the settle",
         "At most one tunnel start per burst; at most 2 distinct evaluations seen for the coalesced burst and 2 x pairs + 1 for the spaced one (a lower count: 0.25 s sampling can miss some)",
-        "Armed and activated again within 15 s of the last link change, one pf reference throughout"
+        "Armed and activated again within 15 s of the last link change, one pf reference throughout",
+        "The record holds both bursts with their pair counts and the final mark; a run that ended early fails, whatever it reached"
       ],
       "state": "protected",
       "action": "none",
@@ -1089,7 +1091,7 @@
         "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
         "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
         "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
-        "The extension of the window (the daemon allows one) cannot be requested from the app or the CLI; see OD-SIGNIN-EXTEND",
+        "The row does not ask for the window's one extension (More Time in the app, `wgex signin extend`); see OD-SIGNIN-EXTEND",
         "`--window` names the daemon's configured sign-in window (default 120 s); the row does not read it back"
       ]
     },
@@ -1121,7 +1123,7 @@
     "OD-SIGNIN-EXTEND": {
       "title": "On-demand: sign-in window extended once, a second extension refused",
       "driver": "ondemand",
-      "command": "pending: no product surface",
+      "command": "pending: no lab driver",
       "steps": [
         "Open the sign-in window; request the open again while it is open (the one allowed extension); request it a third time",
         "Compare the close time with the unextended window of the same length"
@@ -1133,7 +1135,7 @@
       "action": "none",
       "profile": "full4",
       "dependencies": {},
-      "gap": "No product surface asks the daemon to extend an open sign-in window: the app shows only End while a window is open and the CLI has no captive verb, so the daemon's extend-once rule (ControllerMonitoringTests) cannot be driven in a guest. A Lab-only request (a CLI verb, or an injected event like the power injection) is a product change; see WORKER-NOTES.md.",
+      "gap": "No lab driver yet: the app (More Time) and `wgex signin extend` can ask for the extension, but no lab step does. Neither sends a further request, so only a unit test (ControllerMonitoringTests) covers the daemon's refusal.",
       "limitations": [
         "Declared pending; `just lab ondemand run OD-SIGNIN-EXTEND` prints the reason and exits non-zero"
       ]

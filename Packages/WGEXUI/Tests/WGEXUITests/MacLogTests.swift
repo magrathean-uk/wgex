@@ -15,10 +15,26 @@
         private struct PlantedKeys {
             let privateKey: [UInt8]
             let presharedKey: [UInt8]
+            let scanner: SecretScanner
+            /// Distinctive substrings that must not survive.
+            let fragments: [String]
 
             init() {
-                privateKey = (0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) }
-                presharedKey = (0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) }
+                let keys = (0 ..< 2).map { _ in (0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) } }
+                privateKey = keys[0]
+                presharedKey = keys[1]
+                var scanner = SecretScanner()
+                for key in keys {
+                    key.withUnsafeBytes { raw in
+                        if let bytes = try? SecretBytes(copying: raw) {
+                            scanner.register(bytes)
+                        }
+                    }
+                }
+                self.scanner = scanner
+                fragments = keys.flatMap { key in
+                    [String(Self.base64(key).dropFirst(8).prefix(16)), String(Self.hex(key).dropFirst(8).prefix(24))]
+                }
             }
 
             static func base64(_ key: [UInt8]) -> String {
@@ -43,25 +59,6 @@
                         String(Self.base64(key).prefix(42)),
                     ]
                 }
-            }
-
-            /// Distinctive substrings that must not survive.
-            var fragments: [String] {
-                [privateKey, presharedKey].flatMap { key in
-                    [String(Self.base64(key).dropFirst(8).prefix(16)), String(Self.hex(key).dropFirst(8).prefix(24))]
-                }
-            }
-
-            var scanner: SecretScanner {
-                var scanner = SecretScanner()
-                for key in [privateKey, presharedKey] {
-                    key.withUnsafeBytes { raw in
-                        if let bytes = try? SecretBytes(copying: raw) {
-                            scanner.register(bytes)
-                        }
-                    }
-                }
-                return scanner
             }
 
             func assertAbsent(from text: String, sourceLocation: SourceLocation = #_sourceLocation) {
@@ -181,6 +178,14 @@
             #expect(!unsupported.available)
         }
 
+        @Test func `a read cancelled because the log went out of sight is not a failed read`() async {
+            let log = MacActivityLog { _ in throw CancellationError() }
+            let read = Task { await log.refresh() }
+            read.cancel()
+            await read.value
+            #expect(log.available)
+        }
+
         @Test func `a failed save throws and writes nothing`() {
             let log = MacActivityLog { _ in [] }
             let missing = FileManager.default.temporaryDirectory.appending(path: "wgex-missing-\(UUID().uuidString)/log.txt")
@@ -198,8 +203,8 @@
                 contentsOf: root.appending(path: "Sources/WGEXUI/Screens/Mac/MacLogPage.swift"),
                 encoding: .utf8,
             )
-            #expect(view.contains(".task(id: showsRaw)"))
-            #expect(view.contains("guard showsRaw else { return }"))
+            #expect(view.contains(".task(id: showsRaw && surfaceVisible)"))
+            #expect(view.contains("guard showsRaw, surfaceVisible else { return }"))
             #expect(view.contains("await log.refresh()"))
             #expect(view.contains("panel.allowedContentTypes = [.plainText]"))
             #expect(view.contains("try MacAppPagesPresentation.saveLog(text, to: url)"))

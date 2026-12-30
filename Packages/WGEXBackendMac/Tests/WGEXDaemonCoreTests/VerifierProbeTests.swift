@@ -36,9 +36,8 @@ private struct VerifierProbeTests {
                 restartsAt.append(elapsed); generations.append(now)
             }
         }
-        let gaps = zip(restartsAt, [0] + restartsAt).map { $0 - $1 }
-        #expect(gaps.dropFirst(3).allSatisfy { $0 >= 60 }, "restart gaps: \(gaps)")
-        #expect(gaps.first == 5, "restart gaps: \(gaps)")
+        // 5, 15, then 60 s apart for as long as it keeps failing.
+        #expect(restartsAt == [5, 20, 80, 140, 200], "restarts at: \(restartsAt)")
     }
 
     @Test
@@ -46,24 +45,32 @@ private struct VerifierProbeTests {
         let harness = try ControllerHarness()
         try await harness.install(); let epoch = try await harness.start()
         await harness.handshake(epoch)
-        var activeAt: [Int] = []
-        var elapsed = 0
+        var generation = epoch
+        // Every change between active and not, from the answered start on.
+        var changes = [true]
         for _ in 0 ..< 120 {
-            harness.clock.advance(.seconds(1)); elapsed += 1
+            harness.clock.advance(.seconds(1))
             if case .active = await harness.controller.status.phase {
                 harness.trace.fail(at: "verify")
             }
             try? await harness.controller.tick()
-            if case .active = await harness.controller.status.phase {
-                activeAt.append(elapsed)
+            let current = await harness.controller.currentGeneration
+            if current != generation {
+                generation = current
+                await harness.handshake(current)
+            }
+            let active = if case .active = await harness.controller.status.phase { true } else { false }
+            if active != changes.last {
+                changes.append(active)
             }
         }
+        #expect(changes.starts(with: [true, false, true, false, true]), "fails, recovers, fails and recovers: \(changes)")
         let calls = harness.trace.calls.filter { $0 == "verify" }.count
-        #expect(calls < 10, "verify calls in 120 s while flapping: \(calls); active seconds: \(activeAt.count)")
+        #expect(calls < 10, "verify calls in 120 s while flapping: \(calls); changes: \(changes)")
     }
 
     @Test
-    func `probe one transient journal write error fences later mutations`() throws {
+    func `probe one transient journal write error leaves the next mutation to commit`() throws {
         let harness = try ControllerHarness(), fail = Mutex(false)
         let directory = try StateDirectory(root: harness.root, observingWrites: { _ in
             if fail.withLock({ $0 }) {
@@ -72,11 +79,13 @@ private struct VerifierProbeTests {
         })
         let journal = try DaemonJournal(directory: directory)
         let generation = try journal.allocate(intent: nil)
+        let before = journal.snapshot().pfPolicy
         fail.withLock { $0 = true }
-        #expect(throws: (any Error).self) { try journal.mutate(generation: generation) { $0.pfPolicy = .lockdown } }
+        #expect(throws: HostTestError.self) { try journal.mutate(generation: generation) { $0.pfPolicy = .lockdown } }
+        #expect(journal.snapshot().pfPolicy == before)
         fail.withLock { $0 = false }
-        var later: any Error?
-        do { try journal.mutate(generation: generation) { $0.pfPolicy = .error } } catch { later = error }
-        #expect(later == nil, "mutation after the transient error: \(String(describing: later))")
+        try journal.mutate(generation: generation) { $0.pfPolicy = .error }
+        #expect(journal.snapshot().pfPolicy == .error)
+        #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().pfPolicy == .error)
     }
 }

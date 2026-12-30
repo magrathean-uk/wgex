@@ -13,13 +13,21 @@ private final class PFControlledChild: Sendable {
     private let control: FileHandle
     private let state = Mutex((pid: Int32(0), ready: false, released: false))
 
-    init() throws {
-        fixture = try PFFixture()
-        let path = fixture.directory.appendingPathComponent("replies/1.control").path
-        guard mkfifo(path, 0o600) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
-        let descriptor = Darwin.open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
-        control = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    /// `piped` runs once the control pipe exists and stands for a later setup failure in tests.
+    init(piped: (URL) throws -> Void = { _ in }) throws {
+        let fixture = try PFFixture()
+        do {
+            let path = fixture.directory.appendingPathComponent("replies/1.control").path
+            guard mkfifo(path, 0o600) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            try piped(fixture.directory)
+            let descriptor = Darwin.open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+            guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            control = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        } catch {
+            fixture.cleanup()
+            throw error
+        }
+        self.fixture = fixture
     }
 
     func record(_ pid: Int32) {
@@ -90,6 +98,21 @@ private final class PFControlledChild: Sendable {
 
 @Suite(.timeLimit(.minutes(15)))
 private struct PFRunnerDeadlineTests {
+    @Test(arguments: [false, true])
+    func `a setup failure leaves no fixture directory behind`(afterPipe: Bool) {
+        var created: URL?
+        let fail: (URL) throws -> Void = { created = $0; throw CancellationError() }
+        do {
+            if afterPipe {
+                _ = try PFControlledChild(piped: fail)
+            } else {
+                _ = try PFFixture(prepared: fail)
+            }
+            Issue.record("setup succeeded")
+        } catch { #expect(error is CancellationError) }
+        #expect(created.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
+    }
+
     @Test(arguments: [false, true])
     func `observed child completes before deadline or is killed and reaped at controlled expiration`(expire: Bool) async throws {
         let child = try PFControlledChild(); defer { child.cleanup() }

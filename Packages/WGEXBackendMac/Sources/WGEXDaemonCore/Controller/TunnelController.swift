@@ -16,6 +16,8 @@ public actor TunnelController {
     public nonisolated let previousShutdownWasClean: Bool
     internal var rotation = EndpointRotationState()
     internal var exclusionState = ExclusionResolutionState()
+    /// The generation whose tunnel routes may not yet follow `exclusionState`: set until a replacement has succeeded.
+    internal var exclusionRoutesOwed: Generation?
     internal var maintenanceState = MaintenanceState()
     internal var startup = StartupState()
     internal var cutover = CutoverBookkeeping()
@@ -55,6 +57,9 @@ public actor TunnelController {
         didSet {
             if !acceptingRequests {
                 revokeCommitAdmissions(DaemonFailure.controllerRecoveryRequired)
+            } else if !oldValue {
+                // A failed update or a reinstall: on-demand decides again, on the state as it is now.
+                scheduleOnDemand(.inputSettled)
             }
         }
     }
@@ -273,16 +278,16 @@ public actor TunnelController {
                 operation = nil
             }
             try? await enforcePendingSecurePolicy()
+            await deliverPendingEvents()
             throw error
         }
         guard generation == self.generation else { throw DaemonFailure.controllerSuperseded(by: self.generation) }
-        guard operationID == slot else { return }
-        operation = nil
-        try? await enforcePendingSecurePolicy()
-        let events = pendingEvents; pendingEvents = []
-        for (event, epoch) in events {
-            await consume(event, generation: epoch)
+        if operationID == slot {
+            operation = nil
+            try? await enforcePendingSecurePolicy()
         }
+        // Also when a waiting drain freed the slot first: the queue is settled here, on success and on failure.
+        await deliverPendingEvents()
     }
 
     /// Auxiliary lifecycle work uses the same serial slot as start and stop.

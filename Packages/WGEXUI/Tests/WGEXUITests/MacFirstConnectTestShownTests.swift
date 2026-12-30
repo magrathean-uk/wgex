@@ -83,6 +83,22 @@
             #expect(shell.migration.selfTestFailure == MigrationCopy.selfTestFailed("no traffic came back through the tunnel"))
         }
 
+        @Test func `another tunnel's handshake is not shown as the tested tunnel's`() async {
+            let id = UUID()
+            let shell = migrated(id)
+            let test = Cancellable()
+            shell.migration.selfTest = test
+            receiveActive(shell, id)
+            let running = Task { await shell.firstConnectReached(id) { _ in .saved } }
+            while await !test.started { await Task.yield() }
+            receiveActive(shell, UUID(), handshake: Date().addingTimeInterval(5))
+            #expect(shell.firstConnectRows?.map(\.state) == [.checking, .waiting, .waiting])
+            receiveActive(shell, id, handshake: Date().addingTimeInterval(-30))
+            #expect(shell.firstConnectRows?.map(\.state) == [.checking, .waiting, .waiting])
+            await test.finish(.failed(reason: "no traffic came back through the tunnel"))
+            await running.value
+        }
+
         // MARK: Cancel
 
         @Test func `Cancel Test ends the test once and leaves the tunnel saved, nothing applied and the kill switch still pending`() async {

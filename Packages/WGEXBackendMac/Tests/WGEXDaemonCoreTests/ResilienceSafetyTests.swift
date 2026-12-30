@@ -55,10 +55,15 @@ private struct ResilienceSafetyTests {
 
     @Test
     func `reconcile drains an occupied lifecycle slot instead of rejecting it`() async throws {
-        let gate = StepGate(point: .installRoutes)
-        let harness = try ControllerHarness(gate: gate); try await harness.install()
+        let gate = StepGate(point: .installRoutes), watchdog = HostClock()
+        defer { gate.releaseOnExit() }
+        let harness = try ControllerHarness(gate: gate, watchdogClock: watchdog); try await harness.install()
         let start = Task { try await harness.start() }; await gate.wait()
+        let bounded: @Sendable () -> Int = { watchdog.pendingSleeps.filter { $0 == .seconds(60) }.count }
+        try await waitForCondition { bounded() == 1 } // The start's own waiter.
         let reconcile = Task { try await harness.controller.reconcileAtStartup() }
+        // Each bounded wait on the serial slot sleeps on the watchdog clock: a second one is the drain, waiting on the start.
+        try await waitForCondition { bounded() == 2 }
         await gate.release(); _ = try await start.value; try await reconcile.value
         #expect(await !harness.controller.needsRecovery)
         #expect(await harness.controller.status.protection == .protected)

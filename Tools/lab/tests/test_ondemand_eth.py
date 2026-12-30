@@ -67,7 +67,7 @@ class CatalogueTests(unittest.TestCase):
 
 
 class StatusReducerTests(unittest.TestCase):
-    ID = "00000000-0000-4000-8000-000000000109"
+    ID = "00000000-0000-4000-8000-0000ABCDEF09"  # letters, so that the armed (lower case) and requested spellings differ
 
     STARTED = "Tue Nov 10 07:00:00 2026"
 
@@ -140,13 +140,13 @@ class ProbeIdentityTests(unittest.TestCase):
             (tmp / "pgrep.txt").write_text("".join(line + "\n" for line in pgrep_lines))
             (tmp / "ps.txt").write_text("".join(line + "\n" for line in ps_lines))
             (tmp / "cli").write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(status or dict(phase='active', protection='protected'))}\nEOF\n")
-            (tmp / "pgrep").write_text("#!/bin/sh\nf=" + str(tmp / "pgrep.txt") + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"$l\"\nexit 0\n")
-            (tmp / "ps").write_text("#!/bin/sh\nf=" + str(tmp / "ps.txt") + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"  $l\"\nexit 0\n")
-            (tmp / "kill").write_text("#!/bin/sh\necho \"$@\" >> " + str(tmp / "kills.txt") + "\n")
+            (tmp / "pgrep").write_text("#!/bin/sh\nf=" + shlex.quote(str(tmp / "pgrep.txt")) + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"$l\"\nexit 0\n")
+            (tmp / "ps").write_text("#!/bin/sh\nf=" + shlex.quote(str(tmp / "ps.txt")) + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"  $l\"\nexit 0\n")
+            (tmp / "kill").write_text("#!/bin/sh\necho \"$@\" >> " + shlex.quote(str(tmp / "kills.txt")) + "\n")
             (tmp / "sudo").write_text("#!/bin/sh\nshift\nexec \"$@\"\n")
             for name in ("cli", "pgrep", "ps", "kill", "sudo"):
                 (tmp / name).chmod(0o755)
-            harness = (f'set -euo pipefail\nstage={shlex.quote(str(GUEST))}\ncli={tmp}/cli\nnow() {{ echo 1794291790.123; }}\n'
+            harness = (f'set -euo pipefail\nstage={shlex.quote(str(GUEST))}\ncli={shlex.quote(str(tmp / "cli"))}\nnow() {{ echo 1794291790.123; }}\n'
                        f'{ident}\nset -- {action} {self.ID}\n{case}\n')
             result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30,
                                     env=dict(PATH=f"{tmp}:/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(tmp)))
@@ -282,6 +282,34 @@ class CheckTests(unittest.TestCase):
         value = observation()
         del value["profiles"][0]
         self.assertIn("armedLinkCycleObserved", failed(value))
+
+    def withdrawn_cycle(self, keep=lambda after_down: True, unknown=(1, 0)):
+        """The failed checks of a withdrawn cycle, en0 down at 100 and up at 120, sampled every 0.25 s from 98 to 163. `keep` picks
+        the samples by their time after en0 went down; those in the `unknown` range read protection unknown."""
+        times = [98 + step / 4 for step in range(261)]
+        samples = [[at, "idle", "unknown" if unknown[0] <= at - 100 <= unknown[1] else "blocked", 1] for at in times if keep(at - 100)]
+        return self.judge(samples)
+
+    def judge(self, samples):
+        final = observation()["onDemand"]["removedAfterEn0"]["status"]
+        return [item["name"] for item in OD.withdrawn_cycle_checks(dict(down=100, up=120, samples=samples), final, 20) if not item["met"]]
+
+    def test_the_withdrawn_cycle_needs_samples_through_the_loss_and_the_settling(self):
+        unproven = ["withdrawnRuleStaysDown", "withdrawnOnePfReference"]
+        self.assertEqual(self.judge([[131, "idle", "blocked", 1]]), unproven, "one later sample saw nothing of the cycle")
+        self.assertEqual(self.judge([]), unproven)
+        for name, keep in (("the outage", lambda at: not 0 <= at <= 20), ("the start of the outage", lambda at: not 0 <= at <= 6),
+                           ("part of the outage", lambda at: not 7 < at < 14), ("the return and settling", lambda at: not 19 < at < 30.5),
+                           ("part of the settling", lambda at: not 22 < at < 29), ("the time after settling", lambda at: not 31 < at < 60)):
+            self.assertEqual(self.withdrawn_cycle(keep), unproven, "no samples in " + name)
+
+    def test_a_well_sampled_withdrawn_cycle_may_read_unknown_only_until_it_has_settled(self):
+        self.assertEqual(self.withdrawn_cycle(), [])
+        self.assertEqual(self.withdrawn_cycle(unknown=(0, 30)), [])
+        self.assertEqual(self.withdrawn_cycle(lambda at: at % 5 == 0, unknown=(0, 30)), [], "holes of exactly the bound")
+        self.assertEqual(self.withdrawn_cycle(unknown=(0, 30.25)), ["withdrawnRuleStaysDown"])
+        self.assertEqual(self.withdrawn_cycle(unknown=(-1, 30)), ["withdrawnRuleStaysDown"])
+        self.assertEqual(self.withdrawn_cycle(lambda at: at <= 30), ["withdrawnRuleStaysDown"], "never seen after it settled")
 
 
 FULL4 = "00000000-0000-4000-8000-000000000001"

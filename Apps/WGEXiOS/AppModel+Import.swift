@@ -104,9 +104,9 @@ internal extension AppModel {
         operationMessage = message
     }
 
-    /// Opens the next file that arrived during a save, once nothing else is under way.
+    /// Opens the next file that arrived during a save, once nothing else is under way. A refusal still to be read comes first.
     func openHeldImport() {
-        guard !isBusy, reviewQueue.isEmpty, !heldImports.items.isEmpty else { return }
+        guard !isBusy, refusedFile == nil, reviewQueue.isEmpty, !heldImports.items.isEmpty else { return }
         switch heldImports.items.removeFirst() {
         case .file(var data, name: let name, isArchive: let isArchive):
             defer { data.resetBytes(in: 0 ..< data.count) }
@@ -208,14 +208,12 @@ internal extension AppModel {
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
         let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
+        let source = review
         // Add and Activate replaces a running connection only after the person has been told which one.
-        if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
-            stagedSwitch = prepared
-            stagedSwitchReview = review
-            switchRequest = IOSSwitchRequest(runningName: current.name, incomingName: profile.name)
+        if connect, let running = runningTunnel() {
+            askToSwitch(.save(prepared, source: source), named: profile.name, outgoing: running)
             return
         }
-        let source = review
         Task { await commitImport(prepared, connect: connect, source: source) }
     }
 

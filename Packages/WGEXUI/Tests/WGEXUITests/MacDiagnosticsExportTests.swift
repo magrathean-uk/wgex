@@ -84,11 +84,23 @@
                     reply: .success(Self.archive(manifest: manifest)),
                     destination: folder.appending(path: "a\(partial).zip"),
                 )
+                #expect(export.closeTitle == MacStrings.cancel)
                 await export.export()
                 #expect(export.phase == .saved)
+                #expect(export.closeTitle == MacStrings.done)
                 #expect(export.savedWithMissingDetails == partial)
                 #expect(export.savedMessage.contains("missing") == partial)
             }
+        }
+
+        @Test func `the manifest is found behind a large entry, and its absence reads as complete`() {
+            let name = Array("log.txt".utf8), size = 1 << 20
+            let header: [UInt8] = [0x50, 0x4B, 0x03, 0x04] + Array(repeating: 0, count: 14)
+            let sizes: [UInt8] = [0, 0, 0x10, 0, 0, 0, 0x10, 0, UInt8(name.count), 0, 0, 0]
+            let entry = Data(header + sizes + name) + Data(repeating: 0x61, count: size)
+            #expect(MacDiagnosticsFile.isPartial(entry + Self.archive(manifest: #"{"partial":true}"#)))
+            #expect(!MacDiagnosticsFile.isPartial(entry + Self.archive(manifest: #"{"partial":false}"#)))
+            #expect(!MacDiagnosticsFile.isPartial(entry))
         }
 
         @Test func `reveal in Finder shows the saved file, and only once the file is on disk`() async throws {
@@ -181,17 +193,42 @@
             #expect(try Self.contents(target) == ["keep"])
         }
 
-        @Test func `a second export while one runs is ignored and the sheet can be reset`() async {
+        @Test func `an earlier export that cannot be replaced is left as it was`() throws {
+            let folder = try Self.folder()
+            let target = folder.appending(path: "out.zip")
+            defer {
+                _ = chflags(target.path, 0)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            try Data("earlier export".utf8).write(to: target)
+            // An immutable file: the new bytes are written beside it, and the rename over it is refused.
+            #expect(chflags(target.path, UInt32(UF_IMMUTABLE)) == 0)
+            #expect(throws: MacDiagnosticsFile.WriteFailure.self) { try MacDiagnosticsFile.write(Self.archive, to: target) }
+            #expect(try Data(contentsOf: target) == Data("earlier export".utf8))
+            #expect(try Self.contents(folder) == ["out.zip"])
+        }
+
+        @Test func `a second export while one runs is ignored and the sheet can be reset`() async throws {
             let gate = Gate()
             let record = Recorder()
             let export = MacDiagnosticsExport(
-                fetch: { includeLogs in record.fetches.append(includeLogs); await gate.wait(); return Self.archive },
+                // Only the first fetch waits, so that a second one let through returns and is counted instead of hanging.
+                fetch: { includeLogs in
+                    record.fetches.append(includeLogs)
+                    if record.fetches.count == 1 { await gate.wait() }
+                    return Self.archive
+                },
                 chooseDestination: { _ in nil },
             )
             let first = Task { await export.export() }
-            while record.fetches.isEmpty {
+            for _ in 0 ..< 10000 where record.fetches.isEmpty {
                 await Task.yield()
             }
+            if record.fetches.isEmpty {
+                await gate.open()
+                await first.value
+            }
+            try #require(!record.fetches.isEmpty, "the export never fetched")
             #expect(export.isWorking)
             await export.export()
             #expect(record.fetches.count == 1)
@@ -249,6 +286,53 @@
 
         @Test func `the strings the sheet shows are in the catalogue`() {
             #expect(MacStrings.diagnosticsContents.count == 4)
+        }
+    }
+
+    private extension MacDiagnosticsExportTests {
+        @Test func `a dismissed sheet asks for no destination and writes nothing`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let gate = Gate()
+            let record = Recorder()
+            let export = MacDiagnosticsExport(
+                fetch: { includeLogs in record.fetches.append(includeLogs); await gate.wait(); return Self.archive },
+                chooseDestination: { name in record.panelNames.append(name); return folder.appending(path: "out.zip") },
+            )
+            let running = export.start()
+            while record.fetches.isEmpty {
+                await Task.yield()
+            }
+            export.abandon()
+            await gate.open()
+            await running.value
+            #expect(export.phase == .cancelled)
+            #expect(record.panelNames.isEmpty)
+            #expect(try Self.contents(folder).isEmpty)
+        }
+
+        @Test func `a sheet dismissed with the panel open writes nothing, and a later export saves`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let gate = Gate()
+            let record = Recorder()
+            let target = folder.appending(path: "out.zip")
+            let export = MacDiagnosticsExport(
+                fetch: { _ in Self.archive },
+                chooseDestination: { name in record.panelNames.append(name); await gate.wait(); return target },
+            )
+            let running = export.start()
+            while record.panelNames.isEmpty {
+                await Task.yield()
+            }
+            export.abandon()
+            await gate.open()
+            await running.value
+            #expect(export.phase == .cancelled)
+            #expect(try Self.contents(folder).isEmpty)
+            await export.start().value
+            #expect(export.phase == .saved)
+            #expect(try Self.contents(folder) == ["out.zip"])
         }
     }
 

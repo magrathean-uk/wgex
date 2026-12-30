@@ -78,6 +78,10 @@ func (c *Lifecycle) Recover(ctx context.Context, snapshot journal.Checkpoint) er
 	var resolver, routes, engine bool
 	if r.ResolverAttempted {
 		got, e := c.ports.Resolver.Observe(work, r.Resolver.Resource)
+		if errors.Is(e, contract.Failure{Code: contract.ProtectionUnknown}) && got.Resource == r.Resolver.Resource {
+			// Ours, but half applied or changed by another program. It is about to be removed, so its state does not matter.
+			e = nil
+		}
 		if e == nil {
 			if got.Resource != r.Resolver.Resource {
 				return ErrRecoveryOwnership
@@ -152,15 +156,29 @@ func (c *Lifecycle) Recover(ctx context.Context, snapshot journal.Checkpoint) er
 			return errors.Join(err, c.ports.Filter.Apply(context.Background(), block))
 		}
 	}
-	if err := c.save(work, &r, "stopped"); err != nil {
-		if r.BlockAttempted {
-			block := r.Filter
-			block.TunnelInterface = ""
-			return errors.Join(err, c.ports.Filter.Apply(context.Background(), block))
-		}
-		return err
+	// Nothing follows this write, so a committed one is a finished teardown even
+	// if the context expired while it ran: no check after it, unlike save.
+	if err := work.Err(); err != nil {
+		return c.holdAfterStop(r, err)
+	}
+	r.Attempted = "stopped"
+	if err := c.ports.Journal.Save(work, r); err != nil {
+		return c.holdAfterStop(r, err)
 	}
 	return nil
+}
+
+// holdAfterStop restores the block after the last write failed. That write may
+// still have reached the disk, and a stopped record is never reconciled, so the
+// hold is recorded again.
+func (c *Lifecycle) holdAfterStop(r LifecycleRecord, cause error) error {
+	if !r.BlockAttempted {
+		return cause
+	}
+	saveErr := c.save(context.Background(), &r, "rollback")
+	block := r.Filter
+	block.TunnelInterface = ""
+	return errors.Join(cause, saveErr, c.ports.Filter.Apply(context.Background(), block))
 }
 
 func (c *Lifecycle) recoveryFence(ctx context.Context, generation contract.Generation) error {

@@ -75,6 +75,26 @@
             #expect(after.preferences.migration.firstConnectIDs == [id] && after.preferences.migration.killSwitchPending == [id])
         }
 
+        @Test func `an import before setup is resumed keeps the earlier imports and the choice`() throws {
+            let (before, first) = midMigration(on: .killSwitch)
+            let after = try relaunched(from: before)
+            let second = TunnelProfile(name: "Later")
+            after.profiles.append(second)
+            after.recordMigrationImport(id: second.id, name: second.name)
+            after.recordMigrationImport(id: second.id, name: second.name)
+            #expect(!after.showsOnboarding)
+            #expect(after.preferences.migration.setupImportedIDs == [first, second.id])
+            #expect(after.preferences.migration.setupImportedNames == before.migration.importedNames + [second.name])
+            #expect(after.preferences.migration.setupKillSwitchChoice)
+            #expect(after.resumeMigrationSetup())
+            after.finishMigrationSetup()
+            #expect(after.preferences.migration.firstConnectIDs == [first, second.id])
+            #expect(after.preferences.migration.killSwitchPending == [first, second.id])
+            // A new run starts from nothing.
+            after.beginMigrationRun()
+            #expect(after.migration.importedIDs.isEmpty && !after.migration.killSwitchChoice)
+        }
+
         @Test func `the menu routes open their own pages and never take the window into setup`() throws {
             for entry in [MacWindowEntryPoint.manageTunnels, .about, .settings] {
                 let (shell, _) = midMigration(on: .turnOffWireGuard)

@@ -30,6 +30,19 @@ public struct VPNManagerRecord: Sendable, Hashable {
         self.profileRevision = profileRevision
     }
 
+    /// `current` with this record's configuration, name and revision; whether it is enabled and armed stays as `current` has it.
+    /// `old` is the record this one was made to replace. When `current` holds neither what that one held nor what this one holds
+    /// (a save reported as failed can have landed), someone else changed it: a conflict, so that the change is not overwritten.
+    package func replacing(_ old: VPNManagerRecord?, in current: VPNManagerRecord?) throws -> VPNManagerRecord {
+        guard let current else { return self }
+        guard [old, self].contains(where: {
+            $0?.configuration == current.configuration && $0?.profileRevision == current.profileRevision
+        }) else { throw TunnelError.revisionConflict }
+        var result = current
+        result.configuration = configuration; result.name = name; result.profileRevision = profileRevision
+        return result
+    }
+
     /// A manager whose tunnel is up or coming up.
     package static func isLive(_ status: VPNStatus) -> Bool {
         status == .connecting || status == .connected || status == .reasserting

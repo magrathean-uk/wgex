@@ -139,8 +139,16 @@
             turnOffState = .notChecked; confirmedOff = false
         }
 
+        /// Setup left the step that looks: a look still in flight is discarded when it returns, so that it cannot replace
+        /// what a newer watcher look saw. An answer already shown stays.
+        internal func abandonTurnOffCheck() {
+            setupLook += 1
+            if turnOffState == .checking { turnOffState = .notChecked }
+        }
+
         /// A run of setup starts from nothing: earlier answers describe an earlier run.
         public func resetForSetup() {
+            setupLook += 1
             importedIDs = []; importedNames = []
             turnOffState = .notChecked; confirmedOff = false; killSwitchChoice = false; confirmingContinueAnyway = false
         }

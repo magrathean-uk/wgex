@@ -57,12 +57,16 @@
                 return .cancelled
             }
             let outcome = await trial(profileID)
-            // Cancel Test during the trial ended it, or came too late to find it: either way the tunnel must not stay up.
+            // The last status read runs in a task of its own too: Cancel Test can come while it is under way.
+            if !Task.isCancelled {
+                await Task { await finish() }.value
+            }
+            // Cancel Test during the trial or that read ended it, or came too late to find it: either way the tunnel must not
+            // stay up.
             if Task.isCancelled {
                 await Task { await end(profileID); await finish() }.value
                 return .cancelled
             }
-            await finish()
             return Self.outcome(outcome)
         }
 

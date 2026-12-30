@@ -14,6 +14,12 @@ public protocol DaemonClock: HealthClock {
     func sleep(for duration: Duration, tolerance: Duration) async throws
 }
 
+/// Host tests only: a watchdog clock that is told when an operation's deadline has won its waiter, before the expiry
+/// reaches the controller. The system clock does not conform.
+package protocol DaemonDeadlineObserving: DaemonClock {
+    func deadlineClaimed()
+}
+
 public extension DaemonClock {
     /// Injected clocks wake exactly on time.
     func sleep(for duration: Duration, tolerance _: Duration) async throws {

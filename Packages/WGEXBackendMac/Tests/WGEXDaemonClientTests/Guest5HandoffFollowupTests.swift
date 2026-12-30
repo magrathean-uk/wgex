@@ -28,7 +28,7 @@ private struct Guest5HandoffFollowupTests {
             _ = try await app.send(Envelope(body: request).encoded(), secrets: nil)
         }
         let client = DaemonClient(transport: RecordingClientTransport(dispatcher), clientVersion: "1", clientBuild: 10)
-        let cli = WGEXCLICore(client: client, service: HandoffCLIService())
+        let cli = WGEXCLICore(client: client, service: HandoffCLIService(), catalog: .empty)
         let args = cutover ? ["cutover", "start", service.id.uuidString, "--confirm-within", "2m"] : ["up", service.id.uuidString]
         for json in [false, true] {
             let result = await cli.run(args + (json ? ["--json"] : []))
@@ -74,7 +74,7 @@ private struct Guest5HandoffFollowupTests {
         await #expect(throws: DaemonError.unauthorised) { _ = try await client.request(request) }
         #expect(await service.requests == [request])
         let args = cutover ? ["cutover", "start", service.id.uuidString, "--confirm-within", "2m"] : ["up", service.id.uuidString]
-        let result = await WGEXCLICore(client: client, service: HandoffCLIService()).run(args)
+        let result = await WGEXCLICore(client: client, service: HandoffCLIService(), catalog: .empty).run(args)
         #expect(result.exitCode == 4)
         #expect(result.output == "unauthorised\n")
         #expect(requested.withLock { $0 } == 0)
@@ -86,7 +86,7 @@ private struct Guest5HandoffFollowupTests {
     @Test(arguments: [["up", "--help"], ["cutover", "start", "--help"]])
     func `start help explains the owner handoff refusal mapping`(_ args: [String]) async {
         let (_, _, transport, client) = clientFixture()
-        let result = await WGEXCLICore(client: client, service: HandoffCLIService()).run(args)
+        let result = await WGEXCLICore(client: client, service: HandoffCLIService(), catalog: .empty).run(args)
         #expect(result.output.contains("owner: app secrets handoff"))
         #expect(result.output.contains("non-owner (including root): unauthorised (exit 4)"))
         #expect(result.output.contains("no app: secretsUnavailable (exit 3)"))

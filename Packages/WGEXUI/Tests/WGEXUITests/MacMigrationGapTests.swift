@@ -117,14 +117,8 @@
             #expect(MigrationCopy.selfTestFailed("x").contains("has disconnected"))
         }
 
-        @Test func `the Open WireGuard button follows the app being installed and opening it is the only thing it does`() {
-            let model = MacMigrationModel()
-            #expect(model.wireGuardInstalled() == false, "nothing installed by default: no button")
-            var opened = 0
-            model.wireGuardInstalled = { true }
-            model.openWireGuard = { opened += 1 }
-            model.openWireGuard()
-            #expect(opened == 1)
+        @Test func `nothing counts as an installed WireGuard app by default`() {
+            #expect(MacMigrationModel().wireGuardInstalled() == false)
         }
 
         // MARK: 3. Watching after a good migration
@@ -350,6 +344,24 @@
             #expect(both.isComplete)
             let renumbered = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2", "home 3"]))
             #expect(renumbered.isComplete, "home was imported as home 3")
+        }
+
+        @Test(arguments: ["0", "1", "02", "\u{0662}"])
+        func `an ending the importer never gives is another tunnel's own name`(ending: String) async throws {
+            let other = "home \(ending)"
+            let result = scan(official: [official("home", .disconnected)])
+            guard case let .scanned(found) = result else { throw ReconciliationError.noScan }
+            let renamed = try #require(MigrationReconciliation(scan: found, importedNames: [other]))
+            #expect(renamed.notImportedNames == ["home"])
+            #expect(!MigrationReconciliation.sameTunnel(imported: other, official: "home"))
+            #expect(MigrationReconciliation.sameTunnel(imported: other, official: other), "an exact name still matches")
+            #expect(MigrationReconciliation.sameTunnel(imported: "home 10", official: "home"))
+            var profile = try EditorFixtures.profile()
+            profile.name = other
+            let shell = shell(with: profile)
+            shell.migration.scan = { result }
+            await shell.migration.refreshWatch()
+            #expect(shell.tunnelsToKeepInWireGuard == ["home"])
         }
 
         @Test func `no reconciliation without a readable look or without official tunnels`() async {

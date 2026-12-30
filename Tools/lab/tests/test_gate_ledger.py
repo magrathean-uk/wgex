@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("gate_ledger_under_test", ROOT / "Tools/lab/gate-ledger.py")
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
+RUN_TEXT = G.run_text  # setUp replaces it; the status tests need the real one
 SHA = "c0ffee" * 6 + "abcd"
 XCTEST = """Test Suite 'All tests' started
 Test Case '-[WGEXCoreTests.EnvelopeTests testRoundTrip]' passed (0.001 seconds).
@@ -42,7 +44,7 @@ class LedgerTests(unittest.TestCase):
         self.git = {("rev-parse", "HEAD"): SHA, ("status", "--porcelain", "--untracked-files=no"): "",
                     ("branch", "--remotes", "--contains", SHA): "  origin/main"}
 
-        def fake(argv, cwd=G.ROOT):
+        def fake(argv, cwd=G.ROOT, failed=""):
             if argv[0] == "git":
                 return self.git.get(tuple(argv[1:]), "")
             if argv[0] == "sw_vers":
@@ -82,6 +84,45 @@ class LedgerTests(unittest.TestCase):
         self.git[("branch", "--remotes", "--contains", SHA)] = ""
         self.assertIn("not public", G.candidate_problems(SHA)[0])
 
+    def status_queries(self, *results):
+        """The real run_text over a stubbed git, whose status calls end as `results` say, in order; the last one repeats."""
+        left = list(results)
+
+        def run(argv, **_):
+            if argv[:2] != ["git", "status"]:
+                return subprocess.CompletedProcess(argv, 0, self.git[tuple(argv[1:])] + "\n", "")
+            result = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(result, Exception):
+                raise result
+            code, out = result
+            return subprocess.CompletedProcess(argv, code, out, "")
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(G, "run_text", RUN_TEXT))
+        stack.enter_context(mock.patch.object(G.subprocess, "run", side_effect=run))
+        return stack
+
+    def test_a_status_query_that_failed_is_not_a_clean_checkout(self):
+        unknown = ["git status failed; whether tracked files match the candidate is unknown"]
+        changed = ["tracked files differ from the candidate commit"]
+        for label, result, expected in (("timeout", subprocess.TimeoutExpired("git", 60), unknown), ("OS error", OSError("no git"), unknown),
+                                        ("non-zero exit", (128, ""), unknown), ("non-zero exit with output", (1, " M a\n"), unknown),
+                                        ("clean", (0, ""), []), ("dirty", (0, " M Config/Base.xcconfig\n"), changed)):
+            with self.subTest(label), self.status_queries(result):
+                self.assertEqual(G.candidate_problems(SHA), expected)
+
+    def test_a_refusal_reports_the_check_that_caused_it(self):
+        self.begin()
+        app = self.tmp / "WGEX.app"
+        app.write_bytes(b"one")
+        for argv in (("step", "--ledger", str(self.ledger), "--name", "x", "--", "true"),
+                     ("binaries", "--ledger", str(self.ledger), "--label", "initial", str(app))):
+            # Only the first status query fails, so a second look would find nothing to report.
+            with self.subTest(argv[0]), self.status_queries((128, ""), (0, "")):
+                code, _, err = self.run_main(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("git status failed", err)
+        self.assertEqual((self.data()["steps"], self.data()["binaries"]), ([], {}))
+
     def test_begin_records_environment_and_never_overwrites_a_ledger(self):
         self.assertEqual(self.begin()[0], 0)
         ledger = self.data()
@@ -106,6 +147,29 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(len(step["logDigest"]), 12)
         self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", "gate-a", "--", "true")[0], 1)  # names are single use
         self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", "gate-b", "--", "true")[0], 0)
+
+    def test_only_the_leading_separator_is_removed_from_a_step_command(self):
+        self.begin()
+        cases = (("own-separator", ("--", "runner", "--", "-case"), ["runner", "--", "-case"]),
+                 ("ordinary", ("--", "runner", "-case"), ["runner", "-case"]),
+                 ("no-separator", ("runner", "--", "-case"), ["runner", "--", "-case"]))
+        for name, given, expected in cases:
+            with self.subTest(name), mock.patch.object(G.subprocess, "run", return_value=mock.Mock(returncode=0)) as runner:
+                self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", name, *given)[0], 0)
+                runner.assert_called_once()
+                self.assertEqual(runner.call_args.args[0], expected)
+                self.assertEqual(self.data()["steps"][-1]["argv"], expected)
+
+    def test_a_step_without_a_command_is_a_usage_error(self):
+        self.begin()
+        for given in ((), ("--",), ("--", "--"), ("--", "--", "true")):
+            err = io.StringIO()
+            with self.subTest(given), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+                G.main(["step", "--ledger", str(self.ledger), "--name", "empty", *given])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("step needs a command after --", err.getvalue())
+        self.assertEqual(self.data()["steps"], [])
+        self.assertFalse((self.tmp / "ledger.json.logs").exists())  # the name stays free for a corrected call
 
     def test_a_step_refuses_to_run_once_head_or_the_tree_moved(self):
         self.begin()
@@ -154,6 +218,51 @@ class LedgerTests(unittest.TestCase):
         problems = G.verify_problems(self.data())
         self.assertTrue(any(p.startswith("binaries changed during the gate: WGEX.app/Contents/MacOS/WGEX") for p in problems), problems)
 
+    def helpers(self, first, second):
+        """Two files named helper in different folders."""
+        paths = []
+        for folder, content in (("one", first), ("two", second)):
+            (self.tmp / folder).mkdir(exist_ok=True)
+            (self.tmp / folder / "helper").write_bytes(content)
+            paths.append(str(self.tmp / folder / "helper"))
+        return paths
+
+    def binaries(self, label, *paths):
+        return self.run_main("binaries", "--ledger", str(self.ledger), "--label", label, *paths)
+
+    def test_two_files_of_one_name_are_refused_in_either_order(self):
+        self.begin()
+        before = self.ledger.read_bytes()
+        for contents in ((b"one", b"two"), (b"same", b"same")):
+            paths = self.helpers(*contents)
+            for order in (paths, paths[::-1]):
+                with self.subTest(contents=contents, order=order):
+                    code, _, err = self.binaries("initial", *order)
+                    self.assertEqual(code, 1)
+                    self.assertIn("more than one given file is named helper", err)
+                    self.assertEqual(self.ledger.read_bytes(), before)
+        # The folders keep the two files apart, as the refusal advises.
+        self.assertEqual(self.binaries("initial", str(self.tmp / "one"), str(self.tmp / "two"))[0], 0)
+        self.assertEqual(sorted(self.data()["binaries"]["initial"]), ["one/helper", "two/helper"])
+
+    def test_a_second_capture_adds_new_names_but_never_replaces_one(self):
+        self.begin()
+        first, second = self.helpers(b"one", b"two")
+        other = self.tmp / "wgex"
+        other.write_bytes(b"cli")
+        self.assertEqual(self.binaries("initial", first)[0], 0)
+        before = self.ledger.read_bytes()
+        for paths in ((second,), (first,), (str(other), second)):
+            with self.subTest(paths=paths):
+                code, _, err = self.binaries("initial", *paths)
+                self.assertEqual(code, 1)
+                self.assertIn("already recorded as initial: helper", err)
+                self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertEqual(self.binaries("initial", str(other))[0], 0)
+        self.assertEqual(sorted(self.data()["binaries"]["initial"]), ["helper", "wgex"])
+        self.assertEqual(self.binaries("final", first, str(other))[0], 0)  # the other label keeps its own names
+        self.assertEqual(self.data()["binaries"]["final"], self.data()["binaries"]["initial"])
+
     def finished(self, **changes):
         """A ledger that satisfies every rule; changes override fields."""
         value = dict(schemaVersion=1, evidenceClass="lab", guestOS="27", candidate=SHA, began="2026-12-20T10:00:00+00:00",
@@ -176,6 +285,19 @@ class LedgerTests(unittest.TestCase):
         self.git[("rev-parse", "HEAD")] = "9" * 40
         self.assertTrue(any("HEAD is not the candidate" in p for p in G.verify_problems(self.finished())))
 
+    def test_a_required_suite_with_a_failed_record_never_verifies_whatever_the_order(self):
+        passed, failed, empty = (dict(name="mac", executed=n, failed=f) for n, f in ((5, 0), (5, 1), (0, 0)))
+        initial = self.finished()
+        for label, records, accepted in (("pass then failure", [passed, failed], False), ("failure then pass", [failed, passed], False),
+                                         ("pass then empty", [passed, empty], False), ("empty then pass", [empty, passed], False),
+                                         ("two passes", [passed, passed], True),
+                                         ("another suite failed", [passed, dict(failed, name="other")], True)):
+            ledger = self.finished(began="2026-12-20T12:00:00+00:00", tests=records)
+            expected = [] if accepted else ["hosted tests mac: not executed or failing"]
+            for qualification in (False, True):
+                with self.subTest(label, qualification=qualification):
+                    self.assertEqual(G.verify_problems(ledger, qualification, initial if qualification else None, ("mac",)), expected)
+
     def test_qualification_repeats_the_whole_gate_on_the_same_candidate_with_no_omissions(self):
         initial = self.finished(began="2026-12-20T10:00:00+00:00", steps=[dict(name="build", exit=65), dict(name="test", exit=0)],
                                 omissions=[dict(name="advisory-db", reason="offline")])
@@ -195,6 +317,13 @@ class LedgerTests(unittest.TestCase):
                     problems = G.verify_problems(dict(qualified, **changes), True, initial)
                 self.assertTrue(any(needle in p for p in problems), problems)
         self.assertTrue(any("--initial" in p for p in G.verify_problems(qualified, True, None)))
+
+    def test_the_documented_qualification_command_verifies_the_second_ledger_against_the_first(self):
+        prefix = "python3 -I -B Tools/lab/gate-ledger.py "
+        lines = [line for line in (ROOT / "CONTRIBUTING.md").read_text().splitlines() if line.startswith(prefix + "verify ")]
+        self.assertEqual(len(lines), 1, lines)
+        args = G.parser().parse_args(lines[0].removeprefix(prefix).split())
+        self.assertEqual((args.ledger, args.initial, args.qualification, args.require_tests), ("SECOND", "FIRST", True, ["NAME"]))
 
     def test_no_tag_is_named_anywhere_in_the_tool(self):
         text = (ROOT / "Tools/lab/gate-ledger.py").read_text()

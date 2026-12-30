@@ -76,6 +76,29 @@ private struct DNSConfiguratorTests {
         #expect(await session.read(key: key) == foreign)
     }
 
+    @Test(arguments: [false, true])
+    func `a teardown that finds the key gone or replaced forgets what it published`(_ replaced: Bool) async throws {
+        let harness = try NetworkPortHarness(), session = FakeDNSSession()
+        let dns = DNSConfigurator(journal: harness.journal, session: session)
+        try await dns.apply(harness.configuration, generation: harness.generation)
+        let key = try #require(harness.resources.dnsKey)
+        let published = try #require(await session.read(key: key))
+        if replaced {
+            let foreign = try SyntheticDNSValue(
+                configuration: DNSConfiguration(servers: ["203.0.113.53"], searchDomains: [], matchDomains: [""]), searchOrder: 2,
+            )
+            await session.addTemporary(key: key, value: foreign)
+        } else {
+            await session.remove(key: key)
+        }
+        try await dns.remove(generation: harness.generation)
+        await session.addTemporary(key: key, value: published)
+        var next = harness.configuration; next.searchDomains = ["new.example.test"]
+        try harness.journal.mutate(generation: harness.generation) { $0.resources[0].dns = next }
+        await #expect(throws: DaemonFailure.portNotOwned) { try await dns.apply(next, generation: harness.generation) }
+        #expect(await session.read(key: key) == published)
+    }
+
     @Test
     func `missing temporary key is recreated by reconciliation`() async throws {
         let harness = try NetworkPortHarness(), session = try FakeDNSSession(listing: NetworkPortHarness.fixture("DNS/default.txt"))

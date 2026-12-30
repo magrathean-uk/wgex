@@ -26,6 +26,21 @@ private struct ZipArchiveScopeTests {
         #expect(try ZipArchiveReader.archive(Self.archive(entries)).map(\.0) == ["Büro", "Café", "\u{A0}", "Müller"])
     }
 
+    @Test
+    func `a skipped file is named as its configuration would be, however long the name`() throws {
+        let stem: [UInt8] = [0x42, 0x81, 0x72, 0x6F] // "Büro" in code page 437.
+        // Both cuts of the long names fall inside a two-byte character.
+        let long = String(repeating: "é", count: 1500) + "/a" + String(repeating: "é", count: 1500) + ".txt"
+        let entries = [
+            Entry(name: stem + Array(".txt".utf8), bytes: [1]), Entry(name: stem + Array(".conf".utf8), bytes: [65]),
+            Entry(name: Array(long.utf8), bytes: [1]), Entry(name: Array("a".utf8) + Array(long.utf8), bytes: [1]),
+        ]
+        let skipped = try ZipArchiveReader.scanNamingSkipped(Self.archive(entries)) { name, _ in #expect(name == "Büro") }
+        #expect(skipped.first == "Büro.txt")
+        #expect(skipped.count == 3)
+        #expect(skipped.dropFirst().allSatisfy { $0.hasSuffix("é.txt") && !$0.contains("\u{FFFD}") && !$0.contains("├") })
+    }
+
     @Test(arguments: [false, true])
     func `an oversized entry named like Finder metadata is judged by its first bytes and never expanded`(compressed: Bool) throws {
         let size = ZipArchiveReader.maximumEntryBytes + 1
@@ -254,5 +269,23 @@ private struct ZipArchiveScopeTests {
         u16(UInt16(entries.count), to: &result); u16(UInt16(entries.count), to: &result)
         u32(UInt32(central.count), to: &result); u32(UInt32(offset), to: &result); u16(0, to: &result)
         return result
+    }
+}
+
+private extension ZipArchiveScopeTests {
+    @Test
+    func `a visitor that throws leaves no payload counted`() throws {
+        struct Stop: Error {}
+        let archive = try Self.archive([Entry(name: Array("a.conf".utf8), bytes: [65])])
+        let accounting = ZipArchiveReader.Accounting()
+        #expect(throws: Stop.self) {
+            try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in
+                bytes[0] = 0
+                throw Stop()
+            }
+        }
+        #expect(accounting.live == 0)
+        try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in bytes[0] = 0 }
+        #expect(accounting.peak == 1 && accounting.live == 0 && accounting.unwiped == 0)
     }
 }

@@ -12,6 +12,7 @@ import WGEXUI
 internal struct TVAppModelTests {
     @Test(.timeLimit(.minutes(1))) internal func `importing while connected keeps the active profile selected`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         let subscription = Task { await app.run() }
         defer { subscription.cancel() }
         while app.sampledAt == nil {
@@ -31,6 +32,7 @@ internal struct TVAppModelTests {
 
     @Test internal func `editor policy survives storage and settings application`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         try await addFixture(app, name: "Editor")
         let profile = try #require(app.selected)
         await app.openEditor(profile)
@@ -50,6 +52,7 @@ internal struct TVAppModelTests {
 
     @Test(.timeLimit(.minutes(1))) internal func `delete retires only the deleted profiles stored identities`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         try await addFixture(app, name: "Delete")
         let removed = try #require(app.selected)
         let removedIDs = try identities(removed)
@@ -88,6 +91,7 @@ internal struct TVAppModelTests {
 
     @Test internal func `deleting the selected tunnel leaves the settings of the next one alone`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         try await addFixture(app, name: "System DNS")
         use(app, alwaysOn: false, allowLAN: false, dnsPolicy: .systemDefault)
         await app.saveSettings()
@@ -104,6 +108,7 @@ internal struct TVAppModelTests {
 
     @Test internal func `a received profile keeps the name and settings of the tunnel it replaces`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         try await addFixture(app, name: "Living room")
         use(app, alwaysOn: false, allowLAN: false, dnsPolicy: .systemDefault)
         await app.saveSettings()
@@ -124,6 +129,7 @@ internal struct TVAppModelTests {
 
     @Test internal func `a received profile that is new gets a free name and is selected`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         try await addFixture(app, name: "Home")
         try await app.acceptPairing(EditorFixtures.parsed("ipv6-dual-stack")) // The fixture is called Home as well.
         #expect(app.profiles.map(\.name) == ["Home", "Home 2"])
@@ -133,6 +139,7 @@ internal struct TVAppModelTests {
 
     @Test(.timeLimit(.minutes(1))) internal func `a late press of Connect does not stop the running tunnel`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"])
+        defer { try? FileManager.default.removeItem(at: app.container) }
         let subscription = Task { await app.run() }
         defer { subscription.cancel() }
         while app.sampledAt == nil {
@@ -153,6 +160,7 @@ internal struct TVAppModelTests {
 
     @Test internal func `a build without a tunnel changes and receives nothing but keeps its display settings`() async throws {
         let app = TVAppModel(arguments: ["-WGEXFakeBackend"], capability: .unavailable)
+        defer { try? FileManager.default.removeItem(at: app.container) }
         let stored = try EditorFixtures.profile()
         try await app.store.save(stored)
         await app.run()

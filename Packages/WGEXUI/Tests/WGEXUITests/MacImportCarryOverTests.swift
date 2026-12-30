@@ -27,6 +27,9 @@
             let task = try await #require(rig.importReplacing(original, connect: false))
             await task.value
             let stored = try await rig.app.profileStore.load(original.id)
+            // The original already has these flags: show first that the replacement was saved.
+            #expect(rig.app.importErrorMessage == nil)
+            try #require(stored.peers != original.peers)
             #expect(stored.protection.killSwitch)
             #expect(stored.protection.alwaysOnLockdown)
             #expect(rig.app.shell.profiles.first { $0.id == original.id }?.protection.killSwitch == true)
@@ -41,6 +44,8 @@
             let task = try await #require(rig.importReplacing(original, connect: false))
             await task.value
             let stored = try await rig.app.profileStore.load(original.id)
+            #expect(rig.app.importErrorMessage == nil)
+            try #require(stored.peers != original.peers)
             #expect(!stored.protection.killSwitch && !stored.protection.alwaysOnLockdown)
         }
     }

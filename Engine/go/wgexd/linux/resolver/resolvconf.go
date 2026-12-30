@@ -129,6 +129,11 @@ func (r *ResolvConf) replace(data []byte, mode os.FileMode) error {
 	if err = os.Rename(name, r.path); err != nil {
 		return err
 	}
+	return syncDir(dir)
+}
+
+// syncDir makes the entries of a directory durable; tests replace it to fail.
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -136,6 +141,7 @@ func (r *ResolvConf) replace(data []byte, mode os.FileMode) error {
 	defer d.Close()
 	return d.Sync()
 }
+
 func (r *ResolvConf) Apply(ctx context.Context, intent ports.ResolverIntent) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -169,6 +175,10 @@ func (r *ResolvConf) Apply(ctx context.Context, intent ports.ResolverIntent) err
 			return contract.Failure{Code: contract.ProtectionUnknown}
 		}
 		if bytes.Equal(current, record.Applied) && bytes.Equal(current, []byte(b.String())) {
+			// The rename may be visible although its sync failed last time.
+			if err = syncDir(filepath.Dir(r.path)); err != nil {
+				return failure(err)
+			}
 			return nil
 		}
 		// Do not replace the only recovery record while a previous change is active.
@@ -219,7 +229,8 @@ func (r *ResolvConf) Observe(ctx context.Context, resource ports.Resource) (port
 		return ports.ResolverIntent{}, confFailure(err)
 	}
 	if !bytes.Equal(current, record.Applied) {
-		return ports.ResolverIntent{}, contract.Failure{Code: contract.ProtectionUnknown}
+		// The ledger names this resource, so a recovery may ask for its removal, which still refuses a file that others wrote.
+		return ports.ResolverIntent{Resource: resource}, contract.Failure{Code: contract.ProtectionUnknown}
 	}
 	return ports.ResolverIntent{Resource: resource, Servers: append([]netip.Addr(nil), record.Servers...), DefaultRoute: true}, nil
 }
@@ -253,6 +264,9 @@ func (r *ResolvConf) Remove(ctx context.Context, resource ports.Resource) error 
 		if err = r.replace(record.Original, record.Mode); err != nil {
 			return failure(err)
 		}
+	} else if err = syncDir(filepath.Dir(r.path)); err != nil {
+		// An earlier restore may be visible but not durable: keep the record.
+		return failure(err)
 	}
 	if err = r.ledger.Clear(ctx); err != nil {
 		return failure(err)

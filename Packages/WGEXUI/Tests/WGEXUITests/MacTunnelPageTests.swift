@@ -190,13 +190,12 @@
         }
 
         @Test func `a profile with DNS has no system resolver row`() throws {
-            var reported = try status(.active, active: home().id)
+            var reported = status(.active, active: nil)
             reported.systemDNSRoute = .tunnel
-            let model = try MacShellModel(
-                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
-                profiles: [home()], status: reported, now: date,
-            )
-            #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
+            let shown = try page(shell(status: reported))
+            #expect(shown.status.state == .active)
+            #expect(rows(shown).filter { $0.id == "dns" }.map(\.value) == ["10.8.0.1"])
+            #expect(!rows(shown).contains { $0.id == "nameLookups" })
         }
 
         @Test(arguments: [
@@ -227,17 +226,19 @@
             #expect(page(model).status.extra == .signIn(note: "Opens 10 minutes without protection so you can reach the sign-in page."))
         }
 
-        @Test func `Lockdown blocking with no active tunnel offers Activate and Sign In`() throws {
+        @Test(arguments: [false, true])
+        func `blocked with no active tunnel offers Activate, and Sign In only without Lockdown`(_ lockdownActive: Bool) throws {
             let model = try shell(.inactive)
             var lockdown = TunnelStatus(phase: .idle, protection: .blocked, transport: nil, health: .idle, recentEvents: [])
             lockdown.measuredAt = date
+            lockdown.lockdownActive = lockdownActive
             model.receive(lockdown, at: date)
             #expect(model.activeProfileID == nil)
             let status = page(model).status
             #expect(status.word == "Traffic blocked")
             #expect(status.buttonTitle == "Activate")
             #expect(status.buttonEnabled)
-            #expect(status.extra == .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page."))
+            #expect(status.extra == (lockdownActive ? .signInLockdown : expectedExtra(.blocked)))
             #expect(page(model).groups.first?.id == "addresses")
             #expect(model.killSwitchWord(for: model.profiles[0]) == "Blocking")
         }

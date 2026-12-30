@@ -108,6 +108,10 @@ func (a *Adapter) Start(ctx context.Context, fence ports.Fence, cfg ports.Tunnel
 	hash := configDigest(cfg)
 	if a.current != nil {
 		if !a.current.closing && a.current.info.Resource.Fence == fence && a.current.configHash == hash {
+			// The device may have failed since; the instance stays for Stop.
+			if !a.aliveLocked() {
+				return ports.TunnelInfo{}, fail(contract.Disconnected)
+			}
 			return a.current.info, nil
 		}
 		return ports.TunnelInfo{}, fail(contract.Busy)
@@ -157,6 +161,15 @@ func (a *Adapter) Start(ctx context.Context, fence ports.Fence, cfg ports.Tunnel
 func (a *Adapter) match(r ports.Resource) bool {
 	return a.current != nil && a.current.info.Resource == r
 }
+
+// aliveLocked reports that the current instance still has a working device.
+func (a *Adapter) aliveLocked() bool {
+	if a.current.closing {
+		return false
+	}
+	_, err := a.current.engine.PublicStatsJSON()
+	return err == nil
+}
 func (a *Adapter) Stop(ctx context.Context, r ports.Resource) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -188,10 +201,7 @@ func (a *Adapter) Observe(ctx context.Context, r ports.Resource) (ports.TunnelIn
 	if !a.match(r) {
 		return ports.TunnelInfo{}, fail(contract.PortNotOwned)
 	}
-	if a.current.closing {
-		return ports.TunnelInfo{}, fail(contract.Disconnected)
-	}
-	if _, err := a.current.engine.PublicStatsJSON(); err != nil {
+	if !a.aliveLocked() {
 		return ports.TunnelInfo{}, fail(contract.Disconnected)
 	}
 	return a.current.info, nil

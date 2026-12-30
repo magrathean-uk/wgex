@@ -397,7 +397,7 @@ license; see Vendor/WireGuardKit/COPYING.
 
 ## Go engine test support (not distributed)
 
-These vendored modules are reached only with `-tags wgextest`. They are linked into `WGEXEngineTest.xcframework` and developer tests, never into production archives. Licence texts below come from the vendored tree.
+Two routes reach these vendored modules: the ordinary tests of `Engine/go/engine`, which need no build tag, and the test support built with `-tags wgextest`. They are linked into `WGEXEngineTest.xcframework` and developer tests, never into production archives. Licence texts below come from the vendored tree.
 
 ### github.com/google/btree
 
@@ -1248,6 +1248,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Version: `v0.0.0-20261024220952-b3bc704ef0ee`
 - Licence: MIT
 - Source: `Engine/go/vendor/golang.zx2c4.com/wireguard/LICENSE`
+- Copyright notice in the module's source files (the licence file has none): `Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.`
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -1306,7 +1307,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Go modules (not distributed)
 
-Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only; it is **not distributed** and none of its dependencies ship in any product.
+Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only, and its executable is **not distributed**. The shipped engine also links `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys` and `golang.zx2c4.com/wireguard`, so they are listed under "Go modules (distributed)" as well. The other modules in this table ship in no product.
 
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|

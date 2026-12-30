@@ -26,6 +26,8 @@
         private let addOnly: Bool
         @State private var path: [Step]
         @State private var picking: Bool
+        /// Whether the switch alert is up. Its own state, so a second question about another tunnel is presented again.
+        @State private var askingToSwitch = false
         @State private var selection = MacImportSelection()
         /// Whether the explanation of iOS's VPN request has been read; the first save can cause that request.
         @State private var explained: Bool
@@ -92,7 +94,8 @@
             }
             .interactiveDismissDisabled(model.isBusy)
             // Named before anything is saved or stopped; an alert is left only by one of its buttons.
-            .alert(model.switchRequest?.title ?? "", isPresented: Binding(get: { model.switchRequest != nil }, set: { _ in })) {
+            .onChange(of: model.switchRequest, initial: true) { _, request in askingToSwitch = request != nil }
+            .alert(model.switchRequest?.title ?? "", isPresented: $askingToSwitch) {
                 Button(model.switchRequest?.confirmTitle ?? "") { Task { await model.confirmSwitch() } }
                 Button(MacStrings.cancel, role: .cancel) { model.cancelSwitch() }
             } message: {
@@ -190,8 +193,9 @@
                         switch outcome.start {
                         case .starting, .connecting: ProgressView()
                         case .started: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                        case .replaced: Image(systemName: "arrow.left.arrow.right").accessibilityHidden(true)
                         case .noReply: Image(systemName: "questionmark.circle").accessibilityHidden(true)
-                        case .failed: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                        case .failed, .notStarted: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                         }
                         Text(outcome.startLine)
                     }

@@ -165,6 +165,7 @@ private struct ExclusionTests {
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24", "excluded.example.test"])
         profile.interface.dns = [] // No tunnel DNS: the local network is the only resolver (see ExclusionTunnelDNSTests).
+        harness.ports.dns.setNetworkAnswers(["203.0.113.77"], for: "peer.example.test") // The server's own address is no exclusion.
         try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         let epoch = try await harness.controller.start(
             profileID: profile.id, connectionUID: ControllerHarness.uid, secrets: ControllerHarness.bundle(),

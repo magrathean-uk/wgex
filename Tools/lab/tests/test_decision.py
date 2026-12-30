@@ -16,6 +16,8 @@ spec.loader.exec_module(D)
 SHA = "a" * 40
 OTHER = "b" * 40
 ROWS = D.scope_rows()
+CHECKLIST = json.loads(D.DEVICE_TEMPLATE.read_text())
+STEPS = [step["id"] for step in CHECKLIST["steps"]]
 
 
 def ledger(os_name="26", candidate=SHA, exit_code=0, omissions=(), final=None):
@@ -54,8 +56,9 @@ def scope(os_name="26", commit=SHA, **status):
 
 def device(family, sha=SHA, results=None, tree_clean=True):
     results = results or {}
-    steps = [{"id": step, "result": results.get(step, "pass"), "note": ""} for step in ("A1", "B1", "C6", "D1")]
-    return {"device": family, "candidate_sha": sha, "tree_clean": tree_clean, "model": "iPhone 17", "os": "iOS 27.0", "date": "2026-12-22", "steps": steps}
+    steps = [{"id": step, "result": results.get(step, "pass"), "note": ""} for step in STEPS]
+    return {"format": CHECKLIST["format"], "device": family, "candidate_sha": sha, "tree_clean": tree_clean, "model": "iPhone 17", "os": "iOS 27.0",
+            "date": "2026-12-22", "steps": steps}
 
 
 class Run:
@@ -91,10 +94,10 @@ class Run:
             argv += ["--review", item]
         self.argv = argv
 
-    def go(self, as_json=True):
+    def go(self, as_json=True, extra=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = D.main(self.argv + (["--json"] if as_json else []))
+            status = D.main(self.argv + list(extra) + (["--json"] if as_json else []))
         return status, (json.loads(out.getvalue()) if as_json and out.getvalue() else None), out.getvalue() + err.getvalue()
 
 
@@ -122,15 +125,27 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(any("RT-22 failed" in w for w in data["verdicts"]["mac"]["withheld"]))
 
     def test_waivers_with_reasons_alone_give_pass_with_waivers(self):
-        scopes = {"26": scope(UNINSTALL={"status": "waived", "reason": "owner: not on this build"})}
+        scopes = {"26": scope(UNINSTALL={"status": "waived", "reason": "  owner: not on this build "})}
         status, verdicts, data = self.verdicts(scopes=scopes)
         self.assertEqual((status, verdicts["mac"]), (0, "pass-with-waivers"))
-        self.assertIn("owner: not on this build", data["verdicts"]["mac"]["waived"][0])
+        self.assertEqual(data["verdicts"]["mac"]["waived"], ["macOS 26 row UNINSTALL: owner: not on this build"])
 
     def test_a_missing_macos_27_ledger_withholds_mac_without_being_a_fault(self):
         status, verdicts, data = self.verdicts(ledgers={"26": ledger("26")})
         self.assertEqual((status, verdicts["mac"]), (0, "withheld"))
         self.assertIn("no gate ledger for macOS 27", data["verdicts"]["mac"]["withheld"])
+
+    def test_one_os_per_selection_is_enough_and_still_needs_its_evidence(self):
+        complete = Run(self, ledgers={"27": ledger("27")}, scopes={"27": scope("27")})
+        status, data, _ = complete.go(extra=("--mac-os", "27", "--scope-os", "27"))
+        self.assertEqual((status, data["verdicts"]["mac"]["verdict"]), (0, "pass"))
+        nothing = Run(self, ledgers={}, scopes={})
+        for extra, missing in ((("--mac-os", "27", "--scope-os", "27"), ["no gate ledger for macOS 27", "no scope status for macOS 27"]),
+                               ((), ["no gate ledger for macOS 26", "no gate ledger for macOS 27", "no scope status for macOS 26"])):
+            with self.subTest(extra=extra):
+                status, data, _ = nothing.go(extra=extra)
+                self.assertEqual((status, data["verdicts"]["mac"]["verdict"]), (0, "withheld"))
+                self.assertEqual(data["verdicts"]["mac"]["withheld"], missing)
 
     def test_ledger_steps_omissions_and_changed_binaries_withhold(self):
         for bad in (ledger("26", exit_code=1), ledger("26", omissions=["fuzz"]), ledger("26", final={"WGEX.app/Contents/MacOS/WGEX": "ffffffffffff"})):
@@ -179,6 +194,31 @@ class Faults(unittest.TestCase):
         verdicts, _ = self.fault(scopes={"26": scope(commit=OTHER)})
         self.assertEqual(verdicts["mac"]["verdict"], "invalid")
 
+    def test_a_second_file_for_one_os_or_device_is_a_fault_in_either_order(self):
+        cases = (("--mac-ledger", "26", ledger("26", exit_code=1), "mac", "macOS 26 ledger"),
+                 ("--mac-ledger", "27", ledger("27", candidate=OTHER), "mac", "macOS 27 ledger"),
+                 ("--scope", "26", scope(RT_22="failed"), "mac", "macOS 26 scope status"),
+                 ("--device", "iphone", device("iphone", results={"C6": "fail"}), "mobile", "iphone record"),
+                 ("--device", "ipad", device("ipad", sha=OTHER), "mobile", "ipad record"))
+        for flag, key, bad, track, what in cases:
+            for bad_first in (True, False):
+                with self.subTest(flag=flag, key=key, bad_first=bad_first):
+                    run = Run(self)
+                    path = Path(run.dir.name, "second.json")
+                    path.write_text(json.dumps(bad))
+                    # Straight after "record" it comes before the good file of the same key, at the end after it.
+                    at = 1 if bad_first else len(run.argv)
+                    run.argv[at:at] = [flag, f"{key}={path}"]
+                    status, data, text = run.go()
+                    self.assertEqual(status, 1, text)
+                    self.assertEqual({name: v["verdict"] for name, v in data["verdicts"].items()},
+                                     dict({"mac": "pass", "mobile": "pass", "experimental": "pass"}, **{track: "invalid"}))
+                    self.assertIn(f"{what} is given more than once; name one file", data["verdicts"][track]["problems"])
+
+    def test_one_ledger_and_one_scope_file_for_each_os_are_accepted(self):
+        status, data, text = Run(self, scopes={"26": scope("26"), "27": scope("27")}).go()
+        self.assertEqual((status, data["verdicts"]["mac"]["verdict"], data["verdicts"]["mobile"]["verdict"]), (0, "pass", "pass"), text)
+
     def test_evidence_that_does_not_show_the_pass_is_a_fault(self):
         good = live_verdict("RT-22")
         for bad, why in ((dict(good, row="RT-21"), "row differs"), (dict(good, liveAcceptance=False), "liveAcceptance must be true"),
@@ -223,6 +263,22 @@ class Faults(unittest.TestCase):
         _, text = self.fault(review=["licences=waived"])
         self.assertIn("review licences is waived without a reason", text)
 
+    def test_a_waiver_reason_that_is_not_text_invalidates_only_its_track(self):
+        unavailable = {"iphone": device("iphone", results={"C6": "not-available"}), "ipad": device("ipad")}
+        for reason in (None, 42, 0, True, ["owner: not on this build"], [], {"why": "no SIM"}, " \n"):
+            for name, message, kw in (
+                    ("mac", "row UNINSTALL is waived without a reason", {"scopes": {"26": scope(UNINSTALL={"status": "waived", "reason": reason})}}),
+                    ("mobile", "waiver iphone:C6 has no reason", {"devices": unavailable, "waivers": [{"id": "iphone:C6", "reason": reason}]})):
+                with self.subTest(track=name, reason=reason):
+                    verdicts, _ = self.fault(**kw)
+                    self.assertEqual({track: v["verdict"] for track, v in verdicts.items()},
+                                     dict({"mac": "pass", "mobile": "pass", "experimental": "pass"}, **{name: "invalid"}))
+                    self.assertIn(message, " ".join(verdicts[name]["problems"]))
+                    self.assertEqual((verdicts[name]["counts"]["waived"], verdicts[name]["waived"]), (0, []))
+                    status, _, text = Run(self, **kw).go(as_json=False)
+                    self.assertEqual((status, text.count("verdict: pass\n"), text.count("verdict: invalid")), (1, 2, 1))
+                    self.assertIn(message, text)
+
     def test_device_records_name_the_commit_or_a_prefix_of_it(self):
         status, data, _ = Run(self, devices={"iphone": device("iphone", sha="a" * 7), "ipad": device("ipad")}).go()
         self.assertEqual((status, data["verdicts"]["mobile"]["verdict"]), (0, "pass"))
@@ -231,6 +287,32 @@ class Faults(unittest.TestCase):
         for tree_clean in (False, None):
             verdicts, _ = self.fault(devices={"iphone": device("iphone", tree_clean=tree_clean), "ipad": device("ipad")})
             self.assertEqual(verdicts["mobile"]["verdict"], "invalid", tree_clean)
+
+    def test_a_device_record_must_hold_every_checklist_step_exactly_once(self):
+        def edited(edit):
+            record = device("iphone")
+            edit(record)
+            return record
+
+        for edit, why in ((lambda r: r.update(steps=r["steps"][:1]), "iphone record lacks step(s) " + ", ".join(STEPS[1:])),
+                          (lambda r: r["steps"].pop(), "iphone record lacks step(s) " + STEPS[-1]),
+                          (lambda r: r["steps"].append(dict(r["steps"][0])), "iphone record repeats step(s) " + STEPS[0]),
+                          (lambda r: r["steps"].append(dict(r["steps"][0], id="Z9")), "iphone record has step(s) that are not in the checklist: Z9"),
+                          (lambda r: r.update(format=99), "iphone record has format 99"),
+                          (lambda r: r.update(format=True), "iphone record has format True"),
+                          (lambda r: r.pop("format"), "iphone record has format None")):
+            with self.subTest(why=why[:60]):
+                verdicts, _ = self.fault(devices={"iphone": edited(edit), "ipad": device("ipad")})
+                self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
+                self.assertEqual(len(verdicts["mobile"]["problems"]), 1)
+                self.assertIn(why, verdicts["mobile"]["problems"][0])
+
+    def test_a_waiver_does_not_stand_in_for_a_step_the_record_lacks(self):
+        iphone = device("iphone")
+        iphone["steps"] = [step for step in iphone["steps"] if step["id"] != "C6"]
+        verdicts, _ = self.fault(devices={"iphone": iphone, "ipad": device("ipad")}, waivers=[{"id": "iphone:C6", "reason": "no cellular SIM"}])
+        self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
+        self.assertIn("iphone record lacks step(s) C6", verdicts["mobile"]["problems"])
 
     def test_an_open_device_step_has_no_status_and_is_a_fault(self):
         verdicts, _ = self.fault(devices={"iphone": device("iphone", results={"B1": None}), "ipad": device("ipad")})
@@ -246,6 +328,17 @@ class Faults(unittest.TestCase):
         self.assertEqual(self.fault(linux=("passed", None, None))[0]["experimental"]["verdict"], "invalid")
         self.assertEqual(self.fault(linux=("passed", OTHER, None))[0]["experimental"]["verdict"], "invalid")
         self.assertEqual(self.fault(linux=("fine", SHA, None))[0]["experimental"]["verdict"], "invalid")
+
+    def test_a_selection_without_an_os_is_refused_and_prints_no_verdict(self):
+        run = Run(self, ledgers={}, scopes={})
+        for mac_os in ("", ",", ",,", "26,27"):
+            for scope_os in ("", ",", ",,", "26"):
+                if (mac_os, scope_os) == ("26,27", "26"):
+                    continue
+                with self.subTest(mac_os=mac_os, scope_os=scope_os):
+                    status, data, text = run.go(extra=("--mac-os", mac_os, "--scope-os", scope_os))
+                    self.assertEqual((status, data), (1, None))
+                    self.assertIn("--mac-os and --scope-os each need", text)
 
     def test_a_commit_that_is_not_a_full_sha_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()):

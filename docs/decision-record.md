@@ -15,6 +15,9 @@ signs and publishes nothing, and the owner's sign-off line stays empty until the
 | Linux status | stated by whoever ran it | `--linux passed|failed|waived|unavailable --linux-commit SHA --linux-reason TEXT` |
 | Dependency and licence reviews | `Tools/lint/notices.py --check`, `just check-package-deps`, govulncheck | `--review NAME=STATUS[:REASON]` |
 
+Give one ledger and one scope file per guest OS, and one record per device family. A second one makes its track **invalid**,
+whatever the files say.
+
 Every input must name the commit. A Mac ledger carries it as `candidate`; a scope file as `commit`; a device record as
 `candidate_sha` (a prefix of seven digits or more is accepted). A Linux `passed` or `failed` must name its commit too.
 
@@ -24,11 +27,14 @@ The scope file lists the 37 rows of `Tools/lab/scope-v2.txt`, each with one stat
   (absolute, or from the folder of the scope file). The tool opens it and requires the same row, this commit as `sourceCommit`, the
   same guest OS, a Lab build that is the one installed, and an accepted live run.
 - `failed`: the row ran and did not.
-- `waived`: the owner decided not to require it for this commit. A `reason` is required.
+- `waived`: the owner decided not to require it for this commit. A `reason` is required, as text that is not blank.
 - `unavailable`: the row could not be run (no guest, no hardware, a kept gap). Evidence is missing, so the track is withheld.
 
+A device record must hold every step of the checklist in `Tools/device/template.json` exactly once and carry the format of that
+checklist. A missing, repeated or unknown step makes it faulty.
+
 Device waivers apply only to a step recorded as `not-available`: `{"waivers": [{"id": "iphone:C6", "reason": "no cellular SIM"}]}`.
-A failed step cannot be waived.
+A failed step cannot be waived, and the `reason` must be text here too.
 
 ## Rules
 
@@ -38,8 +44,12 @@ A failed step cannot be waived.
 - **pass**: everything stated passed.
 - **invalid**: the track's input is faulty. The command then exits 1. Faults are: an input that names a different commit, a row or
   step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
-  class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
+  class, a device record that does not hold the whole checklist or does not say that its build came from a clean tree, a waiver with no reason in text or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
+- A second ledger, scope file or device record for the same guest OS or device family is a fault too, in whatever order the
+  files are given.
+- `--mac-os` and `--scope-os` name the guest OS versions whose ledger and scope file are required; the defaults are
+  `26,27` and `26`. Each needs at least one version: an empty selection is refused, prints no verdict and exits 1.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.
 

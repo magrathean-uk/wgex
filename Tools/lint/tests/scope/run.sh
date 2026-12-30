@@ -51,7 +51,9 @@ printf global > '$out/global-ran'
 STUB
 chmod +x "$out/bin/git" "$out/global/pre-commit"
 if PATH="$out/bin:/usr/bin:/bin" /bin/bash "$root/.githooks/pre-commit" >"$out/hook.log" 2>&1; then exit 1; fi
-[ -f "$out/global-ran" ] && grep -q 'refusing commit' "$out/hook.log"
+# One command each: set -e ignores a failure on the left of &&.
+[ -f "$out/global-ran" ]
+grep -q 'refusing commit' "$out/hook.log"
 cat >"$out/bin/pre-commit" <<STUB
 #!/bin/sh
 printf framework > '$out/framework-ran'
@@ -61,29 +63,56 @@ PATH="$out/bin:/usr/bin:/bin" /bin/bash "$root/.githooks/pre-commit"
 [ -f "$out/framework-ran" ]
 # pre-push tests the checkout, so it runs the gate only for a push of exactly that commit, and always lets a deletion pass.
 push="$out/push"
-mkdir -p "$push/bin" "$push/repo"
+mkdir -p "$push/bin" "$push/repo/Config/Scripts"
+cp "$root/Config/Scripts/knobs.py" "$push/repo/Config/Scripts/"
 cat >"$push/bin/just" <<STUB
 #!/bin/sh
 printf 'just %s\n' "\$*" >> '$push/calls'
+exit "\$(cat '$push/status')"
 STUB
 chmod +x "$push/bin/just"
+echo 0 >"$push/status"
 push_git() { git -C "$push/repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 push_git -c init.defaultBranch=main init -q
 printf 'one\n' >"$push/repo/file"
-push_git add file
+push_git add file Config
 push_git commit -q -m one
 old="$(push_git rev-parse HEAD)"
 printf 'two\n' >"$push/repo/file"
 push_git commit -q -a -m two
 new="$(push_git rev-parse HEAD)"
 none=0000000000000000000000000000000000000000
-pre_push() { # pre_push <stdin text>: the hook in the scratch repository
+pre_push() { # pre_push <stdin text> [NAME=value...]: the hook in the scratch repository, with only these JUST_* variables
+  local input="$1"
+  shift
   : >"$push/calls"
-  (cd "$push/repo" && printf '%b' "$1" | PATH="$push/bin:$PATH" /bin/bash "$root/.githooks/pre-push" origin url) >"$push/log" 2>&1
+  (
+    for name in ${!JUST_@}; do unset "$name"; done
+    cd "$push/repo" || exit 1
+    printf '%b' "$input" | env PATH="$push/bin:$PATH" "$@" /bin/bash "$root/.githooks/pre-push" origin url
+  ) >"$push/log" 2>&1
 }
 pre_push "refs/heads/main $new refs/heads/main $none\n"
 grep -qx 'just check' "$push/calls"
+# The hook ends with the gate's own status.
+echo 3 >"$push/status"
+status=0
+pre_push "refs/heads/main $new refs/heads/main $none\n" || status=$?
+[ "$status" -eq 3 ]
+grep -qx 'just check' "$push/calls"
+echo 0 >"$push/status"
+# A variable that changes what just runs is refused by name, without its value, before just starts; one for colour is not.
+for name in JUST_DRY_RUN JUST_JUSTFILE JUST_FIXTURE_UNKNOWN; do
+  if pre_push "refs/heads/main $new refs/heads/main $none\n" "$name=true"; then exit 1; fi
+  grep -q "refused: inherited $name changes what just runs" "$push/log"
+  if grep -q true "$push/log"; then exit 1; fi
+  [ ! -s "$push/calls" ]
+done
+pre_push "refs/heads/main $new refs/heads/main $none\n" JUST_COLOR=never
+grep -qx 'just check' "$push/calls"
 pre_push "(delete) $none refs/heads/gone $old\n"
+[ ! -s "$push/calls" ]
+pre_push "(delete) $none refs/heads/gone $old\n" JUST_DRY_RUN=true
 [ ! -s "$push/calls" ]
 if pre_push "refs/heads/main $new refs/heads/main $none\nrefs/heads/other $old refs/heads/other $none\n"; then exit 1; fi
 grep -q 'refs/heads/other .* is not the commit that is checked out' "$push/log"

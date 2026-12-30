@@ -25,6 +25,39 @@ private struct FakeTunnelBackendTests {
     }
 
     @Test
+    func `racing publications reach a reader in the order they were stored`() async {
+        for _ in 0 ..< 200 {
+            let backend = FakeTunnelBackend()
+            var updates = backend.statusUpdates().makeAsyncIterator()
+            await withTaskGroup(of: Void.self) { group in
+                for generation: UInt64 in [1, 2] {
+                    group.addTask {
+                        var status = TunnelStatus.idle
+                        status.phase = .active(Generation(rawValue: generation))
+                        backend.publish(status)
+                    }
+                }
+            }
+            var last: TunnelStatus?
+            for _ in 0 ..< 3 {
+                last = await updates.next()
+            }
+            #expect(last == backend.currentStatus)
+        }
+    }
+
+    @Test
+    func `a reader is counted until it ends`() async {
+        let backend = FakeTunnelBackend()
+        #expect(backend.subscriberCount == 0)
+        let reader = Task { for await _ in backend.statusUpdates() {} }
+        while backend.subscriberCount == 0 { await Task.yield() }
+        reader.cancel()
+        await reader.value
+        #expect(backend.subscriberCount == 0)
+    }
+
+    @Test
     func `scripted delays follow the fake clock`() async throws {
         let clock = FakeClock()
         let backend = FakeTunnelBackend(clock: clock)
@@ -35,10 +68,11 @@ private struct FakeTunnelBackendTests {
             .init(phase: .active(.initial), protection: .protected, delay: .seconds(2)),
         ])
         let start = Task { try await backend.start(profile.id, transport: nil) }
-        await clock.waitForSleepers(1)
+        defer { start.cancel() }
+        try await clock.waitForSleepers(1)
         #expect(backend.currentStatus.phase == .idle)
         clock.advance(by: .seconds(3))
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         #expect(backend.currentStatus.phase == .preparing(.initial))
         clock.advance(by: .seconds(2))
         try await start.value

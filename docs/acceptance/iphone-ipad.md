@@ -11,14 +11,17 @@ Steps below carry the same identifiers as the checklist in `Tools/device/templat
 On your Mac, from a clean checkout of the revision under test:
 
 ```sh
+export CLEAN_DEV_BUILDS="$HOME/wgex-builds"   # absolute, outside the checkout
 just device check           # team, bundle identifiers, entitlements; no device needed
-just device build           # development-signed build for a generic iOS device
+just device build           # development-signed Debug build for a generic iOS device
 just device list            # attached devices
 just device install <device>
 just device record --device iphone --out ~/wgex-acceptance
 ```
 
 Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`. It leaves a small build file beside the app with the revision, the state of the tree and a digest of the app. `just device install` refuses an app that this file does not describe, and `just device record` reads the revision from it, so the record names the build and not what you have checked out by then. A record made from a dirty tree says so.
+
+`just device build` runs `just build ios-device`, which builds Debug only: a simulator build or an App Store archive cannot take its place. It stops before compiling if `CLEAN_DEV_BUILDS` is not set or is relative, if `WGEX_BUILD_ROOT` sends the output outside it, or if the folder you set is inside the checkout or is the one that directly holds it. Keep both variables the same for `install` and `record`, or they look for the app in another place. `--dry-run` does not stop for a wrong folder, and the paths it then prints are wrong too. The [build guide](../build.md#iphone-and-ipad-builds) explains each refusal.
 
 A record belongs to one build. If you build again before the sitting is complete, resuming is refused: start a new record in another folder, or pass `--sha` with the recorded revision if the device still holds the old build. A new record whose revision you state by hand with `--sha` says that the tree was not checked, and the decision record does not accept it.
 
@@ -167,12 +170,13 @@ Look for: the review opens; a configuration without an IPv6 address shows "IPv6 
 
 **Needs:** wireguard-server
 
-1. Tap "Add Tunnel…" > "Create Empty Tunnel". Enter a name.
-2. Tap Generate under the interface key; the new key appears as a public key only.
-3. Add a peer with the server's public key, endpoint, allowed addresses and Keepalive 25, then Save.
-4. Open the tunnel and, under Advanced, read "This iPhone's public key" (or "This iPad's public key"). Add that as a throwaway peer on the lab Linux peer.
+1. Tap "Add Tunnel…" > "Create Empty Tunnel". Enter a name. The editor already shows a public key: WGEX made a first key pair when it opened.
+2. Tap Generate under the interface key and confirm with "Generate keypair". This replaces the first key pair; the new key appears as a public key only.
+3. Under Addresses enter the client tunnel address you assign to this tunnel: a free IPv4 address in the lab peer's tunnel network, not the one in the scratch `.conf`. Without an address Save stays off.
+4. Tap "Use an existing server" and fill in the server's public key, endpoint, allowed addresses and Keepalive 25, then Save.
+5. Open the tunnel and, under Advanced, read "This iPhone's public key" (or "This iPad's public key"). Add that as a throwaway peer on the lab Linux peer, with the address from step 3 and `/32` as its `AllowedIPs`, whatever prefix the tunnel uses.
 
-Look for: the private key is never displayed in clear; the tunnel saves and the page shows its Traffic, Addresses, Server, Protection and Advanced groups.
+Look for: a public key is there before you tap Generate, and a different one after you confirm; the private key is never displayed in clear; the tunnel saves and the page shows its Traffic, Addresses, Server, Protection and Advanced groups.
 
 #### B7. Export all tunnels and import the archive
 
@@ -516,7 +520,7 @@ Look for: the first handshake completes within a few seconds of Connecting, with
 
 ### Part D. Interrupted saves and a locked store
 
-These steps prove that an app killed in the middle of saving or deleting a tunnel comes back consistent, and that a locked device never looks like a fresh install. Use throwaway tunnels from the scratch folder. Save points, in the order a save passes them: `intentWritten` (the intention is journalled), `keysStored` (new Keychain items exist), `documentSaved` (the tunnel document is on disk), `installed` (iOS has the VPN configuration), `committed` (the journal entry is closed), `retired` (replaced Keychain items are deleted). A deletion passes `deletionIntentWritten`, then `retired`. The launch argument makes the app end itself abruptly (no clean-up) right after the named point.
+These steps prove that an app killed in the middle of saving or deleting a tunnel comes back consistent, and that a locked device never looks like a fresh install. Use throwaway tunnels from the scratch folder. Save points, in the order a save passes them: `intentWritten` (the intention is journalled), `keysStored` (new Keychain items exist), `documentSaved` (the tunnel document is on disk), `installed` (iOS has the VPN configuration), `committed` (the journal entry is closed), `retired` (replaced Keychain items are deleted). A new tunnel replaces no items, so it never passes `retired`. A deletion passes `deletionIntentWritten`, then `retired` (the tunnel's Keychain items are gone, its document is not yet). The launch argument makes the app end itself abruptly (no clean-up) right after the named point.
 
 For one launch with a point named: quit the app from the app switcher, run `xcrun devicectl device process launch --device <device> <bundle identifier> -WGEXTerminateAfter <save point>`, do the action in the step, wait for the app to disappear, then reopen it normally **twice** (open, look, quit, open, look). The first reopen resolves the interrupted work; the second proves that resolving it left nothing pending. A launch without the argument is normal.
 
@@ -535,7 +539,7 @@ Look for: after the second reopen the tunnel is either fully there (listed, one 
 **Needs:** debug-launch
 
 1. With a saved tunnel and a second one beside it, launch with `intentWritten`, then (separately) with each of `keysStored`, `documentSaved`, `installed`, `committed` and `retired`. In each launch edit the first tunnel and save: change Keepalive from 25 to 30 and replace its preshared key by generating a new one (a keys-changing edit passes every point).
-2. Repeat once with `intentWritten`, `documentSaved` and `installed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
+2. Repeat once with `intentWritten`, `documentSaved`, `installed` and `committed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
 3. After each kill reopen twice and open the first tunnel's page.
 
 Look for: the tunnel shows either all of the old values or all of the new ones, the same on both reopens; it is listed once; Settings > VPN has one configuration for it; the second tunnel is unchanged; after a reopen with a tunnel that was active, the status never claims Active unless Settings > VPN agrees.
@@ -545,7 +549,7 @@ Look for: the tunnel shows either all of the old values or all of the new ones, 
 **Needs:** debug-launch
 
 1. With two tunnels saved, launch with `deletionIntentWritten`, open the first tunnel's page, tap "Delete Tunnel…" and confirm. The app ends.
-2. Reopen twice. Repeat with `retired` (the app ends after the tunnel's old Keychain items are retired).
+2. Reopen twice. Repeat with `retired` (the app ends after the tunnel's Keychain items are deleted, before its document goes).
 
 Look for: the deleted tunnel is not listed after the second reopen and its VPN configuration is gone from iOS Settings; the other tunnel is listed and works; no message about unfinished changes remains after the second reopen.
 

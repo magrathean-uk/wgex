@@ -44,13 +44,17 @@ extension TunnelController {
 
     package var selectedEndpoints: [PublicKey: Endpoint] {
         var selected: [PublicKey: Endpoint] = [:]
-        for (peer, values) in rotation.candidates {
-            let index = rotation.indices[peer] ?? 0
-            if values.indices.contains(index) {
-                selected[peer] = values[index]
-            }
+        for peer in rotation.candidates.keys {
+            selected[peer] = selectedEndpoint(of: peer)
         }
         return selected
+    }
+
+    /// The candidate one peer is on, without building the whole dictionary.
+    package func selectedEndpoint(of peer: PublicKey) -> Endpoint? {
+        guard let values = rotation.candidates[peer] else { return nil }
+        let index = rotation.indices[peer] ?? 0
+        return values.indices.contains(index) ? values[index] : nil
     }
 
     package func performResolve(
@@ -263,6 +267,7 @@ package extension TunnelController {
                     try await operationClock.sleep(for: .seconds(60)); try Task.checkCancellation()
                     guard let waiter = completion.take() else { return }
                     // Once the deadline wins, only this task owns expiry and the continuation.
+                    (operationClock as? any DaemonDeadlineObserving)?.deadlineClaimed()
                     let expired = await self?.operationExpired(id: id) ?? true
                     // A stage that handed its slot over inside its own turn has ended its work: its deadline is no expiry, and
                     // the stage's own result (its task returns at once) is what the waiter receives (M1-29 R1).

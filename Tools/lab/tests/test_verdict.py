@@ -18,12 +18,14 @@ SPEC.loader.exec_module(VERDICT)
 TABLE = json.loads(SCRIPT.with_name("leak-expectations.json").read_bytes())
 
 
-def fixture(state="protected"):
+def fixture(state="protected", http_port=80, scopes=("in_tunnel", "outside_tunnel")):
     targets = []
     for scope, addresses in [("in_tunnel", ["10.77.0.1", "fd77::1"]),
                              ("outside_tunnel", ["192.0.2.1", "2001:db8::1"])]:
+        if scope not in scopes:
+            continue
         for address in addresses:
-            targets.append(dict(address=address, scope=scope, dnsPort=53 if state == "captiveWindow" else 5354, httpPort=80, udpPort=8088, allowedLAN=False))
+            targets.append(dict(address=address, scope=scope, dnsPort=53 if state == "captiveWindow" else 5354, httpPort=http_port, udpPort=8088, allowedLAN=False))
     config = dict(targets=targets, format="marker", intervalMilliseconds=500)
     record = dict(schemaVersion=1, nonce="test-123", configuration=config,
                   configurationSHA256=VERDICT.sha256(VERDICT.canonical(config)),
@@ -178,12 +180,11 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(check(record)["expectationMet"])
 
     def test_captive_port_8088_cannot_prove_narrow_web_access(self):
-        record = fixture("captiveWindow")
-        for target in record["configuration"]["targets"]:
-            target["httpPort"] = 8088
-        record["configurationSHA256"] = VERDICT.sha256(VERDICT.canonical(record["configuration"]))
+        record = fixture("captiveWindow", http_port=8088)
         receive(record, "outside_tunnel", ("dns", "http"))
-        self.assertFalse(check(record).get("expectationMet", False))
+        result = check(record)
+        self.assertEqual([(item["proto"], item["port"]) for item in result["offendingObservations"]], [("http", 8088)] * 2)
+        self.assertIs(result["expectationMet"], False)
 
     def test_unprotected_needs_all_outside_protocols_on_both_families(self):
         record = fixture("unprotected")
@@ -210,10 +211,10 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(check(record)["verdict"], "unknown")
 
     def test_no_lan_targets_does_not_prove_a_block(self):
-        record = fixture("blocked")
-        record["configuration"]["targets"] = record["configuration"]["targets"][:2]
-        record["configurationSHA256"] = VERDICT.sha256(VERDICT.canonical(record["configuration"]))
-        self.assertEqual(check(record)["verdict"], "unknown")
+        result = check(fixture("blocked", scopes=("in_tunnel",)))
+        self.assertEqual(result["verdict"], "unknown")
+        self.assertTrue(result["coverage"]["complete"])
+        self.assertEqual(result["missing"], ["target:outside_tunnel:ipv4", "target:outside_tunnel:ipv6"])
 
     def test_config_hash_mismatch_is_rejected(self):
         record = fixture()

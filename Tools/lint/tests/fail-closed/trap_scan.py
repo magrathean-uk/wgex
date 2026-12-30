@@ -29,7 +29,8 @@ here-documents (their bodies are data) and command position after `;`, `&&`, `||
 the reserved words that start a command. A `trap` inside `$( )` is still found. `<<` inside `$((`/`((` is a shift. The
 here-document delimiter is the whole word with its quotes removed (`E"O"F` and `'E'OF` both mean EOF). A `$( )` inside
 a double-quoted string is lexed with its own quotes (a quote inside it does not end the string). An unterminated quote,
-`$( )` or here-document is an error. Unquoted or double-quoted backticks are unsupported and raise LexError, including
+`$( )` or here-document is an error, also at the end of the file. A redirection on a trap statement, with or without a
+space before it, makes the trap noncanonical. Unquoted or double-quoted backticks are unsupported and raise LexError, including
 inside substitutions. Single-quoted or escaped backticks, comments and here-document bodies do not trigger this error.
 Exit status 2 on a file it cannot read or lex.
 
@@ -58,6 +59,8 @@ TRAP_WORD = re.compile(r"\btrap\b")
 # Command-position text inside a raw word is not safe to account as a literal string.
 # Backtick substitutions are rejected by the lexer before any string account can be emitted.
 HIDDEN_TRAP = re.compile(r"(?:;|&&|\|\||\||`|\$\()\s*trap\b")
+# The first `<` or `>` outside quotes and escapes is group 1: it starts a redirection, also with no space before it.
+UNQUOTED_REDIRECT = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([<>])""", re.DOTALL)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
 
 
@@ -181,6 +184,17 @@ def heredoc_delimiter(text, i):
     return "".join(buf), i
 
 
+def split_redirect(value, raw):
+    """(the word left of any redirection, or None when nothing is left, whether it has a redirection). A number just before
+    the operator is the descriptor and not a signal: `0>file` redirects standard input."""
+    if not any(match.group(1) for match in UNQUOTED_REDIRECT.finditer(raw)):
+        return value, False
+    head = re.split(r"&?[<>]", value, maxsplit=1)[0]
+    if raw[:1] not in ("'", '"') and (not head or head.isdigit()):
+        return None, True
+    return head, True
+
+
 def lex(text):
     """Yield (kind, value, first line, offset, last line, raw) with kind word, op, heredoc or comment.
 
@@ -188,6 +202,8 @@ def lex(text):
     i, n, line = 0, len(text), 1
     pending_heredocs = []  # (delimiter, tab-stripped, line of the operator)
     arith = 0  # open parentheses of the current $(( )) or (( )) (a here-document operator is a shift there)
+    # Open parentheses of unquoted `$( )`, by line. A case pattern `a)` inside one closes it early (never a false error).
+    open_substitutions = []
     while i < n:
         c = text[i]
         if c == "\n":
@@ -224,7 +240,11 @@ def lex(text):
                 i += 1
             yield ("comment", text[start:i], line, start, line, text[start:i])
             continue
-        if c in ";|&()":
+        if c in ";|&()" and text[i : i + 2] != "&>":  # `&>` starts a redirection word
+            if c == "(" and (open_substitutions or (text[i - 1 : i] == "$" and text[i - 2 : i - 1] != "\\")):
+                open_substitutions += [line] * (2 if text[i + 1 : i + 2] == "(" and not arith else 1)
+            elif c == ")" and open_substitutions:
+                open_substitutions.pop()
             if c == "(" and not arith and text[i + 1 : i + 2] == "(":
                 arith = 2
                 yield ("op", "((", line, i, line, "((")
@@ -296,7 +316,9 @@ def lex(text):
                 line += text.count("\n", i, j)
                 i = j + 1
                 continue
-            if c in " \t\n;|&()":
+            # `>&`, `<&`, `>|` and `&>` belong to the redirection: they do not end the command
+            joined = c in "&|" and (text[i - 1 : i] in ("<", ">") and text[i - 2 : i - 1] != "\\" or text[i : i + 2] == "&>")
+            if c in " \t\n;|&()" and not joined:
                 break
             if c == "<" and text[i : i + 2] == "<<" and text[i : i + 3] != "<<<" and text[i - 1 : i] != "<" and not arith:
                 # here-document operator (outside an arithmetic expression `<<` is always a redirection, even in `cat<<X`; the
@@ -315,6 +337,11 @@ def lex(text):
             buf.append(c)
             i += 1
         yield ("word", "".join(buf), start_line, start, line, text[start:i])
+    if pending_heredocs:
+        delim, _, op_line = pending_heredocs[0]
+        raise LexError("line %d: here-document with delimiter %r is never closed" % (op_line, delim))
+    if open_substitutions:
+        raise LexError("line %d: unterminated $( )" % open_substitutions[0])
 
 
 def scan(path):
@@ -328,13 +355,13 @@ def scan(path):
     found = []
     accounts = []
     cmdpos = True
-    stmt = None  # [first line, offset, words, last token offset, last token's last line]
+    stmt = None  # [first line, offset, words, last token offset, last token's last line, has a redirection]
 
     def finish():
         nonlocal stmt
         if stmt is None:
             return
-        first, off, words, last_off, end_line = stmt
+        first, off, words, last_off, end_line, redirected = stmt
         stmt = None
         accounts.append((first, end_line, "trap"))
         args = words[:]
@@ -354,6 +381,8 @@ def scan(path):
             return
         # the physical line that holds the statement's last token, to its end (trailing space and comments included)
         raw_first = lines[first - 1]
+        if redirected:
+            reasons.append("redirection on the trap statement")
         if end_line != first:
             reasons.append("spans several lines")
         if off != line_start[first - 1]:
@@ -384,11 +413,14 @@ def scan(path):
         if kind == "word" and line == end_line and TRAP_WORD.search(raw) and not HIDDEN_TRAP.search(raw):
             accounts.append((line, line, "string"))
         if stmt is not None:
-            stmt[2].append(value)
+            word, redirected = split_redirect(value, raw)
+            if word is not None:
+                stmt[2].append(word)
             stmt[3], stmt[4] = off, end_line
+            stmt[5] = stmt[5] or redirected
             continue
         if cmdpos and value == "trap":
-            stmt = [line, off, [], off, end_line]
+            stmt = [line, off, [], off, end_line, False]
             cmdpos = False
             continue
         if cmdpos and ASSIGNMENT.match(value):

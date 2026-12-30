@@ -66,11 +66,15 @@ GUEST_HELPERS = (("tart/guest", "guard.sh"), ("tart/guest", "asu.sh"), ("tart/gu
 # The lab peer's split profile (Tools/lab/profile.sh default): the tunnel the activation rows use.
 LAB_TUNNEL = "wgex-lab-default"
 PEER_ADDRESS = "10.77.0.1"
+# Its server address, which the menu shows once measured (Tools/lab/lima/peer-provision.sh, profile default).
+LAB_ENDPOINT = "192.168.64.1:51820"
 # Issue 13: Export All Tunnels' menu command and its confirmation, and the title the command carries (MacStrings.exportAllTunnels).
 EXPORT_COMMAND = "wgex.main.exportAllCommand"
 EXPORT_CONFIRM = "wgex.export.confirmAll"
 EXPORT_TITLE = "Export All Tunnels\u2026"
 HANDSHAKE_LIMIT = 120
+# The clock comes last and only after a successful wg, so its line also proves that the list is complete.
+HANDSHAKE_READ = "sudo -n wg show wg0 latest-handshakes && date +%s"
 # Settings pages in the unified window's sidebar (MacSettingsTab.sidebarPages) and an identifier only that page shows.
 PAGES = {"general": ("wgex.settings.hideDockIcon", 0), "protection": ("wgex.protection.lockdown", 1),
          "service": ("wgex.service.uninstallOpen", 2)}
@@ -78,6 +82,7 @@ SERVICE_RUNNING = "Running"
 INSTALL_VERIFIED = "Verified"
 # Bounds (seconds). The approval waits match AUTH-REAL and the UNINSTALL row.
 APP_SECONDS = 60
+QUIT_SECONDS = 20
 SERVICE_SECONDS = 180
 ADMIN_SECONDS = 300
 TUNNEL_SECONDS = 90
@@ -265,25 +270,32 @@ def transfer_lines(items):
     return found
 
 
-def live_checks(first, second, tunnel):
-    """MENU-LIVE: the ticked tunnel row, its detail lines in both reads, and transfer totals that moved between them."""
+def live_checks(first, second, tunnel, endpoint, kill_switch):
+    """MENU-LIVE: the ticked tunnel row, its detail lines in both reads (MacMenuPresentation.details: kill switch, endpoint,
+    handshake, download, upload), and transfer totals that moved between them. endpoint and kill_switch are the values the
+    tunnel under test must show."""
     def ticked(items):
         return any(title == tunnel and checked for title, checked, _ in items or [])
 
     def has(items, label):
         return any(title.strip().startswith(label + ": ") and title.strip() != label + ": Unavailable" for title, _, _ in items or [])
 
+    def shows(items, line):
+        return any(title.strip() == line for title, _, _ in items or [])
+
     a, b = transfer_lines(first), transfer_lines(second)
     moved = any(a.get(name, (None, None))[1] != b.get(name, (None, None))[1] for name in ("Download", "Upload") if name in a and name in b)
     return [
         check("tunnelTicked", ticked(first) and ticked(second), "the active tunnel's menu row carries the check mark in both reads"),
         check("statusLine", any(title.startswith("Status: ") for title, _, _ in first or []), "the menu leads with a Status line"),
-        check("interfaceLine", has(first, "Interface") and has(second, "Interface"), "Interface detail line with a value"),
+        check("endpointLine", all(shows(items, f"Endpoint: {endpoint}") for items in (first, second)),
+              f"Endpoint: {endpoint} line in both reads"),
         check("handshakeLine", has(first, "Handshake") and has(second, "Handshake"), "Handshake detail line with a value"),
         check("rateLines", set(a) == set(b) == {"Download", "Upload"} and all("/s" in rate for rate, _ in list(a.values()) + list(b.values())),
               "Download and Upload lines show a rate per second and a total in both reads"),
         check("ratesLive", moved, f"a transfer total changed between two reads {MENU_GAP_SECONDS} s apart while traffic ran"),
-        check("killSwitchLine", any(title.strip() == "Kill Switch: On" for title, _, _ in first or []), "Kill Switch: On line"),
+        check("killSwitchLine", all(shows(items, f"Kill Switch: {kill_switch}") for items in (first, second)),
+              f"Kill Switch: {kill_switch} line in both reads"),
     ]
 
 
@@ -341,18 +353,26 @@ def lab_names_in(names, wanted):
     return [item for item in wanted if item not in stems]
 
 
-def handshake_epoch(text):
-    """The newest handshake time in `wg show wg0 latest-handshakes` (public key, tab, epoch seconds); 0 when there is none."""
-    stamps = []
-    for line in (text or "").splitlines():
-        parts = line.split("\t")
-        if len(parts) == 2 and parts[1].strip().isdigit():
-            stamps.append(int(parts[1]))
-    return max(stamps, default=0)
+def handshake_sample(text):
+    """(newest handshake, peer clock) from HANDSHAKE_READ: one line per peer (public key, tab, epoch seconds; 0 before the first
+    handshake), then the clock, which is printed only when wg succeeded. (None, None) when the read failed, lists no peer or
+    holds any other line: only a complete read says that there was no handshake."""
+    lines = (text or "").splitlines()
+    if len(lines) < 2 or not re.fullmatch(r"[0-9]+", lines[-1]):
+        return None, None
+    records = [re.fullmatch(r"[^\t ]+\t([0-9]+)", line) for line in lines[:-1]]
+    if not all(records):
+        return None, None
+    return max(int(record[1]) for record in records), int(lines[-1])
 
 
 def fresh_handshake(before, after, now, limit=HANDSHAKE_LIMIT):
-    """(met, summary): a handshake newer than the one the peer held before the restored tunnel started, and recent."""
+    """(met, summary): a handshake newer than the one the peer held before the restored tunnel started, and recent. A reading
+    that is None could not be made, so nothing is known to be new."""
+    if before is None:
+        return False, "cannot be made: the peer's handshake before the restored tunnel started was not readable"
+    if after is None or now is None:
+        return False, "cannot be made: the peer's handshake after the restored tunnel started was not readable"
     if after <= 0:
         return False, "the peer shows no handshake"
     if after <= before:
@@ -409,6 +429,9 @@ def stamp():
 
 # Live driver.
 
+SHEET = load("m07_import_sheet", LAB / "import_sheet.py")
+
+
 class Rows:
     def __init__(self, session, live, auth, attempt):
         self.session, self.live, self.auth, self.attempt = session, live, auth, attempt
@@ -455,6 +478,38 @@ class Rows:
         self.session.lab("gui", "activate", "WGEX")
         if not self.wait("main window", APP_SECONDS, lambda: "AXWindow" in self.dump("wgex.main.surface")):
             raise RuntimeError("WGEX showed no window after open -a")
+
+    def quit_app(self):
+        """Quit WGEX and see it exit: open_app would only bring a running one to the front. App-state decides, not the quit
+        request's own exit code (a refused quit is an error there). An app that was gone before the request or still runs at
+        the bound is a product failure; a reading that is neither running nor exited says nothing about it: a driver fault."""
+        def state():
+            return self.session.uninstall_fields("app-state").get("app")
+
+        def require(ok, value, failure):
+            if not ok and value not in ("running", "exited"):
+                raise RuntimeError(f"whether WGEX runs could not be read (app-state {value})")
+            if not ok:
+                self.checks.append(check("appQuit", False, failure))
+                raise ProductFailure(failure)
+
+        before = state()
+        require(before == "running", before, "WGEX had already exited before it was asked to quit")
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit', check=False)
+        readings = []
+
+        def exited():
+            readings.append(state())
+            return readings[-1] == "exited"
+
+        gone = self.wait("app exited", QUIT_SECONDS, exited)
+        require(gone, readings[-1], f"WGEX still ran {QUIT_SECONDS} s after it was asked to quit")
+        self.checks.append(check("appQuit", True, "the app exits when it is asked to quit"))
+
+    def keep_import_source(self, required=True):
+        """Answer the import sheet's question about the added file with Keep File and see it go (import_sheet): after Add
+        the sheet stays for it, and AppKit refuses to quit an app with a sheet attached."""
+        SHEET.keep_file(self.shown, self.press, lambda probe: self.wait("import sheet", SHEET_SECONDS, probe), required)
 
     def dump(self, identifier=None, window="1"):
         """One dump of the main window (sheets included): the helper's targeted walk for identifier (the AXWindow line and
@@ -597,7 +652,8 @@ class Rows:
         text: it holds the private key). Into notes."""
         state = {i: bool(self.shown(i)) for i in ("wgex.editor.save", "wgex.editor.editAsText", "wgex.editor.editAsForm", "wgex.main.editProfile")}
         view = self.find("wgex.editor.configurationText")
-        has = lambda marker: bool(self.find("wgex.editor.configurationText", contains=marker))
+        # A found element is a dict whatever its contains says: only a read "yes" is presence (no, unread and missing are not).
+        has = lambda marker: (self.find("wgex.editor.configurationText", contains=marker) or {}).get("contains") is True
         extra = (f"text view frame {view['frame']}, [Interface] {has('[Interface]')}, MTU = 1380 {has('MTU = 1380')}" if view else "no text view")
         self.notes.append(scrub(f"{tag}: " + ", ".join(f"{k.split('.', 1)[1]}={v}" for k, v in state.items()) + f"; {extra}")[:600])
 
@@ -606,7 +662,8 @@ class Rows:
         time.sleep(SETTLE_SECONDS)
 
     def type_into(self, identifier, text, replace=True):
-        """Focus a text control by a click at its frame centre (inside the window), then type plain text (no key shapes)."""
+        """Focus a text control by a click at its frame centre (inside the window), then type plain text (no key shapes). Without
+        confirmed focus nothing is typed: the keys would go to another field and the failed save would read as the app's."""
         if not TEXT.fullmatch(text):
             raise ValueError("typed text must be plain")
         item = self.find(identifier)
@@ -614,7 +671,8 @@ class Rows:
             raise ValueError("missing accessible control")
         x, y = centre(item["frame"])
         self.session.lab("gui", "click", str(x), str(y))
-        self.ensure_focus(identifier, "after click")
+        if not self.ensure_focus(identifier, "after click"):
+            raise ValueError(f"{identifier} did not take the keyboard focus; nothing was typed")
         if replace:
             self.session.keystroke("a", command=True)
         self.session.keystroke(text)
@@ -764,6 +822,7 @@ class Rows:
 
     def import_file(self, path):
         """Hand one file to WGEX as Finder would (onOpenURL routes it to Add a Tunnel and its review)."""
+        self.keep_import_source(required=False)  # an earlier run's question holds back this file
         self.session.lab("gui", "run", "open", "-a", "WGEX", path)
 
     def synthetic(self, names, start):
@@ -788,6 +847,7 @@ class Rows:
         uuid = self.wait("profile stored", 30, lambda: self.profile_id(name))
         if not uuid:
             raise Precondition(f"the synthetic tunnel {name} could not be added")
+        self.keep_import_source()
         return name, uuid
 
     # Rows.
@@ -910,6 +970,8 @@ class Rows:
         self.checks.append(check("tunnelStored", uuid, "Add stores the tunnel"))
         self.checks.append(check("sidebarRow", uuid and self.await_id("wgex.main.tunnel." + str(uuid), 20),
                                  "the sidebar lists the new tunnel"))
+        if uuid:
+            self.keep_import_source()
 
     def import_zip(self):
         self.ensure_service()
@@ -1133,7 +1195,8 @@ class Rows:
             second = menu_items(self.menu("read"))
             if first is None or second is None:
                 raise ValueError("menu read failed")
-            self.checks.extend(live_checks(first, second, LAB_TUNNEL))
+            # M07-IMPORT-CONF adds the tunnel with its kill switch off, and no row turns it on.
+            self.checks.extend(live_checks(first, second, LAB_TUNNEL, LAB_ENDPOINT, "Off"))
             self.notes.append("detail lines: " + "; ".join(t.strip() for t, _, _ in first if ": " in t and not t.startswith("Status"))[:400])
         finally:
             self.session.guest_action("down", check=False)
@@ -1146,6 +1209,10 @@ class Rows:
         # switch, set in the tunnel editor as wgex.editor.killSwitch), so the old off -> on -> off administrator measurement
         # is gone; the row only checks the page still shows the kill switch state.
         self.checks.append(check("killSwitchShown", self.shown("wgex.protection.killSwitch"), "the page shows the kill switch state"))
+
+    def peer_handshake(self):
+        """The lab peer's newest handshake and its clock, in one call; (None, None) when they cannot be read."""
+        return handshake_sample(self.session.peer("sh", "-c", HANDSHAKE_READ, check=False).decode(errors="replace"))
 
     def export_restore(self):
         """Issue 13: Export All Tunnels through the app, remove every tunnel, import the archive, restart app and service,
@@ -1218,9 +1285,9 @@ class Rows:
         restored = [bool(self.wait("restored", 30, lambda n=n: self.profile_id(n))) for n in names]
         self.checks.append(check("restoredAll", all(restored), f"{sum(restored)} of {len(names)} tunnels of the row are stored again"))
         self.checks.append(check("restoredCount", len(self.tunnels()) == total, f"the sidebar lists {len(self.tunnels())} tunnels, {total} before the export"))
-        # 4. Restart the app and the service.
-        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit')
-        self.wait("app exited", 20, lambda: self.session.uninstall_fields("app-state").get("app") == "exited")
+        # 4. Restart the app and the service, once the import sheet is gone.
+        self.keep_import_source()
+        self.quit_app()
         self.session.ssh(shlex.join(["bash", script, "restart-service"]), deadline=180)
         # A pid in launchctl is not proof; the service must answer a real status request.
         if not self.wait("service answering", SERVICE_SECONDS, lambda: self.service_running() and self.protection() is not None, interval=3):
@@ -1230,12 +1297,11 @@ class Rows:
         restored_id = self.profile_id(LAB_TUNNEL)
         if not restored_id:
             raise ProductFailure(f"{LAB_TUNNEL} is not stored after the restart")
-        peer_before = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
+        peer_before, _ = self.peer_handshake()
         self.session.ssh(shlex.join([self.live.CLI, "up", restored_id, "--json"]), check=False)
         on = self.wait("protected", TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
         self.checks.append(check("restoredConnects", on, "the restored tunnel reaches protected after the app and service restart"))
-        peer_after = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
-        peer_now = int(self.session.peer("date", "+%s", check=False).decode(errors="replace").strip() or 0)
+        peer_after, peer_now = self.peer_handshake()
         self.checks.append(check("peerHandshake", *fresh_handshake(peer_before, peer_after, peer_now)))
         # 6. The archive's keys must not be in the app's or the daemon's log; then the temporary archive goes.
         hits = self.session.ssh(shlex.join(["bash", script, "log-scan", "1800", archive]), check=False).decode(errors="replace")

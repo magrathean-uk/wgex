@@ -241,8 +241,12 @@
             #expect(app.contains("\"exportAllCommand\""))
             // The App struct never reads openWindow from its own environment; a command view, built with the main menu
             // at launch, installs its live action for the status item and the launch decision.
-            let appStruct = try #require(app.components(separatedBy: "public init()").first)
-            #expect(!appStruct.contains("openWindow"))
+            #expect(try !appDeclaration(app).contains("openWindow"))
+            // Negative control: a declaration on either side of init is inside what was just read.
+            for anchor in ["    public init() {", "    public var body: some Scene {"] {
+                let taken = app.replacingOccurrences(of: anchor, with: "@Environment(\\.openWindow) private var openWindow\n" + anchor)
+                #expect(try appDeclaration(taken).contains("openWindow"))
+            }
             let commands = try #require(app.components(separatedBy: "private struct MacAppCommands: View {").last)
             #expect(commands.contains("let _ = model.installWindowOpener { [openWindow] in"))
             let menu = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacTextMenuController.swift")
@@ -258,6 +262,13 @@
             let debug = try source("Apps/WGEXMac/DebugUI/MacDebugView.swift")
             #expect(debug.contains("model.requestWindow(.reopen) { openWindow(id: \"main\") }"))
             #expect(!debug.contains("openWindow(id: \"debug\")"))
+        }
+
+        /// The whole App struct, up to its closing brace in the first column.
+        private func appDeclaration(_ source: String) throws -> Substring {
+            let start = try #require(source.range(of: "public struct WGEXMacApp: App {"))
+            let end = try #require(source.range(of: "\n}\n", range: start.upperBound ..< source.endIndex))
+            return source[start.lowerBound ..< end.upperBound]
         }
 
         private func sceneViolations(_ source: String) throws -> [String] {

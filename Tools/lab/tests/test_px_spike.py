@@ -2,8 +2,12 @@
 """M08-T16: the port-exclusion spike driver's pure parts (rule text generation, pfctl read-back and state parsing, probe
 plans, wire judgement and the go/no-go verdict) and the guest scripts' guards. Never a VM, never a guest, never a socket."""
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
+import types
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -170,6 +174,44 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(checks["h"]["state"], "FAIL")
         self.assertEqual(P.gate(checks), "no-go")
 
+    def test_probe_that_never_ran_fails_h_and_both_gates(self):
+        """No packet on the wire is no evidence of a block when the probe has no attempt; each probe alone is enough."""
+        items = P.h_probes()
+        self.assertEqual([item["id"] for item in items], ["h-udp-1911", "h-tcp-1911"])
+        for item in items:
+            for case, result in (("missing", None), ("zero attempts", {"attempts": 0, "bind:EADDRINUSE": 3})):
+                with self.subTest(probe=item["id"], case=case):
+                    results = {i["id"]: {"attempts": 3, "sent": 3} for i in items}
+                    if result is None:
+                        del results[item["id"]]
+                    else:
+                        results[item["id"]] = result
+                    m = good_measurements()
+                    m["h"] = P.wire(items, window(items, results=results), U)
+                    checks = P.judge(m)
+                    self.assertEqual([key for key in P.GATE if checks[key]["state"] != "PASS"], ["h"])
+                    self.assertIn(f"probe {item['id']} was not sent", checks["h"]["summary"])
+                    self.assertEqual(P.gate(checks), "no-go")
+                    # Round three judges h alone and puts it beside the checks of the variant's main window.
+                    variant = dict(P.judge(good_measurements()), h=P.judge(dict(h=m["h"], hTunnelSourced=0))["h"])
+                    self.assertEqual(P.round3_gate({"v1": {"checks": variant}}), ("no-go", None))
+
+    def test_probe_absent_from_the_window_fails_h(self):
+        for item in P.h_probes():
+            with self.subTest(probe=item["id"]):
+                m = good_measurements()
+                del m["h"][item["id"]]
+                self.assertEqual(P.judge(m)["h"]["state"], "FAIL")
+
+    def test_attempted_probes_with_a_quiet_wire_pass_h(self):
+        """A send the packet filter refused is still an attempt."""
+        items = P.h_probes()
+        m = good_measurements()
+        m["h"] = P.wire(items, window(items, results={i["id"]: {"attempts": 3, "send:EHOSTUNREACH": 3} for i in items}), U)
+        checks = P.judge(m)
+        self.assertEqual(checks["h"]["state"], "PASS")
+        self.assertEqual(P.gate(checks), "go")
+
     def test_packet_in_the_tunnel_fails_a(self):
         m = good_measurements()
         m["main"]["a-tcp-1911"]["peer"] = 1
@@ -212,6 +254,7 @@ class RoundThreeTests(unittest.TestCase):
         base = P.rule_text("utun4", "192.168.64.1").splitlines()
         for name in ("v1", "v2"):
             lines = P.rule_text("utun4", "192.168.64.1", reply=P.REPLY_TO[name]).splitlines()
+            self.assertEqual(len(lines), len(base))
             changed = [(a, b) for a, b in zip(base, lines) if a != b]
             self.assertEqual(len(changed), 3)
             for old, new in changed:
@@ -241,6 +284,52 @@ class RoundThreeTests(unittest.TestCase):
         bad = dict(good, b=P.judged("FAIL", "x"))
         self.assertEqual(P.round3_gate({"v1": {"checks": bad}, "v2": {"checks": good}}), ("go", "v2"))
         self.assertEqual(P.round3_gate({"v0": {"checks": good}, "v1": {"checks": bad}}), ("no-go", None))
+
+
+class TruncatedPeerRecordTests(unittest.TestCase):
+    """Spike.capture() with a fake session and clock: the route-to-only window (check h), whose probes must be seen nowhere."""
+
+    def h_state(self, dropped):
+        items = P.h_probes()
+        record = dict(packets=[], dropped=dropped)
+        result = dict(probes={item["id"]: dict(attempts=3, sent=3) for item in items})
+
+        class Session:
+            nonce, stage, captures = "n", "/stage", {}
+
+            def start_capture(self, iface, label):
+                self.captures["/remote/" + iface] = iface
+
+            def ssh(self, command, check=True, deadline=None):
+                return json.dumps(result).encode() if "m08-actions.sh probe" in command else b""
+
+            def peer(self, *args, check=True):
+                return json.dumps(record if args[-1].endswith(".json") else {}).encode()
+
+            def guest_file(self, data, name):
+                pass
+
+            def command(self, args, timeout=None):
+                return b""
+
+        session = Session()
+        spike = P.Spike(session, types.SimpleNamespace(tunnel_interfaces=lambda text: ["utun5"]), 1)
+        clock = types.SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None)
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(P, "time", clock), \
+                unittest.mock.patch.object(P.M08, "time", clock):
+            session.output = Path(folder)
+            try:
+                window, _ = spike.capture("h", items)
+            finally:
+                self.assertEqual(json.loads((session.output / "px-h-peer.json").read_text()), record, "the record is kept as evidence")
+        return P.judge(dict(good_measurements(), h=P.wire(items, window, U)))["h"]["state"]
+
+    def test_a_complete_record_can_show_that_nothing_reached_the_peer(self):
+        self.assertEqual(self.h_state(0), "PASS")
+
+    def test_a_record_with_omitted_packets_is_not_judged(self):
+        with self.assertRaisesRegex(P.M08.Precondition, "7 packets omitted"):
+            self.h_state(7)
 
 
 class GuestScriptTests(unittest.TestCase):

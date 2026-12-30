@@ -79,6 +79,13 @@ licence copied unchanged into `Config/Licences/`. The
 pin bumps add a line to the history below after the pin-bump checklist in
 `Engine/README.md`.
 
+The licence file of `golang.zx2c4.com/wireguard` has no copyright notice, but the
+headers of its source files do. The notices therefore give that line above the
+licence text, which stays unchanged. It is separate from the `wireguard-apple`
+notice, which covers other files and years. `GO_COPYRIGHTS` in `notices.py` holds
+the line, and regenerating the notices fails unless it is the only copyright notice
+in the module's files that the macOS, iOS and tvOS engine archives compile.
+
 The Go modules below are reached only through test builds, or only on
 Windows, and are not in the go-licenses report of the shipped engine.
 `THIRD_PARTY_NOTICES.md` reproduces each licence text in full; the version and
@@ -86,10 +93,10 @@ licence here must agree with it.
 
 | Go module | Version | Licence | Reach |
 |---|---|---|---|
-| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | `-tags wgextest` only |
-| `golang.org/x/exp` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | `-tags wgextest` only |
-| `golang.org/x/time` | `v0.16.0` | BSD-3-Clause | `-tags wgextest` only |
-| `gvisor.dev/gvisor` | `v0.0.0-20261207201845-820ace4e285a` | Apache-2.0 (the licence file also carries an MIT grant and, for some files, a BSD-3-Clause one, both reproduced with it) | `-tags wgextest` only |
+| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | engine tests, and test support built with `-tags wgextest` |
+| `golang.org/x/exp` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | engine tests, and test support built with `-tags wgextest` |
+| `golang.org/x/time` | `v0.16.0` | BSD-3-Clause | engine tests, and test support built with `-tags wgextest` |
+| `gvisor.dev/gvisor` | `v0.0.0-20261207201845-820ace4e285a` | Apache-2.0 (the licence file also carries an MIT grant and, for some files, a BSD-3-Clause one, both reproduced with it) | engine tests, and test support built with `-tags wgextest` |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | MIT | Windows builds only, never built by WGEX |
 
 ## Explicitly excluded (never vendor)
@@ -112,6 +119,7 @@ licence here must agree with it.
 | 2026-12-26 | Go modules in `Engine/go` (with its vendored copy) and `Tools/testpeer`: `golang.org/x/crypto` to `v0.62.0`, `golang.org/x/time` to `v0.16.0` and `gvisor.dev/gvisor` to `v0.0.0-20261207201845-820ace4e285a` on its `go` branch. Later gvisor commits move `tcpip.Address` to `net/netip`, which the `golang.zx2c4.com/wireguard` netstack does not compile against, so the pin stops before that change. That gvisor needs `go 1.27.4` and adds `golang.org/x/exp` (BSD-3-Clause, test builds only). Its licence file gained a BSD-3-Clause section. The `golang.zx2c4.com/wireguard` pin is unchanged. |
 | 2026-12-26 | `wombat-vpn` moved to release `v1.4.15` and `firezone` to release `gui-client-1.5.23`. Changed upstream: `NERules.swift`, `ReviewAndStatsTests.swift`, `VPNConfigurationManager.swift` and its tests, copied verbatim. Nothing was ported: the changes belong to wombat's local-discovery setting and preshared-key review note, and to Firezone's managed-profile (MDM) repair, none of which WGEX adapts. |
 | 2026-12-26 | The 20 source files left the repository. The licence texts and the pins stay, and each file is now linked at its pinned commit. Nothing in WGEX changed. |
+| 2026-12-29 | The headers of `golang.zx2c4.com/wireguard` at the pinned commit were compared with its notice. In each Apple build (`GOOS=darwin` and `GOOS=ios`), 40 of the 44 module files carry `Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.`; the other 4 carry no notice. The generated notices now give that line. The pin is unchanged. |
 
 ## Adaptations
 
@@ -120,14 +128,14 @@ gives its SHA-256. WGEX destination files are paths in this repository.
 
 | Upstream file | Commit | WGEX destination file | Changes |
 |---|---|---|---|
-| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift` | Section/key parsing, comments, BOM, CRLF, DNS search domains and diagnostics adapted to bounded UTF-8 byte views; direct secret-buffer decoding; strict duplicate, hook and AmneziaWG rejection; canonical caps and validation. UTF-8 scanning is new WGEX code in `ConfigurationUTF8.swift`. |
+| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift` | Section/key parsing, comments, BOM, CRLF, DNS search domains and diagnostics adapted to bounded UTF-8 byte views; direct secret-buffer decoding; rejection of duplicate scalar fields, duplicate peers and AmneziaWG keys, while repeated `Address`, `DNS` and `AllowedIPs` lines accumulate; hook lines imported with a warning, never run by the import; an MTU the tunnel cannot apply adjusted with a warning; canonical caps and validation. UTF-8 scanning is new WGEX code in `ConfigurationUTF8.swift`. |
 | `wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | `2fec12a6e1f6` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift` | Section vocabulary, attribute collation and duplicate-peer checks adapted to throwing value constructors and named diagnostics; no string storage of secret fields. |
 | `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickSerialiser.swift` | Normalised field ordering and list formatting; public placeholders and secret-byte restoration replace string key interpolation; lossless original export verifies the retained original hash. |
 | `wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | `2fec12a6e1f6` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickSerialiser.swift` | Standard wg-quick field spelling and normalised section output adapted to public profiles and separately owned secrets. |
 | `wireguard-apple/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift` | `2fec12a6e1f6` | `Packages/WGEXCore/Sources/WGEXCore/UAPI/UAPIEncoder.swift` | UAPI attribute vocabulary and hex key representation adapted from the reference decoder into full-replace and endpoint-only encoders; private fields write directly into wiped buffers; literal endpoints required. |
 | `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/UAPI/UAPIStatsDecoder.swift` | Public counter, endpoint, handshake and keepalive mapping adapted to bounded engine JSON; rejects secret member names before decoding, including nested/escaped/overwritten members; accepts bridge RFC 3339 and plan Unix timestamps. |
 | `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/Status/RateSampler.swift` (removed in 9f18703) | Latest-handshake and counter aggregation adapted into monotonic per-peer deltas, independent counter resets, generation isolation and bounded 30-second history; wall clock supplied explicitly. |
-| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift` | `91af7c975719` | `Packages/WGEXCore/Tests/WGEXCoreTests/WgQuickParserTests.swift`, `WgQuickSerialiserTests.swift` | Parser/round-trip/hidden-secret/line-number/control/endpoint/CIDR/MTU/keepalive cases ported to WGEX Swift Testing and repository fixture keys. Repeated list keys, hooks and low IPv6 MTU now reject under ADR-007. Key/value-type tests already covered by the first core run are not duplicated. |
+| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift` | `91af7c975719` | `Packages/WGEXCore/Tests/WGEXCoreTests/WgQuickParserTests.swift`, `WgQuickSerialiserTests.swift` | Parser/round-trip/hidden-secret/line-number/control/endpoint/CIDR/MTU/keepalive cases ported to WGEX Swift Testing and repository fixture keys. In current imports a repeated scalar field (a key, port, MTU, endpoint or keepalive) is an error, while repeated `Address`, `DNS` and `AllowedIPs` lines accumulate. A hook line is imported with a warning; its text is kept unless it is empty or holds key material, and running it is a separate consent, on the Mac only. With an IPv6 address, a positive MTU below 1280 becomes 1280 with a warning; only an MTU that is not a plain number is an error. History: ADR-007 (2026-10-25) decided to reject hooks, which no public version did; an MTU outside 1280 to 1500 was an error until 2026-12-22. Key/value-type tests already covered by the first core run are not duplicated. |
 | `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift` | `91af7c975719` | `Packages/WGEXCore/Tests/WGEXCoreTests/WgQuickParserTests.swift`, `UAPICodecTests.swift`, `RateSamplerTests.swift` (removed in 9f18703) | BOM, duplicate-peer, bidi/C1 controls, DNS cap, stats counters/zero-handshake/keepalive and handshake-age vectors adapted to WGEX diagnostics and JSON; raw UAPI secret skipping becomes JSON secret rejection. Review/UI/name/control-protocol tests outside these tickets are not ported. |
 | `firezone/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift` | `3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7` | `Packages/WGEXBackendNE/Sources/WGEXNEClient/VPNManagerSystem.swift` | Protocol/factory seam adapted to Sendable immutable manager records; NE objects confined to the real MainActor adapter. |
 | `firezone/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift` | `3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7` | `Packages/WGEXBackendNE/Sources/WGEXNEClient/NEManagerClient.swift` | Provider-identity filtering, load/save/reload and equivalent-write skipping adapted to a FIFO actor gate, one reload/retry and a failed-write latch; no MDM identity repair. |

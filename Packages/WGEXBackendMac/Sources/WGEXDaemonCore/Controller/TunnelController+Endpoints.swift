@@ -37,6 +37,11 @@ extension TunnelController {
     }
 
     private func refreshEndpoints(generation: Generation, retry: Bool) async throws {
+        // A retry waits for the slot first: that wait ignores cancellation, and `maintenance` would take whatever
+        // generation it finds afterwards. A stale or cancelled retry must not reach it.
+        if retry {
+            await drainLifecycle()
+        }
         try check(generation)
         do {
             try await maintenance { controller, epoch in
@@ -59,9 +64,11 @@ extension TunnelController {
         await ports.resolver.invalidate()
         let registration = try await registry.profile(intended.profileID, connectionUID: intended.ownerUID)
         let resolved = try await freshCandidates(registration.profile, carrying: carrying, generation: generation)
+        // Before anything uses the new addresses: a name must not exclude one of them (docs/protection-semantics.md).
+        try await releaseServerAnswers(registration.profile, candidates: resolved, generation: generation)
         if !carrying {
             // Network change and reconnect re-resolve excluded host names and re-carve the tunnel routes (DEC-087).
-            try await refreshExclusions(registration.profile, generation: generation)
+            try await refreshExclusions(registration.profile, candidates: resolved, generation: generation)
         }
         let moved = adoptCandidates(resolved)
         // The packet filter knows every candidate before the engine sends to it.
@@ -77,7 +84,8 @@ extension TunnelController {
         if !carrying {
             try await publishRefreshed(engine: engine, generation: generation)
         }
-        let asked = retry ? moved : moved + rotation.silentPeers.filter { !moved.contains($0) && !askedRecently($0) }
+        let restarted = Set(moved)
+        let asked = retry ? moved : moved + rotation.silentPeers.filter { !restarted.contains($0) && !askedRecently($0) }
         try await requestHandshakes(with: asked, engine: engine, generation: generation)
         if !retry {
             rotation.retryTask?.cancel()
@@ -133,7 +141,8 @@ extension TunnelController {
         generation: Generation,
     ) async throws {
         guard !moved.isEmpty else { return }
-        do { try await engine.updateEndpoints(selectedEndpoints.filter { moved.contains($0.key) }) }
+        let restarted = Set(moved)
+        do { try await engine.updateEndpoints(selectedEndpoints.filter { restarted.contains($0.key) }) }
         catch {
             if generation == self.generation, error == .config {
                 rotation.candidates = previous.candidates; rotation.indices = previous.indices; rotation.hosts = previous.hosts
@@ -177,6 +186,7 @@ extension TunnelController {
         guard !overdue.isEmpty else { return }
         let previousIndices = rotation.indices
         let advanced = overdue.filter { (rotation.indices[$0] ?? 0) + 1 < (rotation.candidates[$0]?.count ?? 0) }
+        let advancing = Set(advanced)
         let step: DaemonStep = advanced.isEmpty ? .retryBackoff : .rotateCandidate
         try await checkpoint(step, generation: generation)
         if !carriesTraffic(generation) {
@@ -187,7 +197,7 @@ extension TunnelController {
             for peer in advanced {
                 rotation.indices[peer, default: 0] += 1
             }
-            do { try await engine.updateEndpoints(selectedEndpoints.filter { advanced.contains($0.key) }) }
+            do { try await engine.updateEndpoints(selectedEndpoints.filter { advancing.contains($0.key) }) }
             catch {
                 if epoch == generation, error == .config {
                     rotation.indices = previousIndices
@@ -197,7 +207,7 @@ extension TunnelController {
             try await requestHandshakes(with: advanced, engine: engine, generation: generation)
         }
         if advanced.count < overdue.count {
-            rotation.exhausted.formUnion(overdue.filter { !advanced.contains($0) })
+            rotation.exhausted.formUnion(overdue.filter { !advancing.contains($0) })
             if rotation.retryTask == nil {
                 scheduleRetry(generation)
             }

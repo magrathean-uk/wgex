@@ -19,9 +19,7 @@ private struct VerificationAgeTests {
         high.measuredAt = Date(); high.measuredAtContinuous = XPCClock.continuousSeconds
         high.verifiedAt = high.measuredAt; high.verifiedAtContinuous = high.measuredAtContinuous
         await transport.emit(.status(high))
-        while await client.sequenceFloor < 100 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 100 }
         await client.disconnect()
         var history = client.statusUpdates().makeAsyncIterator()
         #expect(await history.next()?.phase == high.phase)
@@ -54,9 +52,7 @@ private struct VerificationAgeTests {
         status.verifiedAt = Date(timeIntervalSince1970: 1000); status.verifiedAtContinuous = 100
         time.withLock { $0 = 100 + age }
         await transport.emit(.status(status))
-        while await client.sequenceFloor < 2 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         var updates = client.statusUpdates().makeAsyncIterator()
         let gap = try #require(await updates.next())
         #expect(gap.protection == expectedProtection)
@@ -82,9 +78,7 @@ private struct VerificationAgeTests {
         status.protection = protection; status.sequence = 2
         status.measuredAt = Date(); status.measuredAtContinuous = 120
         await transport.emit(.status(status))
-        while await client.sequenceFloor < 2 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         var updates = client.statusUpdates().makeAsyncIterator()
         let current = try #require(await updates.next())
         #expect(current.protection == protection)
@@ -109,9 +103,7 @@ private struct VerificationAgeTests {
         status.sequence = 2; status.measuredAt = Date(); status.measuredAtContinuous = 130
         status.verifiedAt = Date(timeIntervalSince1970: 1000); status.verifiedAtContinuous = 100
         await transport.emit(.status(status))
-        while await client.sequenceFloor < 2 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         var updates = client.statusUpdates().makeAsyncIterator()
         let current = try #require(await updates.next())
         #expect(current.phase == status.phase)
@@ -129,9 +121,12 @@ private struct LostStartAcknowledgementTests {
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         let profile = UUID()
         let start = Task { try await client.start(profile, transport: nil) }
-        while await !transport.pending {
-            await Task.yield()
+        // Also on failure: the start must not stay parked at the transport.
+        defer {
+            start.cancel()
+            Task { await transport.release() }
         }
+        try await pollUntil("the start reaches the transport") { await transport.pending }
         try await client.stopCurrent()
         await transport.release()
         await #expect(throws: TunnelError.cancelled) { try await start.value }

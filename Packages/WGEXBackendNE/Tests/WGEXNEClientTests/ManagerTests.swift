@@ -8,6 +8,15 @@ import Testing
 import WGEXCore
 @testable import WGEXNEClient
 
+/// Waits a bounded time for work of another task; fails on the missing condition, and on cancellation.
+private func wait(for what: Comment, until condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await !condition() {
+        try #require(ContinuousClock.now < deadline, what)
+        try await Task.sleep(for: .milliseconds(1))
+    }
+}
+
 private actor FakeVPNManagerSystem: VPNManagerSystem {
     private(set) var stored: [VPNManagerRecord] = []
     private(set) var calls: [String] = []
@@ -29,6 +38,11 @@ private actor FakeVPNManagerSystem: VPNManagerSystem {
 
     func releaseSave() {
         blocked?.resume(); blocked = nil
+    }
+
+    /// Lets the parked save go and parks no later one.
+    func disarm() {
+        held = false; releaseSave()
     }
 
     func isBlocked() -> Bool {
@@ -201,14 +215,21 @@ private struct ManagerTests {
         try await client.stop(profile.id)
         await system.holdNextSave()
         let start = Task { try await client.start(profile.id, transport: nil) }
-        while await !system.isBlocked() {
-            await Task.yield()
+        var stopping: Task<Void, any Error>?
+        do {
+            try await wait(for: "The start never reached the save") { await system.isBlocked() }
+            stopping = Task { try await client.stop(profile.id) }
+            // The queued stop increments the public intent before waiting on the FIFO gate.
+            try await wait(for: "The stop never queued") { await client.pendingOperationCount > 0 }
+        } catch {
+            // Neither task may stay parked or running after the failure.
+            await system.disarm()
+            start.cancel(); stopping?.cancel()
+            _ = await start.result
+            _ = await stopping?.result
+            throw error
         }
-        let stop = Task { try await client.stop(profile.id) }
-        // The queued stop increments the public intent before waiting on the FIFO gate.
-        while await client.pendingOperationCount == 0 {
-            await Task.yield()
-        }
+        let stop = try #require(stopping)
         await system.releaseSave()
         await #expect(throws: TunnelError.cancelled) { try await start.value }
         try await stop.value
@@ -234,6 +255,9 @@ private struct ManagerTests {
         profile.protection.ios.includeAllNetworks.toggle()
         try await client.install(profile)
         #expect(await system.calls.suffix(4) == ["save", "load", "stop", "start"])
+        // The restart is a session of its own, reported although the stream showed nothing of it.
+        guard case .preparing = await updates.next()?.phase else { Issue.record("Missing restart"); return }
+        guard case .active = await updates.next()?.phase else { Issue.record("Missing restarted session"); return }
         await system.emit(VPNStatusEvent(managerID: id, sequence: 1, status: .disconnected))
         await system.emit(VPNStatusEvent(managerID: UUID(), sequence: 3, status: .invalid))
         await system.emit(VPNStatusEvent(managerID: id, sequence: 4, status: .reasserting))

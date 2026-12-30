@@ -33,6 +33,9 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public let isScratch: Bool
 
     @ObservationIgnored package private(set) var sourceProfile: TunnelProfile
+    /// The document this editor opened on, whatever changes in the app's list or on disk while it is open. The owner's save
+    /// replaces this version only.
+    public let openedProfile: TunnelProfile
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
     @ObservationIgnored private var privateKey: EditorSecret?
     @ObservationIgnored private var presharedKeys: [UUID: EditorSecret] = [:]
@@ -40,6 +43,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     @ObservationIgnored private var initialOriginal: String?
     @ObservationIgnored private var initialPrivateKey: EditorSecret?
     @ObservationIgnored private var initialPresharedKeys: [UUID: EditorSecret] = [:]
+    /// Counts "Add current network" requests; a newer one, a save and the editor closing each end the one before.
+    @ObservationIgnored private var networkRequest = 0
     /// Explicit observation token; noncopyable buffers cannot use Observation's generated accessor.
     private var secretRevision = 0 {
         didSet { validationRevision += 1 }
@@ -65,7 +70,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         isScratch: Bool = false,
     ) {
         let initial = ProfileEditorDraft(profile)
-        sourceProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
+        sourceProfile = profile; openedProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
         publicKey = profile.interface.publicKey; self.publicKeysInUse = publicKeysInUse
         self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
@@ -93,7 +98,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public var profileID: UUID { sourceProfile.id }
 
     /// The kill switch the editor opened with. The app compares it with the saved profile before the editor's own save.
-    public var openedKillSwitch: Bool { sourceProfile.protection.killSwitch }
+    public var openedKillSwitch: Bool { openedProfile.protection.killSwitch }
 
     public var description: String {
         "ProfileEditorModel(<redacted>)"
@@ -105,8 +110,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
-            || sourceProfile.original?.text != initialOriginal
+        return draft.editedValues != initialDraft.editedValues || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
+            || hookRequestPending || sourceProfile.original?.text != initialOriginal
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
@@ -162,6 +167,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         describing describe: ((any Error) -> String)? = nil,
     ) async throws {
         guard !isSaving else { return }
+        dropConnectedNetworkRequest()
         isSaving = true
         saveStage = .saving
         defer { isSaving = false }
@@ -263,7 +269,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     public func removePeer(id: UUID) {
-        draft.peers.removeAll { $0.id == id }; presharedKeys[id] = nil
+        draft.peers.removeAll { $0.id == id }
+        if presharedKeys.removeValue(forKey: id) != nil { secretRevision += 1 }
         keyErrors = keyErrors.filter { $0 != .presharedKey(id) }; keyResetRevision += 1
     }
 
@@ -322,6 +329,30 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 }
 
+// MARK: - Connected network
+
+package extension ProfileEditorModel {
+    /// Reads the connected network for the on-demand list as it is shown now. Nil when the answer comes too late to be added:
+    /// the Wi-Fi rule changed, a save started, the editor closed or a newer request was made. A network added to the other
+    /// kind of list would mean the opposite of what was asked.
+    func readConnectedNetwork(_ read: () async -> ConnectedNetworkReading) async -> ConnectedNetworkReading? {
+        dropConnectedNetworkRequest()
+        let request = networkRequest, rule = wifiRules
+        let reading = await read()
+        guard request == networkRequest, !isSaving, rule == wifiRules else { return nil }
+        return reading
+    }
+
+    func dropConnectedNetworkRequest() {
+        networkRequest += 1
+    }
+
+    /// The Wi-Fi switch and match of both platforms' forms.
+    private var wifiRules: [String] {
+        ["\(iosOnDemand.wifi) \(iosOnDemand.match)", "\(draft.onDemandForm.wifi) \(draft.onDemandForm.match)"]
+    }
+}
+
 // MARK: - Edit as Text
 
 public extension ProfileEditorModel {
@@ -369,8 +400,9 @@ public extension ProfileEditorModel {
             next.exclusions = profile.exclusions.entries.map(\.text)
             next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
+            let known = Dictionary(draft.peers.map { (Self.entered($0.publicKey), $0) }) { first, _ in first }
             next.peers = try profile.peers.map { peer in
-                let existing = draft.peers.first { Self.entered($0.publicKey) == peer.publicKey.base64 }
+                let existing = known[peer.publicKey.base64]
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
                 item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64

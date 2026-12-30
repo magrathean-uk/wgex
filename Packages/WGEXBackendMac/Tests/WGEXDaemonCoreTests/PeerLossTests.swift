@@ -20,12 +20,10 @@ private struct PeerLossTests {
         return (harness, epoch, peer)
     }
 
-    /// Waits (by yielding) until the controller's protection satisfies `condition`; the due-time check runs in its own task.
-    private func settle(_ harness: ControllerHarness, until condition: (TunnelStatus) -> Bool) async throws {
-        for _ in 0 ..< 2000 {
-            if await condition(harness.controller.status), await harness.controller.operation == nil { return }
-            try await Task.sleep(for: .milliseconds(2))
-        }
+    /// The due-time check, once it sleeps on the clock: advancing before that would move its due time.
+    private func armedCheck(_ harness: ControllerHarness) async throws -> Task<Void, Never> {
+        try await waitForCondition { harness.clock.pendingSleeps.contains(TunnelController.peerLossGrace) }
+        return try #require(await harness.controller.rotation.peerLossTask)
     }
 
     /// The first no-response window only starts the probe (a forced handshake); the peer is declared lost one grace later
@@ -38,11 +36,11 @@ private struct PeerLossTests {
         harness.clock.advance(.seconds(15))
         await harness.controller.consume(.txWithoutRx(since: failedAt), generation: epoch)
         #expect(harness.trace.calls.contains("engine.handshake"))
-        while harness.clock.pendingSleeps.isEmpty { await Task.yield() } // the due-time check is armed
+        let check = try await armedCheck(harness)
         harness.clock.advance(.milliseconds(6900)); try await harness.controller.tick()
         #expect(await harness.controller.status.protection == .protected)
         harness.clock.advance(.milliseconds(100)) // no tick: the check is scheduled at its due time
-        try await settle(harness) { $0.protection != .protected }
+        await check.value
         let down = await harness.controller.status
         #expect(down.phase == .reasserting(epoch, reason: .endpointRotation))
         #expect(down.protection == (killSwitch ? .blocked : .unprotected))
@@ -67,10 +65,12 @@ private struct PeerLossTests {
         let since = harness.clock.wallNow
         harness.clock.advance(.seconds(15))
         await harness.controller.consume(.txWithoutRx(since: since), generation: epoch)
+        let check = try await armedCheck(harness)
         harness.clock.advance(.milliseconds(5400)) // the retransmission went out; the answer comes back
         await harness.controller.consume(.handshakeCompleted(peer: peer, at: harness.clock.wallNow), generation: epoch)
+        #expect(check.isCancelled, "the answer calls the check off")
         harness.clock.advance(.seconds(10)); try await harness.controller.tick()
-        try await Task.sleep(for: .milliseconds(50)) // a stray due-time check would have run by now
+        await check.value
         let status = await harness.controller.status
         #expect(status.phase == .active(epoch)); #expect(status.protection == .protected)
     }

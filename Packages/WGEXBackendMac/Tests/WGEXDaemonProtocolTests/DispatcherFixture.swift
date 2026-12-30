@@ -8,12 +8,17 @@ package actor DispatcherService: DaemonService {
     package let otherProfile = UUID()
     package var calls: [Request] = []
     package var contexts: [DaemonRequestContext] = []
-    package var receivedSecrets = false
     package var active: UUID?
     package var waitForMutation = false
     private var waitedKind = RequestKind.startIntent
     package var waiting: CheckedContinuation<Void, Never>?
     package var reporterLosses = 0
+    package var qualifications = 0
+
+    package func qualifyStatus(_ status: TunnelStatus, profileID _: UUID?) -> QualifiedDaemonStatus {
+        qualifications += 1
+        return QualifiedDaemonStatus(status: status, reasons: [])
+    }
 
     package func wifiReporterLost() {
         reporterLosses += 1
@@ -48,7 +53,9 @@ package actor DispatcherService: DaemonService {
         waitedKind = kind
     }
 
+    /// Also ends the waiting for good, so a release that comes before the request does not leave it parked.
     package func release() {
+        waitForMutation = false
         waiting?.resume(); waiting = nil
     }
 
@@ -63,9 +70,6 @@ package actor DispatcherService: DaemonService {
     package func handle(_ request: Request, context: DaemonRequestContext, secrets: consuming SecretBundle?) async -> Reply {
         calls.append(request)
         contexts.append(context)
-        if let secrets {
-            receivedSecrets = secrets.wireByteCount >= 37
-        }
         if waitForMutation, request.kind == waitedKind {
             await withCheckedContinuation { waiting = $0 }
         }
@@ -128,5 +132,23 @@ package extension Reply {
     var isMeasuredIdle: Bool {
         guard case let .status(status) = self else { return false }
         return status.phase == .idle && status.protection == .unprotected && status.sequence > 0 && status.measuredAt != nil
+    }
+}
+
+/// Yields until `condition` holds. Throws once the test is cancelled, or after ten seconds, so that a state that never
+/// arrives fails its test instead of spinning past the time limit.
+package func pollUntil(_ expected: String, within limit: Duration = .seconds(10), _ condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + limit
+    while await !condition() {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw PollTimedOut(expected: expected) }
+        await Task.yield()
+    }
+}
+
+package struct PollTimedOut: Error, CustomStringConvertible {
+    package let expected: String
+    package var description: String {
+        "Gave up waiting until \(expected)"
     }
 }

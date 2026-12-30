@@ -32,7 +32,8 @@
         }
 
         @Test(arguments: [true, false]) func `deactivate during an edit restart does not rearm on demand`(menu: Bool) async throws {
-            let rig = MacActiveEditRig()
+            let clock = FakeClock()
+            let rig = MacActiveEditRig(clock: clock)
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let original = try await rig.saved(armed: true)
             try await rig.backend.install(original)
@@ -41,13 +42,20 @@
                 .init(phase: .active(Generation(rawValue: 5)), protection: .protected),
             ])
             let restart = Task { await rig.app.shell.restartRunningTunnel(original, rearming: true) }
-            for _ in 0 ..< 10000 where !rig.backend.calls.contains(.start(original.id, transport: nil)) {
-                await Task.yield()
+            // The restart is held in its scripted delay until the clock moves.
+            for _ in 0 ..< 5000 where clock.sleeperCount == 0 {
+                try? await Task.sleep(for: .milliseconds(1))
             }
-            try #require(rig.backend.calls.contains(.start(original.id, transport: nil)))
+            guard clock.sleeperCount == 1 else {
+                restart.cancel()
+                await restart.value
+                Issue.record("the restart never reached its delay")
+                return
+            }
             // Keep the stale armed report while the daemon is processing the restart.
             if menu { await rig.app.shell.toggleMenuTunnel(original.id) }
             else { await rig.app.shell.toggleConnection() }
+            clock.advance(by: .milliseconds(400))
             await restart.value
             #expect(rig.startups.arms.isEmpty)
             #expect(rig.backend.calls.contains(.stop(original.id)))
@@ -80,8 +88,14 @@
             let stored = try await rig.app.profileStore.load(original.id)
             #expect(stored.secrets != original.secrets)
             #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
+            #expect(rig.startups.saved.map(\.0) == (armed ? [] : [original.id]))
             #expect(rig.startups.saved.map(\.1) == (armed ? [] : [.boot]))
             #expect(!rig.backend.calls.contains(.start(original.id, transport: nil)))
+            if armed {
+                // The service has to hold the replacement before it arms it.
+                #expect(rig.startups.arms.first?.1.contains(.install(original.id)) == true)
+                #expect(rig.backend.installedProfiles == [stored])
+            }
         }
 
         @Test(arguments: [true, false])
@@ -104,7 +118,12 @@
             #expect(stored.secrets != original.secrets)
             #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
             #expect(rig.startups.saved.map(\.0) == (armed ? [] : [original.id]))
+            #expect(rig.startups.saved.map(\.1) == (armed ? [] : [.boot]))
             #expect(!rig.backend.calls.contains(where: MacActiveEditRig.tunnelCalls))
+            if armed {
+                #expect(rig.startups.arms.first?.1.contains(.install(original.id)) == true)
+                #expect(rig.backend.installedProfiles.first { $0.id == original.id } == stored)
+            }
         }
 
         // MARK: Retirement after the commit
@@ -116,6 +135,8 @@
             let editor = try await rig.editor(original)
             let peer = try #require(editor.draft.peers.first { $0.presharedReference != nil })
             editor.removePresharedKey(peerID: peer.id)
+            rig.app.editor = editor
+            try #require(rig.app.editor === editor)
             rig.secrets.refusesDeletion.withLock { $0 = true }
             try await editor.save(using: rig.app.saveEditor)
             let stored = try await rig.app.profileStore.load(original.id)

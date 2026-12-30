@@ -6,6 +6,7 @@ import WGEXCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
+import WGEXDiagnostics
 import WGEXEngineInterface
 import WGEXTesting
 
@@ -186,5 +187,60 @@ private struct EngineLogRedactionTests {
         #expect(lines.first?.message == "Interface state was Down, requested Up")
         try keys.assertClean(lines, extra: [])
         #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: []).allSatisfy { $0.category != "engine" })
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct DiagnosticsReplySizeTests {
+    @Test(arguments: [[300], [100, 100, 100], [4]])
+    func `the archive and its full log fit one daemon reply`(sectionKilobytes: [Int]) async throws {
+        let id = UUID()
+        let kinds: [DiagnosticsSection.Kind] = [.pf, .routes, .dns]
+        let adapter = DaemonDiagnosticsAdapter(sections: {
+            sectionKilobytes.enumerated().map { index, size in
+                DiagnosticsSection(kind: kinds[index], text: String(repeating: "a row\n ", count: size * 1024 / 7))
+            }
+        })
+        for index in 0 ..< 512 {
+            adapter.recordEngine(String(repeating: "a row ", count: 80), date: Date(timeIntervalSince1970: Double(index)), profileID: id)
+        }
+        let bundle = try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: [id]), visibleProfileIDs: [id])
+        #expect(try WireCodec.encode(Reply.diagnostics(bundle)).count <= DaemonDispatcher.maximumPayloadSize)
+        let text = String(decoding: bundle.archive, as: UTF8.self)
+        #expect(text.contains(#""partial":true"#))
+        #expect(text.contains("unavailable (too-large)") == (sectionKilobytes != [4]))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct LogReplyOrderTests {
+    @Test
+    func `a late line with an earlier date does not displace a newer one from a bounded reply`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        let first = UUID(), second = UUID()
+        adapter.recordEngine("three", date: Date(timeIntervalSince1970: 3), profileID: first)
+        adapter.recordEngine("one", date: Date(timeIntervalSince1970: 1), profileID: first)
+        adapter.recordEngine("two", date: Date(timeIntervalSince1970: 2), profileID: second)
+        let lines = try await adapter.logs(since: nil, limit: 1, visibleProfileIDs: [first, second])
+        #expect(lines.map(\.message) == ["three"])
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct RetiredLogRingTests {
+    @Test
+    func `a removed profile's lines go, late ones too, until it is registered again, and the count stays`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        let profile = try ControllerHarness.makeProfile(), other = UUID()
+        let visible: Set<UUID> = [profile.id, other]
+        adapter.recordEngine("removed", date: Date(timeIntervalSince1970: 1), profileID: profile.id)
+        adapter.recordEngine("kept", date: Date(timeIntervalSince1970: 2), profileID: other)
+        adapter.retire(profile.id)
+        adapter.recordEngine("late", date: Date(timeIntervalSince1970: 3), profileID: profile.id)
+        #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: visible).map(\.message) == ["kept"])
+        #expect(adapter.logLinesTaken == 2)
+        adapter.register(profile)
+        adapter.recordEngine("again", date: Date(timeIntervalSince1970: 4), profileID: profile.id)
+        #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: visible).map(\.message) == ["kept", "again"])
     }
 }

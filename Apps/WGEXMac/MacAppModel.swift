@@ -68,7 +68,7 @@
             set { if newValue == nil { exportAllOutcome = nil } }
         }
 
-        @ObservationIgnored private let persistence: MacPersistence
+        @ObservationIgnored internal let persistence: MacPersistence
         /// Sparkle updates (ADR-020); inert in Debug and Lab builds and without a configured feed.
         @ObservationIgnored internal let updates = MacUpdateController()
         #if DEBUG || WGEX_LAB_BUILD
@@ -88,6 +88,10 @@
         // swiftformat:disable:next redundantInternal
         @ObservationIgnored internal let repository: MacProfileRepository
         @ObservationIgnored private var loadTask: Task<Void, Never>?
+        /// The launch has not finished its first read of the saved tunnels. A review opened by then is compared with a list that is
+        /// not known yet, so nothing can be added until it is. It stays false where nothing was launched or started (tests).
+        public private(set) var awaitsSavedTunnels = false
+        @ObservationIgnored private var savedTunnelsRead = false
         @ObservationIgnored private var observation: Task<Void, Never>?
         /// The launch read of the daemon's uninstall record; tests await it.
         @ObservationIgnored internal private(set) var uninstallCheck: Task<Void, Never>?
@@ -136,6 +140,7 @@
             MacDaemonBridge.configure(daemon, shell: shell)
             uiWork = MacUIWork(shell: shell)
             installShellHooks()
+            takeUpRestoredPreferences()
             // After an uninstall nothing may write preferences or profiles back on the way out.
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving(); self?.updates.discardForUninstall() }
         }
@@ -145,6 +150,8 @@
         /// preferences are known. A login launch also keeps setup from opening. Returns whether it is a login launch.
         @discardableResult
         public func willFinishLaunching(event: NSAppleEventDescriptor?) -> Bool {
+            // A file that launches WGEX arrives after this and before `start()`.
+            awaitsSavedTunnels = !savedTunnelsRead
             apply(.launch(MacLoginLaunch.signals(event)))
             return launchedAtLogin
         }
@@ -194,6 +201,10 @@
                 pendingWindowOpens += 1
             }
             applyLaunchDock(hidesDock: decision.hidesDock)
+            // A reopen has its window, the one queued above or one already showing, so setup asks for no other.
+            if case .reopen = request {
+                setupWindowRequested = true
+            }
             requestSetupWindowIfNeeded()
         }
 
@@ -220,6 +231,7 @@
                 beginObserving()
                 return
             }
+            awaitsSavedTunnels = !savedTunnelsRead
             let task = Task { await self.loadPreferencesAndProfiles() }
             loadTask = task
             await task.value
@@ -250,6 +262,9 @@
                 await loadFixture(name: "Example · Mac")
             }
             guard !Task.isCancelled else { return }
+            // Also after a failed read, which is reported above: importing stays possible.
+            savedTunnelsRead = true
+            awaitsSavedTunnels = false
             uninstallCheck = Task { await self.offerToFinishUninstall() }
         }
 
@@ -322,7 +337,7 @@
             #if DEBUG || WGEX_LAB_BUILD
                 guard shell.simulated else { shell.reportError(ServiceError.unsupported); return }
                 do {
-                    guard let url = Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf") else {
+                    guard let url = Self.exampleFixtureURL else {
                         throw MacWorkflowError.fixtureUnavailable
                     }
                     var bytes = try Array(Data(contentsOf: url))
@@ -444,4 +459,12 @@
         }
     }
 
+    #if DEBUG || WGEX_LAB_BUILD
+        public extension MacAppModel {
+            /// The harness's example configuration; nil when the bundle holds none, as in the project's own targets.
+            static var exampleFixtureURL: URL? {
+                Bundle.main.url(forResource: "ipv6-dual-stack", withExtension: "conf")
+            }
+        }
+    #endif
 #endif

@@ -65,7 +65,8 @@
                 }, mainLoop: { try? trace.record("loop") })
             }
             await gate.wait()
-            await runtime.terminate(refreshUnderlay: {}, waiting: {})
+            // In a task of its own, as at SIGTERM: it retries until shutdown succeeds, which a cancelled test never lets happen.
+            await Task { await runtime.terminate(refreshUnderlay: {}, waiting: {}) }.value
             events.continuation.yield(()); events.continuation.finish()
             await gate.release(); await serving.value
             #expect(trace.calls == ["shutdown"])

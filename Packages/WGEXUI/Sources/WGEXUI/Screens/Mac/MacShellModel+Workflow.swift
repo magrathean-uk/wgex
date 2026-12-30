@@ -56,11 +56,14 @@
         }
 
         /// A Settings control edits a proposal rather than the daemon-backed preference cache.
-        func globalSetting<Value>(_ key: WritableKeyPath<MacGlobalSettings, Value>) -> Binding<Value> {
+        func globalSetting<Value: Sendable>(_ key: any WritableKeyPath<MacGlobalSettings, Value> & Sendable) -> Binding<Value> {
             Binding(get: { self.preferences.global[keyPath: key] }, set: { value in
-                var proposal = self.preferences.global
-                proposal[keyPath: key] = value
-                Task { await self.setGlobalSettings(proposal) }
+                Task {
+                    // Built when the task starts: a report received meanwhile may have changed another field.
+                    var proposal = self.preferences.global
+                    proposal[keyPath: key] = value
+                    await self.setGlobalSettings(proposal)
+                }
             })
         }
 
@@ -83,6 +86,16 @@
         /// Commits an exclusive off/login/boot choice before updating the profile cache.
         func saveStartup(_ option: MacStartupOption) async {
             guard let profile = selectedProfile else { operationMessage = MacStrings.addAProfileBeforeChoosingA; return }
+            await saveStartup(option, of: profile)
+        }
+
+        /// The same for a choice made on one tunnel's page: dropped when that tunnel is no longer the selected one, or is gone.
+        func saveStartup(_ option: MacStartupOption, for id: UUID) async {
+            guard let profile = selectedProfile, profile.id == id else { return }
+            await saveStartup(option, of: profile)
+        }
+
+        private func saveStartup(_ option: MacStartupOption, of profile: TunnelProfile) async {
             guard option != MacStartupOption(options: profile.macOptions) else { return }
             // DEC-088: a tunnel without an address or a server has nothing to start at login or boot.
             guard option == .off || canActivate(profile) else { operationMessage = MacStrings.incompleteTunnelOptions; return }
@@ -99,6 +112,12 @@
         /// about the background service stays in the window), and when secure install verifies from Background Service.
         func completeOnboarding() async {
             preferences.onboardingComplete = true
+            await savePreferencesNow()
+        }
+
+        /// Writes without waiting for the debounce, through the app's one writer where there is one, so that the change is
+        /// written once. A shell without that writer saves directly.
+        internal func savePreferencesNow() async {
             if let flushPreferences {
                 await flushPreferences()
             } else {
@@ -293,6 +312,7 @@
             if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
                 profiles[index].macOptions = MacStartupOption.off.profileOptions
             }
+            startupTurnedOff.insert(profile.id)
             operationMessage = MacStrings.startBeforeLoginTurnedOff(profile.name)
         }
 

@@ -48,7 +48,8 @@ reference such as &copy; in a link destination (write the character, or
 percent-encode it); a reference definition that continues a paragraph (put a
 blank line before it); a reference definition whose label spans lines (write
 the label on one line); a line that starts like a definition ([label]:) but
-does not parse as one, including a title over several lines (write
+does not parse as one, including a title over several lines and a destination in
+another block, such as a new blockquote or list item (write
 [label]: target "title" with the title on one line); quotes or punctuation
 inside the backticks around a cited path (move them outside, or cite the path
 alone); and a file-like path (a final segment with an extension, or a
@@ -70,7 +71,7 @@ TOP_LEVEL = {p.name for p in ROOT.iterdir() if not p.name.startswith(".")}
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 QUOTE = re.compile(r"^ {0,3}> ?")
-LIST_MARKER = re.compile(r"^( {0,3})([-*+]|(\d{1,9})[.)])( +|$)")
+LIST_MARKER = re.compile(r"^( {0,3})([-*+]|([0-9]{1,9})[.)])( +|$)")
 THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 ATX = re.compile(r"^ {0,3}#{1,6}([ \t]|$)")
 PUNCT = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
@@ -135,10 +136,12 @@ def open_containers(rest, para):
 
 
 def normalise_blocks(text):
-    """Return (lines, cont): one line per input line with blockquote markers
+    """Return (lines, cont, starts): one line per input line with blockquote markers
     and list-item indentation stripped and fenced and indented code emptied,
     so every form is scanned the same way in any container and line numbers
-    survive; cont[i] is true when line i continues a paragraph.
+    survive; cont[i] is true when line i continues a paragraph, starts[i]
+    when it opens a new container or is a heading or thematic break, so that
+    nothing before it can continue on it.
 
     A light CommonMark block pass: a line continues each open container it
     matches (">" for a quote, the content indent for a list item), may open
@@ -147,6 +150,7 @@ def normalise_blocks(text):
     container closes; indented code cannot interrupt a paragraph."""
     out = []
     cont = []
+    starts = []
     stack = []
     fence = None
     code_stack = None
@@ -174,22 +178,24 @@ def normalise_blocks(text):
                     fence = None
                 out.append("")
                 cont.append(False)
+                starts.append(False)
                 continue
             fence = None
         new, rest = open_containers(rest, para and matched == len(stack))
+        single = bool(THEMATIC.match(rest) or ATX.match(rest))
         lazy = (
             not new
             and matched < len(stack)
             and para
             and not is_blank(rest)
             and not FENCE_OPEN.match(rest)
-            and not THEMATIC.match(rest)
-            and not ATX.match(rest)
+            and not single
         )
         if not lazy:
             del stack[matched:]
         stack.extend(new)
         cont.append(para and not new)
+        starts.append(bool(new) or single)
         if is_blank(rest):
             para = False
             out.append("")
@@ -208,9 +214,9 @@ def normalise_blocks(text):
             para = False
             out.append("")
             continue
-        para = not (THEMATIC.match(rest) or ATX.match(rest))
+        para = not single
         out.append(rest)
-    return out, cont
+    return out, cont, starts
 
 
 def scan_inline(line):
@@ -387,7 +393,9 @@ def target_problem(raw, doc):
 
 def parse_inline(text, start):
     """Parse an inline destination and title after the "](" at start, on a
-    view with escapes masked. Return (dest_start, dest_end) or None."""
+    view with escapes masked. Return (dest_start, dest_end, close) or None,
+    where close is the index of the closing ")"; a title lies between
+    dest_end and close."""
     i = start + 2
     n = len(text)
 
@@ -434,7 +442,7 @@ def parse_inline(text, start):
         if after is None:
             return None
     if after < n and text[after] == ")":
-        return span
+        return (*span, after)
     return None
 
 
@@ -458,7 +466,7 @@ def normalise(label):
 
 
 def check_file(path, errors):
-    lines, cont = normalise_blocks(path.read_text(encoding="utf-8"))
+    lines, cont, starts = normalise_blocks(path.read_text(encoding="utf-8"))
     code_lines, struct_lines = [], []
     for number, line in enumerate(lines, 1):
         code, struct, spans, unpaired = scan_inline(line)
@@ -483,9 +491,12 @@ def check_file(path, errors):
         if label.startswith("^") or is_blank(label):
             continue
         first = line_of(code, match.start())
+        in_paragraph = cont[first - 1] and first - 1 not in def_lines
+        if not in_paragraph and any(starts[first : line_of(code, match.start(2))]):
+            continue  # the destination is in another block; DEF_LIKE reports the line
         last = line_of(code, match.end())
         code = blank(code, match.start(), match.end())
-        if cont[first - 1] and first - 1 not in def_lines:
+        if in_paragraph:
             errors.append(
                 f"{path}:{first}: unsupported style: reference definition continues a "
                 "paragraph; put a blank line before it"
@@ -511,6 +522,8 @@ def check_file(path, errors):
         )
 
     for match in re.finditer(r"\]\(", struct):
+        if struct[match.start()] != "]":
+            continue  # inside the title of an earlier link
         if opening_bracket(struct, match.start()) < 0:
             continue
         number = line_of(struct, match.start())
@@ -518,6 +531,8 @@ def check_file(path, errors):
         if span is None:
             errors.append(f"{path}:{number}: malformed inline link or image")
             continue
+        # A title is plain text: brackets in it are neither links nor references.
+        struct = blank(struct, span[1], span[2])
         problem = target_problem(orig[span[0] : span[1]], path)
         if problem:
             errors.append(f"{path}:{number}: {problem}")

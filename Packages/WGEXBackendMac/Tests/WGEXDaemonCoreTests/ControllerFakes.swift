@@ -258,11 +258,11 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
 
     package func create(configuration: EngineConfiguration, generation: Generation) async throws -> CreatedDaemonEngine {
         try trace.record("engine.create")
-        let created = HostEngine(trace: trace, interfaceName: interfaceName)
+        let created = injectedEngine ?? HostEngine(trace: trace, interfaceName: interfaceName)
         let identity = TunnelIdentity.held(interfaceName, index: 100, generation: generation)
-        engine = created; configurations.append(configuration); identities[generation] = identity
+        engine = created as? HostEngine; configurations.append(configuration); identities[generation] = identity
         try await suspension?.adapterCall(.createEngine, generation: generation)
-        return CreatedDaemonEngine(engine: injectedEngine ?? created, identity: identity)
+        return CreatedDaemonEngine(engine: created, identity: identity)
     }
 
     package func canaryRoute(underlay: UnderlaySnapshot) throws -> OwnedCanaryRoute? {
@@ -271,6 +271,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     package func install(_ routes: [RouteSpec], generation: Generation) async throws(DaemonFailure) {
+        do { try trace.checkFault("routes.refused") } catch { throw .portSystem(code: 5) }
         var current = routeItems[generation] ?? []
         for route in routes where !current.contains(route) {
             current.append(route)
@@ -338,12 +339,8 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     private func suspendPolicy(_ policy: PacketFilterPolicy) async throws(DaemonFailure) {
-        if case .error = policy {
-            do { try await suspension?.adapterCall(.reconcileBlocking, generation: .initial) } catch { throw .portSystem(code: 5) }
-        }
-        if case .connected = policy {
-            do { try await suspension?.adapterCall(.connected, generation: .initial) } catch { throw .portSystem(code: 5) }
-        }
+        guard let step = policy.suspendableStep else { return }
+        do { try await suspension?.adapterCall(step, generation: .initial) } catch { throw .portSystem(code: 5) }
     }
 
     package func current() async -> PacketFilterPolicy {
@@ -408,7 +405,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         dns.physical(host)
         try call("resolver.resolve")
         do { try await suspension?.adapterCall(.resolve, generation: .initial) } catch { throw .portSystem(code: 5) }
-        return answers
+        return dns.networkAnswer(host) ?? answers
     }
 
     package func configure(_ identity: TunnelIdentity, addresses: [IPAddressRange], mtu: UInt16, generation: Generation) async throws {
@@ -555,7 +552,7 @@ package actor StepGate: DaemonStepObserving {
     private let failing: Bool
     private var enabled: Bool
     private var triggered = false
-    private let parking = Parking()
+    package nonisolated let parking = Parking()
     private let notifications: AsyncStream<Void>
     private let sink: AsyncStream<Void>.Continuation
     package init(point: DaemonStep? = nil, failing: Bool = false, enabled: Bool = true) {

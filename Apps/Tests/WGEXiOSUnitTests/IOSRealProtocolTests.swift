@@ -34,6 +34,19 @@ private struct IOSRealProtocolTests {
         #expect(proto.excludeDeviceCommunication == (pattern & 16 != 0))
     }
 
+    /// The cellular interface type exists only on iOS, so the package's Mac test cannot see it either.
+    @Test
+    func `a cellular-only rule reaches the system as a cellular connect and a disconnect elsewhere`() {
+        var profile = TunnelProfile(name: "Home")
+        profile.onDemand = .iosInterfaces(.cellularOnly)
+        let made = NetworkExtensionManagerSystem.makeRules(ProtocolConfigurationBuilder.build(
+            profile, platform: .iOS, identifiers: BuildIdentifiers(base: "test.wgex", team: "TEST"),
+        ).onDemandRules)
+        #expect(made.map(\.action) == [.connect, .disconnect])
+        #expect(made.map(\.interfaceTypeMatch) == [.cellular, .any])
+        #expect(made.allSatisfy { $0.ssidMatch == nil })
+    }
+
     @Test(arguments: [(false, false), (true, false), (false, true)])
     func `the kill switch and lockdown force all traffic in the system's protocol`(killSwitch: Bool, lockdown: Bool) throws {
         let proto = try proto(ProtectionPolicy(ipv6Policy: .tunnel, killSwitch: killSwitch, alwaysOnLockdown: lockdown))

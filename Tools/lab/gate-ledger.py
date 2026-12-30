@@ -5,14 +5,16 @@
     gate-ledger.py begin  --ledger F --candidate SHA --class lab|signed-test|release --guest-os 26|27
     gate-ledger.py step   --ledger F --name N -- COMMAND...   run COMMAND, keep its exit (even non-zero) and log
     gate-ledger.py omit   --ledger F --name N --reason TEXT   a step skipped (offline, unavailable); never silent
-    gate-ledger.py binaries --ledger F --label initial|final PATH...   SHA-256 of every file under PATH
+    gate-ledger.py binaries --ledger F --label initial|final PATH...   SHA-256 of every file under PATH;
+                                a name is recorded once per label, so two files of one name are refused
     gate-ledger.py tests  --ledger F --name N --log FILE      executed hosted tests (names and counts) from a test log
     gate-ledger.py verify --ledger F [--qualification --initial F0] [--require-tests N ...]
 
 The three evidence classes stay apart: `lab` (a Lab build in the guest), `signed-test` (a signed test build) and `release`
 (Release products, which must carry no Lab code); a ledger has one class and verify refuses a mix. A candidate is a full
 commit SHA that a remote branch contains (a stranger can fetch it); HEAD must equal it and tracked files must be clean at
-every step. Reports older than the ledger's begin are stale. A log that only built tests executed none. Private artefacts
+every step. Reports older than the ledger's begin are stale. A log that only built tests executed none. A suite recorded
+more than once verifies only if every record of it passed: after a failure, begin a new ledger. Private artefacts
 never enter the ledger: it holds names, exits, counts, versions and digests (12 hex).
 Exit: 0 recorded/verified, 1 refused or verification failed, 2 usage.
 """
@@ -41,13 +43,13 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def run_text(argv, cwd=ROOT):
-    """stdout of a read-only query; empty on any failure."""
+def run_text(argv, cwd=ROOT, failed=""):
+    """Output of a read-only query; `failed` when it cannot start, times out or exits non-zero."""
     try:
         done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return (done.stdout + done.stderr).strip() if done.returncode == 0 else ""
+        return failed
+    return (done.stdout + done.stderr).strip() if done.returncode == 0 else failed
 
 
 def candidate_problems(sha, cwd=ROOT):
@@ -57,7 +59,10 @@ def candidate_problems(sha, cwd=ROOT):
     problems = []
     if run_text(["git", "rev-parse", "HEAD"], cwd) != sha:
         problems.append("HEAD is not the candidate; check out the candidate commit")
-    if run_text(["git", "status", "--porcelain", "--untracked-files=no"], cwd) != "":
+    status = run_text(["git", "status", "--porcelain", "--untracked-files=no"], cwd, failed=None)  # empty output means clean
+    if status is None:
+        problems.append("git status failed; whether tracked files match the candidate is unknown")
+    elif status:
         problems.append("tracked files differ from the candidate commit")
     if not run_text(["git", "branch", "--remotes", "--contains", sha], cwd):
         problems.append("no remote branch contains the candidate; it is not public")
@@ -115,8 +120,9 @@ def guard(ledger):
 
 def step(args):
     ledger = load(args.ledger)
-    if guard(ledger):
-        return refuse(guard(ledger))
+    problems = guard(ledger)
+    if problems:
+        return refuse(problems)
     if any(item["name"] == args.name for item in ledger["steps"] + ledger["omissions"]):
         return refuse(["step name %s is already recorded" % args.name])
     log_dir = Path(str(args.ledger) + ".logs")
@@ -141,22 +147,33 @@ def omit(args):
 
 
 def tree_digests(paths):
-    found = {}
+    """({name: digest}, [names that more than one file has]); a name is relative to the parent of its own PATH."""
+    found, repeated = {}, set()
     for path in map(Path, paths):
         files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file() and not p.is_symlink())
         for item in files:
-            found[str(item.relative_to(path.parent))] = hashlib.sha256(item.read_bytes()).hexdigest()[:DIGEST]
-    return found
+            name = str(item.relative_to(path.parent))
+            if name in found:
+                repeated.add(name)
+            found[name] = hashlib.sha256(item.read_bytes()).hexdigest()[:DIGEST]
+    return found, sorted(repeated)
 
 
 def binaries(args):
     ledger = load(args.ledger)
-    if guard(ledger):
-        return refuse(guard(ledger))
-    found = tree_digests(args.paths)
+    problems = guard(ledger)
+    if problems:
+        return refuse(problems)
+    found, repeated = tree_digests(args.paths)
     if not found:
         return refuse(["no files under the given paths"])
-    ledger["binaries"].setdefault(args.label, {}).update(found)
+    if repeated:
+        return refuse(["more than one given file is named %s; give the folders that hold them instead" % ", ".join(repeated)])
+    recorded = ledger["binaries"].setdefault(args.label, {})
+    overlap = sorted(found.keys() & recorded.keys())
+    if overlap:
+        return refuse(["already recorded as %s: %s" % (args.label, ", ".join(overlap))])
+    recorded.update(found)
     save(args.ledger, ledger)
     print("ledger: %d digest(s) recorded as %s" % (len(found), args.label))
     return 0
@@ -206,7 +223,7 @@ def verify_problems(ledger, qualification=False, initial=None, required=()):
                                                                               if initial_digests.get(k) != final_digests.get(k))))
     for name in required:
         match = [item for item in ledger["tests"] if item["name"] == name]
-        if not match or match[0]["executed"] < 1 or match[0]["failed"]:
+        if not match or any(item["executed"] < 1 or item["failed"] for item in match):
             problems.append("hosted tests %s: not executed or failing" % name)
     if qualification:
         if ledger["omissions"]:
@@ -268,8 +285,8 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     if args.command_name == "step":
-        args.command = [item for item in args.command if item != "--"] if args.command[:1] == ["--"] else args.command
-        if not args.command:
+        args.command = args.command[1:] if args.command[:1] == ["--"] else args.command  # later ones belong to the command
+        if args.command[:1] in ([], ["--"]):
             parser().error("step needs a command after --")
     return dict(begin=begin, step=step, omit=omit, binaries=binaries, tests=tests, verify=verify)[args.command_name](args)
 

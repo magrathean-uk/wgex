@@ -34,14 +34,29 @@ package struct JournalCheckpoint: Codable {
     }
 }
 
+/// The one field every version of the document has, read before the others are decoded.
+package struct JournalVersion: Decodable {
+    package let schemaVersion: Int
+}
+
 /// Length, JSON delta, SHA-256. A complete checksum is the transaction commit marker.
 package enum JournalRecord {
+    /// What says whether this build may read the rest: a newer version can bring fields and entries it does not know.
     private struct Header: Decodable {
         let sequence: UInt64
+        let durable: Bool?
+        let set: RaisedVersion?
+    }
+
+    /// The version among the fields a record sets; nil when it leaves the version as it is.
+    private struct RaisedVersion: Decodable {
+        let schemaVersion: Int?
+    }
+
+    private struct Changes: Decodable {
         let entries: [DaemonJournalEntry]?
         let replaceEntries: Bool?
         let removed: [String]?
-        let durable: Bool?
     }
 
     package static func encode(
@@ -103,7 +118,9 @@ package enum JournalRecord {
             lastSequence = header.sequence
             if header.sequence > state.sequence {
                 guard state.sequence < UInt64.max, header.sequence == state.sequence + 1 else { throw DaemonFailure.stateInvalidDocument }
-                state.document = try apply(body, header: header, to: state.document)
+                // A newer build can raise the version in the log, after a checkpoint this build can read.
+                if let version = header.set?.schemaVersion { try DaemonJournal.requireReadable(version) }
+                state.document = try apply(body, to: state.document)
                 state.sequence = header.sequence
             }
             offset += size + 36
@@ -112,19 +129,20 @@ package enum JournalRecord {
         return state
     }
 
-    private static func apply(_ body: Data, header: Header, to document: DaemonJournalDocument) throws -> DaemonJournalDocument {
+    private static func apply(_ body: Data, to document: DaemonJournalDocument) throws -> DaemonJournalDocument {
+        let changes = try JSONDecoder().decode(Changes.self, from: body)
         var next = document
         guard let record = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { throw DaemonFailure.stateInvalidDocument }
         let changed = record["set"] as? [String: Any] ?? [:]
-        if !changed.isEmpty || !(header.removed ?? []).isEmpty {
+        if !changed.isEmpty || !(changes.removed ?? []).isEmpty {
             var values = try fields(next)
-            for key in header.removed ?? [] {
+            for key in changes.removed ?? [] {
                 values.removeValue(forKey: key)
             }
             values.merge(changed) { _, new in new }
             next = try JSONDecoder().decode(DaemonJournalDocument.self, from: JSONSerialization.data(withJSONObject: values))
         }
-        next.entries = (header.replaceEntries == true ? [] : document.entries) + (header.entries ?? [])
+        next.entries = (changes.replaceEntries == true ? [] : document.entries) + (changes.entries ?? [])
         if let edits = record["resources"] as? [[String: Any]] {
             next.resources = try restoreResources(edits, previous: next.resources)
         }
@@ -183,9 +201,14 @@ extension DaemonJournal {
     /// checkpoint, and the next start undoes it, so Lockdown stays off. The checkpoint is replaced before the log is emptied,
     /// so a crash in between repairs again and never leaves a journal without the block. A newer version, unsafe metadata and
     /// a read error are not damage and still refuse.
-    package static func repairIfDamaged(_ directory: StateDirectory) throws -> Bool {
-        do { _ = try load(directory); return false }
-        catch where isDamage(error) { /* Replaced below. */ }
+    /// A healthy journal is read and replayed once; `repaired` says the files were damaged and have been replaced.
+    package static func loadRepairingDamage(
+        _ directory: StateDirectory,
+    ) throws -> (state: JournalState, migrate: Bool, repaired: Bool) {
+        do {
+            let healthy = try load(directory)
+            return (healthy.state, healthy.migrate, false)
+        } catch where isDamage(error) { /* Replaced below. */ }
         let kept = try? directory.read("journal.json").map { try JSONDecoder().decode(JournalCheckpoint.self, from: $0) }
         var document = kept?.document ?? DaemonJournalDocument()
         document.cleanShutdownAt = nil
@@ -204,7 +227,8 @@ extension DaemonJournal {
             document: document, sequence: kept?.sequence ?? 0,
         )))
         try directory.truncate("journal.log", to: 0, durable: true)
-        return true
+        let replaced = try load(directory)
+        return (replaced.state, replaced.migrate, true)
     }
 
     /// Content that does not decode or fails its checksum, as opposed to files this build must not touch.

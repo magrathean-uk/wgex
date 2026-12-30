@@ -109,3 +109,18 @@ func TestReviewRejectedSecretOffsetsWipe(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedCopyOwnsHookSuggestions(t *testing.T) {
+	c := mustParse(t, minimal(t, "PostUp = resolvectl dns %i 10.77.0.1", ""))
+	defer c.Release()
+	source := c.Profile.Hooks[0].Classification.Proposals
+	copy := c.Profile.ImportedCopy(NewUUID(), MacOptions{})
+	copy.Hooks[0].Classification.Proposals[0].Values[0] = "changed"
+	if source[0].Values[0] != "10.77.0.1" {
+		t.Fatal("values shared")
+	}
+	copy.Hooks[0].Classification.Proposals[0] = Proposal{Kind: ProposalRoute}
+	if source[0].Kind != ProposalDNSServers {
+		t.Fatal("proposals shared")
+	}
+}

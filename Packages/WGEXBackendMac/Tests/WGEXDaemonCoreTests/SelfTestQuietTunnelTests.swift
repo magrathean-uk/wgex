@@ -28,6 +28,22 @@ private struct SelfTestQuietTunnelTests {
     }
 
     @Test
+    func `a quiet IPv6-only tunnel handshakes on a datagram into its own range`() async throws {
+        let probes = FakeSelfTestProbes()
+        let tunnel = FakeSelfTestTunnel { _ in
+            let sent = probes.calls.datagrams.count
+            return SelfTestSample(lastHandshake: sent == 0 ? nil : Self.handshake, rxBytes: sent == 0 ? 0 : 92 + UInt64(sent) * 32)
+        }
+        var plan = try SelfTestPlan(interfaceIndex: 9, dnsServer: nil, routes: [IPAddressRange("2001:db8:1::/64")])
+        plan.ownAddresses = try [IPAddressRange("2001:db8:1::1/128")]
+        let clock = HostClock()
+        let runner = SelfTestRunner(plan: plan, tunnel: tunnel, probes: probes, clock: clock)
+        let result = await driveSelfTestClock(clock) { await runner.run() }
+        #expect(result.passed && result.handshake == .passed && result.fallback == .passed)
+        #expect(probes.calls.datagrams.map(\.address) == ["2001:db8:1::2", "2001:db8:1::2"])
+    }
+
+    @Test
     func `a tunnel that routes all IPv4 as two halves must pass the HEAD like any full tunnel`() async throws {
         let probes = FakeSelfTestProbes()
         let harness = try ControllerHarness(selfTestProbes: probes)

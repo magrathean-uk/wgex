@@ -25,6 +25,15 @@ The `fixture-keys-*` cases prove the other half: `Tools/lint/check-fixture-keys.
 accepts the listed keys under `Tests/Fixtures/` and refuses an unlisted one, in a
 `.conf` and inside a ZIP, without printing it. They build their key at run time.
 
+## Package dependency fixtures
+
+`package-deps/run.sh <repository root> <scratch directory>` runs `Tools/lint/check-package-deps.sh` on
+`package-deps/Packages/` and requires the exact line of every planted fault, and no manifest that failed to evaluate.
+The summary with its rule number proves nothing, because it also ends a run in which no manifest was read. The suite
+then proves itself: a stub `swift` that exits 42 must fail it, and so must a log without any one of those lines, each
+under the name of its own case. A new planted fault needs its line in `PLANTED`. The run needs the Swift version in
+`Toolchain.lock`; with an older one the manifests do not evaluate and the case fails.
+
 ## Prose fixtures
 
 `prose/denylisted.md` holds a listed term, `home-folder.md` a home folder path and

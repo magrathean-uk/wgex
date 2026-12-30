@@ -104,8 +104,8 @@ internal extension AppModel {
         if migration?.resumesOnLaunch == true { onboardingComplete = false }
         protection = preferences.protection
         pendingOnDemandActivation = Set(preferences.onDemandActivation ?? [])
-        let order = preferences.profileOrder
-        profiles.sort { (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max) }
+        let ranks = Dictionary(preferences.profileOrder.enumerated().map { ($1, $0) }) { first, _ in first }
+        profiles.sort { ranks[$0.id, default: Int.max] < ranks[$1.id, default: Int.max] }
     }
 
     /// Moves the app-wide on-demand policy of an earlier `ios-shell.json` onto the profile it was applied to (`target`,

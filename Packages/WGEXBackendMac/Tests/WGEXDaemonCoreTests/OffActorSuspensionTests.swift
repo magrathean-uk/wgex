@@ -5,6 +5,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 
 /// M1-25 F2: the engine create, the interface configure and the post-configure identity read run off the controller
 /// actor. Each is a new suspension point, so each is tested for responsiveness and for the generation fence on resumption.
@@ -45,6 +46,39 @@ private struct OffActorSuspensionTests {
         _ = try await start.value
         await probe.value
         #expect(await harness.controller.status.phase.isActive)
+    }
+
+    @Test(arguments: [BlockingReality.Point.inspect, .removeOwned, .removeAddresses])
+    func `a blocking adapter call in a trial rollback does not stall the controller actor`(
+        _ point: BlockingReality.Point,
+    ) async throws {
+        let block = ThreadBlock()
+        let harness = try ControllerHarness(portsTransform: { ports in
+            DaemonPorts(
+                engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy, resolver: ports.resolver,
+                device: BlockingReality.Device(base: ports.device, block: point == .removeAddresses ? block : nil),
+                verifier: ports.verifier, reality: BlockingReality(base: ports.reality, point: point, block: block),
+                selfTest: UnavailableSelfTestProbes(),
+            )
+        })
+        try await harness.install()
+        _ = try await harness.controller.startCutover(
+            profileID: harness.profile.id, connectionUID: ControllerHarness.uid,
+            confirmWithin: 60, secrets: ControllerHarness.bundle(),
+        )
+        let abort = Task { try await harness.controller.abortCutover(connectionUID: ControllerHarness.uid) }
+        defer { block.open() }
+        try await waitForCondition { block.entered }
+        let answered = Mutex(false)
+        let probe = Task {
+            _ = await harness.controller.status; _ = await harness.controller.currentGeneration
+            answered.withLock { $0 = true }
+        }
+        try await waitForCondition { answered.withLock { $0 } }
+        block.open()
+        try await abort.value
+        await probe.value
+        #expect(harness.journal.snapshot().cutover?.rollbackPending == false)
     }
 
     fileprivate struct Scenario: Sendable, CustomTestStringConvertible {
@@ -92,6 +126,8 @@ private struct OffActorSuspensionTests {
         let first: Watched<Generation>?
         let run: Task<Void, Never>?
         let baseline: (configure: Int, confirm: Int)
+        /// Holds the secure-install check of a user settings change, the one request that leaves nothing else to observe.
+        let settingsCheck: HeldSecureInstall?
 
         init(_ scenario: Scenario) async throws {
             self.scenario = scenario
@@ -102,7 +138,13 @@ private struct OffActorSuspensionTests {
             }
             gate = StepGate(point: step)
             rig = scenario.context == .boot ? try await BootRig.make() : nil
-            harness = try rig?.harness ?? ControllerHarness()
+            settingsCheck = scenario.interference == .settings && scenario.context == .user ? HeldSecureInstall() : nil
+            let secureInstall: any SecureInstallChecking = if let settingsCheck {
+                settingsCheck
+            } else {
+                VerifiedSecureInstall()
+            }
+            harness = try rig?.harness ?? ControllerHarness(secureInstall: secureInstall)
             controller = rig?.controller ?? harness.controller
             if rig == nil {
                 try await harness.install()
@@ -118,6 +160,8 @@ private struct OffActorSuspensionTests {
             let harness = harness
             first = rig == nil ? Watched { try await harness.start() } : nil
             await gate.wait()
+            // Armed once the start is parked, so the start's own checks have gone by.
+            await settingsCheck?.holdNext()
         }
 
         static func deviceCalls(_ harness: ControllerHarness) -> (configure: Int, confirm: Int) {
@@ -127,6 +171,7 @@ private struct OffActorSuspensionTests {
 
         func teardown() {
             run?.cancel()
+            settingsCheck?.latch.open()
             let rig = rig, gate = gate
             Task { await rig?.runtime.stop(); await gate.release() }
         }
@@ -148,13 +193,13 @@ private struct OffActorSuspensionTests {
 
         /// Waits until the interfering request has demonstrably reached the controller, so it always arrives while the run is
         /// parked: most reserve a new generation on entry; a refused boot-time start finishes at once; a user settings change
-        /// only queues behind the start and leaves nothing to observe.
+        /// only queues behind the start, so its secure-install check is held until seen.
         func awaitArrival(of other: Watched<Void>, parked generation: Generation) async throws {
             switch (scenario.interference, scenario.context) {
             case (.settings, .user):
-                for _ in 0 ..< 1000 {
-                    await Task.yield()
-                }
+                let check = try #require(settingsCheck)
+                try await check.latch.waited()
+                check.latch.open()
             case (.start, .boot): _ = try await other.outcome()
             default:
                 let controller = controller
@@ -204,6 +249,10 @@ private struct OffActorSuspensionTests {
         // Bounded waits: a regression that parks either request fails here instead of hanging the run.
         let result = try await other.outcome()
         let first = try await parked.first?.outcome()
+        if scenario.interference == .settings, scenario.context == .user {
+            let latest = await parked.controller.currentGeneration
+            #expect(latest == generation, "only the parked start's generation ran")
+        }
         if scenario.interference == .start, scenario.context == .user {
             #expect(first?.isFailure == true, "the superseded start must not report success")
         }
@@ -221,5 +270,49 @@ private extension Result {
         } else {
             false
         }
+    }
+}
+
+/// Blocks the calling thread in one of the calls a trial rollback makes to the reality or device adapter.
+private struct BlockingReality: DaemonRealityInspecting {
+    enum Point: Sendable { case inspect, removeOwned, removeAddresses }
+
+    struct Device: TunnelDeviceConfiguring {
+        let base: any TunnelDeviceConfiguring
+        let block: ThreadBlock?
+        func configure(_ identity: TunnelIdentity, addresses: [IPAddressRange], mtu: UInt16, generation: Generation) async throws {
+            try await base.configure(identity, addresses: addresses, mtu: mtu, generation: generation)
+        }
+
+        func removeAddresses(_ identity: TunnelIdentity, generation: Generation) async throws {
+            block?.block()
+            try await base.removeAddresses(identity, generation: generation)
+        }
+
+        func identity(afterConfiguring identity: TunnelIdentity) async throws -> TunnelIdentity {
+            try await base.identity(afterConfiguring: identity)
+        }
+
+        func identity(afterConfiguring identity: TunnelIdentity, engine: any EngineControlling?) async throws -> TunnelIdentity {
+            try await base.identity(afterConfiguring: identity, engine: engine)
+        }
+    }
+
+    let base: any DaemonRealityInspecting
+    let point: Point
+    let block: ThreadBlock
+
+    func inspect(_ resources: GenerationResources) async throws -> DaemonRealitySnapshot {
+        if point == .inspect {
+            block.block()
+        }
+        return try await base.inspect(resources)
+    }
+
+    func removeOwned(_ resources: GenerationResources) async throws {
+        if point == .removeOwned {
+            block.block()
+        }
+        try await base.removeOwned(resources)
     }
 }

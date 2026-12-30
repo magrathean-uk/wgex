@@ -82,11 +82,13 @@ package extension TunnelController {
 
     /// Records the state for `profile` and its excluded host names for the policy, routes and status. A tunnel that sets
     /// DNS servers excludes no name here (nothing leaves the tunnel for a name until the tunnel's own DNS has answered);
-    /// one that sets none resolves on the local network, the only resolver it has.
-    func resolveExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
+    /// one that sets none resolves on the local network, the only resolver it has. `candidates` are the server addresses the
+    /// tunnel is about to use, which no name may exclude.
+    func resolveExclusions(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]], generation: Generation) async throws {
+        let endpoints = Self.exclusionEndpoints(profile, candidates: candidates)
         let names = profile.exclusions.hostNames
         if resolvesThroughTunnel(profile) {
-            var state = Self.exclusionState(profile, found: [:], source: .tunnel, endpoints: exclusionEndpoints(profile))
+            var state = Self.exclusionState(profile, found: [:], source: .tunnel, endpoints: endpoints)
             state.tunnelLookupAt = .zero
             exclusionState = state
         } else {
@@ -95,7 +97,7 @@ package extension TunnelController {
             }
             try check(generation)
             exclusionState = Self.exclusionState(
-                profile, found: found.ranges, partial: found.partial, source: .network, endpoints: exclusionEndpoints(profile),
+                profile, found: found.ranges, partial: found.partial, source: .network, endpoints: endpoints,
             )
         }
         publishExclusionReport()
@@ -109,8 +111,8 @@ package extension TunnelController {
     /// Network change and reconnect. A tunnel with DNS servers keeps what the tunnel last answered and asks again through
     /// the tunnel once it is up (never on the local network); one without them looks up on the local network again and
     /// replaces the tunnel routes that changed. Skipped during a captive window, which keeps its withdrawn routes, and
-    /// before the tunnel interface exists.
-    func refreshExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
+    /// before the tunnel interface exists. `candidates` as in `resolveExclusions`: the new ones, before they are adopted.
+    func refreshExclusions(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]], generation: Generation) async throws {
         guard !profile.exclusions.hostNames.isEmpty, journal.snapshot().captiveWindow == nil,
               let identity = resource(generation).identity else { return }
         if resolvesThroughTunnel(profile), exclusionState.profileID == profile.id, exclusionState.source == .tunnel {
@@ -119,12 +121,39 @@ package extension TunnelController {
             exclusionState.noGrace = true
             return
         }
-        try await resolveExclusions(profile, generation: generation)
+        try await resolveExclusions(profile, candidates: candidates, generation: generation)
         let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
         let next = await withoutLocalNetwork(planned, identity: identity)
         try check(generation)
         try await replaceTunnelRoutes(next, generation: generation)
+        exclusionRoutesOwed = nil
         publish()
+    }
+
+    /// Answers kept from an earlier lookup meet the server's new addresses: one that is now a server address of the tunnel is no
+    /// exclusion any more, and a name with nothing left is unresolved and asked again soon. The caller applies the policy.
+    func releaseServerAnswers(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]], generation: Generation) async throws {
+        guard exclusionState.profileID == profile.id else { return }
+        let ranges = exclusionState.ranges, unresolved = exclusionState.unresolved.count
+        if exclusionState.release(Self.exclusionEndpoints(profile, candidates: candidates)) {
+            publishExclusionReport()
+            if exclusionState.unresolved.count > unresolved, let due = exclusionState.tunnelLookupAt {
+                exclusionState.tunnelLookupAt = min(due, clock.now + .seconds(Self.exclusionRetrySeconds))
+            }
+            // The same address can be excluded as a number too: then only the report changed.
+            if exclusionState.ranges != ranges {
+                exclusionRoutesOwed = generation
+            }
+        }
+        // Also reached by a retry after a failed replacement, which finds nothing left to release.
+        guard exclusionRoutesOwed == generation else { return }
+        // A captive window keeps its withdrawn routes, and a start plans its own once the interface exists.
+        guard journal.snapshot().captiveWindow == nil, let identity = resource(generation).identity else { return }
+        let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
+        let next = await withoutLocalNetwork(planned, identity: identity)
+        try check(generation)
+        try await replaceTunnelRoutes(next, generation: generation)
+        exclusionRoutesOwed = nil
     }
 
     /// The tick's step for a tunnel that sets DNS servers: once the tunnel is active and a lookup is due, asks the tunnel's
@@ -141,32 +170,40 @@ package extension TunnelController {
             try await ports.resolver.answer(host: host, throughTunnel: index, servers: servers)
         }
         try check(generation)
-        let endpoints = exclusionEndpoints(profile)
+        let endpoints = Self.exclusionEndpoints(profile, candidates: rotation.candidates)
         let answered = Self.exclusionState(
             profile, found: found.ranges, partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         let held = heldAnswers(after: answered.fresh, hostNames: profile.exclusions.hostNames)
-        var next = Self.exclusionState(
+        var next = held.isEmpty ? answered : Self.exclusionState(
             profile, found: Self.withHeld(answered.fresh, held), partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         next.fresh = answered.fresh; next.held = held
         next.lastTunnelLookup = clock.now
         // A name that is only held still counts as unanswered for the schedule: it is asked again soon.
         let seconds = answered.unresolved.isEmpty ? Self.exclusionRefreshSeconds : Self.exclusionRetrySeconds
-        next.tunnelLookupAt = clock.now + .seconds(seconds)
-        let changed = next.ranges != exclusionState.ranges
+        var nextLookup = clock.now + .seconds(seconds)
+        // A held address leaves on time even when the next ordinary lookup is later.
+        if let expiry = held.values.map(\.until).min() {
+            nextLookup = min(nextLookup, max(expiry, clock.now + .seconds(Self.exclusionMinimumGapSeconds)))
+        }
+        next.tunnelLookupAt = nextLookup
+        // Routes still owed from a lookup that failed to apply count as a change.
+        let changed = next.ranges != exclusionState.ranges || exclusionRoutesOwed == generation
         guard changed else {
             exclusionState = next
             publishExclusionReport(); publish()
             return
         }
         exclusionState = next
+        exclusionRoutesOwed = generation
         publishExclusionReport()
         let planned = Self.routes(profile, interfaceName: identity.name, excluding: next.ranges)
         let routes = await withoutLocalNetwork(planned, identity: identity)
         try check(generation)
         try await replaceTunnelRoutes(routes, generation: generation)
         try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: generation)
+        exclusionRoutesOwed = nil
         publish()
     }
 
@@ -199,23 +236,28 @@ package extension TunnelController {
     }
 
     /// The tunnel's server addresses: the resolved candidates and the literal ones of the profile.
-    private func exclusionEndpoints(_ profile: TunnelProfile) -> [IPAddressRange] {
-        let literal = profile.peers.compactMap(\.endpoint?.host)
-        return (endpointAddresses + literal).compactMap { try? IPAddressRange($0.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) }
+    private static func exclusionEndpoints(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]]) -> [IPAddressRange] {
+        let hosts = candidates.values.flatMap { $0.map(\.host) } + profile.peers.compactMap(\.endpoint?.host)
+        return Set(hosts).compactMap { try? IPAddressRange($0) }
     }
 
     /// Installs the new routes before removing the stale ones, so no destination is ever without a tunnel route between
-    /// the two (every route is a utun route with its own destination and prefix). The canary route is kept as it is.
+    /// the two (every route is a utun route with its own destination and prefix). The canary route is kept as it is. The
+    /// journal names an added route before it is installed, so a repeat after a failure installs them all, not the difference.
     func replaceTunnelRoutes(_ next: [RouteSpec], generation: Generation) async throws {
         var resources = resource(generation)
         let canary = resources.canaryRoute?.routes ?? []
         let current = resources.routes.filter { !canary.contains($0) }
-        let added = next.filter { !current.contains($0) }
-        let stale = current.filter { !next.contains($0) }
-        guard !added.isEmpty || !stale.isEmpty else { return }
+        // Sets, as a plan may hold thousands of routes; the lists keep their order.
+        let installed = Set(current), wanted = Set(next)
+        let added = next.filter { !installed.contains($0) }
+        let stale = current.filter { !wanted.contains($0) }
+        let owed = exclusionRoutesOwed == generation
+        guard owed || !added.isEmpty || !stale.isEmpty else { return }
+        exclusionRoutesOwed = generation
         resources.routes = canary + current + added
         try updateResource(resources, generation: generation)
-        try await ports.routes.install(added, generation: generation)
+        try await ports.routes.install(owed ? next : added, generation: generation)
         try check(generation)
         if !stale.isEmpty {
             try await ports.routes.removeRoutes(stale, of: generation)
@@ -230,6 +272,7 @@ package extension TunnelController {
     static let unusableAnswers: [IPAddressRange] = [
         "0.0.0.0/8",
         "127.0.0.0/8",
+        "169.254.0.0/16",
         "224.0.0.0/4",
         "255.255.255.255/32",
         "::/128",
@@ -265,7 +308,8 @@ package extension TunnelController {
             }
         }
         state.resolved = Array(Set(state.resolved)).sorted()
-        if routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
+        // The limit only drops what names resolved to, so a profile without names needs no plan here.
+        if !profile.exclusions.hostNames.isEmpty, routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
             state.resolved = []; state.answers = []; state.unresolved = profile.exclusions.hostNames
         }
         return state

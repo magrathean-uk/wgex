@@ -18,7 +18,7 @@ private struct PortNATIPv6LifecycleTests {
     func `the IPv6 source and interface are journalled before every nat load that installs them`() async throws {
         let system = PFNATSystem(), journal = PFMemoryJournal()
         let enforcer = try await F.enforcer(system, journal: journal)
-        await system.probeJournal { journal.readState().natSources }
+        await system.probeJournal { journal.readState() }
         try await enforcer.apply(L.connected)
         let loaded = await system.loaded
         #expect(loaded.contains("nat on en1 inet6 proto udp from fd77::2 port 1911 to any tag WGEX_PX -> 2001:db8:1::5 static-port"))
@@ -27,7 +27,8 @@ private struct PortNATIPv6LifecycleTests {
         #expect(journal.readState().natSources == [L.source, F.source6])
         #expect(journal.readState().natInterfaces == ["en0", "en1"])
         let probes = await system.journalAtNATLoads
-        #expect(!probes.isEmpty && probes.allSatisfy { $0 == [L.source, F.source6] })
+        #expect(probes.contains { $0.commit }, "the translation was committed")
+        #expect(probes.allSatisfy { $0.sources == [L.source, F.source6] && $0.interfaces == ["en0", "en1"] })
         #expect(await system.violations == [])
     }
 

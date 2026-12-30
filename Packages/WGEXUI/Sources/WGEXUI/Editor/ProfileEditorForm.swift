@@ -96,6 +96,7 @@ public struct ProfileEditorForm: View {
                     model.draft.protection.ios.includeAllNetworks = true; confirmsForceAll = false
                 } onCancel: { confirmsForceAll = false }
             }
+            .onDisappear { model.dropConnectedNetworkRequest() }
     }
 
     /// The form, or on iPhone and iPad the text view while Edit as Text is open.

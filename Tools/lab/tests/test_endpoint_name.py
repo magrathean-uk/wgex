@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -25,8 +26,13 @@ def evidence(lookup=False):
 class EndpointNameTests(unittest.TestCase):
     def test_the_session_dispatches_each_row_and_publishes_its_checks(self):
         rows = json.loads((ROOT / "Tools/lab/rows.json").read_bytes())["rows"]
-        for row, lookup in (("M04-T13-NAME-FAIL", False), ("M04-T13-VPS-LOOKUP", True)):
+        # Pinned here and not read from the catalogue: the lookup action alone judges the DNS-only check.
+        common = ["freshNameWithoutCachedAnswer", "resolverUnreachableInGuest", "namedFailure", "automaticRollbackWithin15Seconds",
+                  "priorProtectionRestoredWithoutAbort"]
+        for row, action, lookup in (("M04-T13-NAME-FAIL", "endpoint-name-fail", False),
+                                    ("M04-T13-VPS-LOOKUP", "endpoint-name-lookup", True)):
             entry = rows[row]
+            self.assertEqual(entry["action"], action)
             self.assertFalse(entry["connect"])
             self.assertEqual(entry["profile"], "full4-name")
             session = LIVE.Session.__new__(LIVE.Session)
@@ -37,6 +43,7 @@ class EndpointNameTests(unittest.TestCase):
                 return json.dumps(evidence(lookup)).encode()
             session.endpoint_name_step = step
             checks = session.endpoint_name_row(entry["action"], entry["profile"])
+            self.assertEqual([c["name"] for c in checks], common + (["vpsDNSOnlyUnderConnectingPolicy"] if lookup else []))
             self.assertTrue(all(c["met"] for c in checks), checks)
             self.assertEqual(calls[0][0], (entry["action"], "fixture-profile"))
             self.assertEqual(session.row_observation["endpointName"], evidence(lookup))
@@ -105,7 +112,7 @@ esac
             for name in ("cli", "sudo", "pfctl"):
                 (stage / name).chmod(0o700)
             script = (ROOT / "Tools/lab/tart/guest/endpoint-name.sh").read_text()
-            (stage / "endpoint-name.sh").write_text(script.replace("cli=/Applications/WGEX.app/Contents/Helpers/wgex", "cli=" + str(cli)))
+            (stage / "endpoint-name.sh").write_text(script.replace("cli=/Applications/WGEX.app/Contents/Helpers/wgex", "cli=" + shlex.quote(str(cli))))
             env = dict(os.environ, PATH=str(stage) + ":" + os.environ["PATH"], NAME_TEST_DIR=str(stage))
             run = subprocess.run(["bash", str(stage / "endpoint-name.sh"), "endpoint-name-fail",
                                   "00000000-0000-4000-8000-000000000101"], env=env, capture_output=True, timeout=20)

@@ -22,10 +22,13 @@ internal struct CLIImportItem: Equatable {
     internal var outcome: Outcome
     internal var errors: [ConfigDiagnostic]
     internal var warnings: [ConfigDiagnostic]
-    /// Saved tunnels with the same name or the same private key. The app offers Replace or Add as new for these.
+    /// Saved tunnels with the same name or the same private key. The app offers Replace or Add as new for these, unless
+    /// `replacementRefused`.
     internal var matches: [ImportEvaluation.Duplicate] = []
     /// Their names, for the printout (a name is only ever shown, never parsed).
     internal var matchNames: [UUID: String] = [:]
+    /// The file is unfinished and would replace a complete tunnel, so the app only adds it.
+    internal var replacementRefused = false
 
     internal var isAddable: Bool { outcome != .blocked }
 }
@@ -66,13 +69,13 @@ internal enum CLIImportReader {
         }
         defer { data.resetBytes(in: 0 ..< data.count) }
         var items: [CLIImportItem] = []
-        // Names taken by the saved tunnels and by earlier entries of this file, as Add All numbers them.
-        var taken = existing
+        // Lowercased names taken by the saved tunnels and by earlier entries of this file, as Add All numbers them.
+        var taken = Set(existing.map { $0.name.lowercased() })
         func add(_ bytes: inout [UInt8], source: String, name: String) {
             let item = review(&bytes, source: source, name: name, existing: existing, taken: taken)
             switch item.outcome {
-            case .ready: taken.append(TunnelProfile(name: item.name))
-            case let .renamed(unique): taken.append(TunnelProfile(name: unique))
+            case .ready: taken.insert(item.name.lowercased())
+            case let .renamed(unique): taken.insert(unique.lowercased())
             case .blocked: break
             }
             items.append(item)
@@ -93,7 +96,7 @@ internal enum CLIImportReader {
     /// Parses one payload in place (wiping it) and applies the review rules. The file is parsed under a stand-in name and the
     /// real one put back, so a name the parser refuses is reported as a name error the user can fix, as the app's review does.
     private static func review(
-        _ bytes: inout [UInt8], source: String, name: String, existing: [TunnelProfile], taken: [TunnelProfile],
+        _ bytes: inout [UInt8], source: String, name: String, existing: [TunnelProfile], taken: Set<String>,
     ) -> CLIImportItem {
         let parsed: ParsedConfiguration
         do { parsed = try parseWgQuick(&bytes) } catch {
@@ -117,12 +120,14 @@ internal enum CLIImportReader {
         guard errors.isEmpty else {
             return CLIImportItem(source: source, name: name, outcome: .blocked, errors: errors, warnings: warnings)
         }
-        let unique = ImportRules.uniqueName(name, among: taken)
+        let unique = ImportRules.uniqueName(name, taken: taken)
         var item = CLIImportItem(
             source: source, name: name, outcome: unique == name ? .ready : .renamed(unique), errors: [], warnings: warnings,
         )
         item.matches = evaluation.duplicates
-        item.matchNames = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0.name) })
+        item.replacementRefused = evaluation.replacementRefusedUnfinished
+        let matched = Set(evaluation.duplicates.map(\.id))
+        item.matchNames = Dictionary(uniqueKeysWithValues: existing.filter { matched.contains($0.id) }.map { ($0.id, $0.name) })
         return item
     }
 

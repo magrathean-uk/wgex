@@ -50,6 +50,12 @@ private struct OfficialWireGuardDetectorTests {
         let result = try scan("nc-list-official-connected", show: ["home-full": armed, "home-split": off])
         #expect(result.verdict == .tunnelActive)
         #expect(result.armedOfficial.map(\.name) == ["home-full"])
+        // Both down: one is known to be armed, and the other cannot be read.
+        let mixed = try scan("nc-list-official-disconnected", show: ["home-split": armed])
+        #expect(mixed.activeOfficial.isEmpty)
+        #expect(mixed.armedOfficial.map(\.name) == ["home-split"])
+        #expect(mixed.unverifiedOfficial.map(\.name) == ["home-full"])
+        #expect(mixed.verdict == .onDemandArmed)
     }
 
     @Test

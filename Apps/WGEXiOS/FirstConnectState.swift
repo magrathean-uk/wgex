@@ -10,6 +10,8 @@ import WGEXUI
 internal final class FirstConnectState {
     /// The kill switch answer at the first tunnel added outside the migration; nil until answered.
     internal var firstTunnelOffer: IOSFirstTunnelOffer?
+    /// Tunnels whose chosen kill switch was tried in this launch (see `IOSAppState`).
+    internal var killSwitchAttempted: Set<UUID> = []
     /// Whether the list was empty when the stored state was read, recorded with that read (see `IOSAppState`).
     internal var listWasEmptyWhenRead = false
     /// A save asked for before the stored state was read; it is made once the read has finished.
@@ -36,6 +38,8 @@ internal final class FirstConnectState {
     /// The shortest time between two reads of the system's configurations by the takeover check; tests shorten it.
     @ObservationIgnored internal var takeoverCoalescing: Duration = .milliseconds(500)
     @ObservationIgnored internal var lastTakeoverRead: ContinuousClock.Instant?
+    /// Bumped by every read of the takeover check, so a read that finishes after a newer one began changes nothing.
+    @ObservationIgnored internal var takeoverEpoch = 0
     @ObservationIgnored internal var takeoverPending: Task<Void, Never>?
     /// What the takeover check reads instead of the system; tests substitute fixed values.
     @ObservationIgnored internal var takeoverInputs: TakeoverInputs?
@@ -64,6 +68,12 @@ internal extension AppModel {
     }
 
     var listWasEmptyWhenRead: Bool { watch.listWasEmptyWhenRead }
+
+    var killSwitchAttempted: Set<UUID> {
+        get { watch.killSwitchAttempted }
+        set { watch.killSwitchAttempted = newValue }
+    }
+
     var firstTunnelOffer: IOSFirstTunnelOffer? {
         get { watch.firstTunnelOffer }
         set { watch.firstTunnelOffer = newValue }

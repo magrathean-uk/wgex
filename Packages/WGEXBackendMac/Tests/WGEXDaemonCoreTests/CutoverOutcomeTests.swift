@@ -22,8 +22,13 @@ private struct CutoverOutcomeTests {
     func `the last trial outcome is reported until an ordinary start commits`() async throws {
         let harness = try await abortedTrial()
         #expect(await harness.controller.status.cutover == .rolledBack(reason: .aborted))
+        let trial = try #require(harness.journal.snapshot().cutover?.id)
         // The outcome survives reads and ticks: it is the answer to "what happened to the trial".
+        try await harness.controller.tick()
         #expect(await harness.controller.status.cutover == .rolledBack(reason: .aborted))
+        #expect(await harness.controller.status.cutoverTrialID == trial)
+        #expect(harness.journal.snapshot().cutover?.id == trial)
+        #expect(harness.journal.snapshot().cutover?.state == .rolledBack(reason: .aborted))
         _ = try await harness.start()
         #expect(await harness.controller.status.cutover == nil)
         #expect(await harness.controller.status.cutoverTrialID == nil)

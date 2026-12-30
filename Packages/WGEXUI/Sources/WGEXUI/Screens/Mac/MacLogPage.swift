@@ -7,9 +7,11 @@
     import WGEXCore
 
     /// Log (SPEC 8.4, E6): fills its page. Events lists every held event, oldest first; Raw shows the background service
-    /// log, read only while Raw is shown. The tab switch, Save Log… and Export Diagnostics… sit on the title line.
+    /// log, read only while Raw is shown in a window that can be seen. The tab switch, Save Log… and Export Diagnostics…
+    /// sit on the title line.
     package struct MacLogPage: View {
         private let model: MacShellModel
+        @Environment(\.wgexSurfaceVisible) private var surfaceVisible
         @State private var showsRaw = false
         @State private var log: MacActivityLog
         @State private var eventsFollow = HistoryFollow()
@@ -30,7 +32,8 @@
         }
 
         private var shownIsEmpty: Bool {
-            showsRaw ? log.buffer.entries.isEmpty : lines.isEmpty
+            // One line per event, so emptiness needs no formatting.
+            showsRaw ? log.buffer.entries.isEmpty : model.status.recentEvents.isEmpty
         }
 
         package var body: some View {
@@ -76,9 +79,10 @@
                         .lineLimit(1).fixedSize()
                 }
             }
-            // Reads only while Raw is shown; leaving the page or the tab cancels the loop.
-            .task(id: showsRaw) {
-                guard showsRaw else { return }
+            // Reads only while Raw can be seen: leaving the page or the tab, hiding the app or covering the window cancels the
+            // loop. The held lines and cursor stay, so the next loop reads on from them at once.
+            .task(id: showsRaw && surfaceVisible) {
+                guard showsRaw, surfaceVisible else { return }
                 while !Task.isCancelled {
                     await log.refresh()
                     try? await Task.sleep(for: Self.logRefreshInterval)

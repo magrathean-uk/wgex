@@ -9,9 +9,11 @@
     import WGEXTesting
     import WGEXUI
 
-    private nonisolated let crashPoints: [MacProfileRepository.SavePoint] = [
-        .planned, .intentWritten, .keyStored(0), .documentSaved, .installed, .configured, .committed, .retired,
+    private nonisolated let commitPoints: [MacProfileRepository.SavePoint] = [
+        .planned, .intentWritten, .keyStored(0), .documentSaved, .installed, .configured,
     ]
+    /// Only an edit supersedes a key, so only an edit reaches the two points after the commit.
+    private nonisolated let crashPoints = commitPoints + [.committed, .retired]
 
     /// One run of the crash matrix: a kill point, on a profile with one key or with a private key and two preshared keys
     /// (so the kills after the second and the third key write exist).
@@ -23,12 +25,14 @@
         }
     }
 
-    /// Create and edit write the private key and both preshared keys; draft completion writes only the two preshared keys,
-    /// because the draft already holds the private key.
+    /// `crashCases` are the edits. Create and edit write the private key and both preshared keys; draft completion writes only
+    /// the two preshared keys, because the draft already holds the private key.
     private nonisolated let crashCases: [CrashCase] = crashPoints.map { CrashCase(point: $0, presharedKeys: false) }
         + (crashPoints + [.keyStored(1), .keyStored(2)]).map { CrashCase(point: $0, presharedKeys: true) }
-    private nonisolated let draftCrashCases: [CrashCase] = crashPoints.map { CrashCase(point: $0, presharedKeys: false) }
-        + (crashPoints + [.keyStored(1)]).map { CrashCase(point: $0, presharedKeys: true) }
+    private nonisolated let createCrashCases: [CrashCase] = commitPoints.map { CrashCase(point: $0, presharedKeys: false) }
+        + (commitPoints + [.keyStored(1), .keyStored(2)]).map { CrashCase(point: $0, presharedKeys: true) }
+    private nonisolated let draftCrashCases: [CrashCase] = commitPoints.map { CrashCase(point: $0, presharedKeys: false) }
+        + (commitPoints + [.keyStored(1)]).map { CrashCase(point: $0, presharedKeys: true) }
 
     /// Issue #2: a profile replacement is copy-on-write and journalled, so a process killed at any step leaves either the old
     /// or the new complete revision, with keys that load. Termination is simulated by abandoning the repository instance
@@ -36,134 +40,7 @@
     @MainActor
     @Suite("R02 save recovery", .timeLimit(.minutes(2)))
     private struct MacProfileCrashRecoveryTests {
-        /// A real in-memory store with switchable faults.
-        private final class FaultySecrets: SecretStore, @unchecked Sendable {
-            let base = InMemorySecretStore()
-            var storeError: SecretStoreError?
-            var accessError: SecretStoreError?
-            var deleteError: SecretStoreError?
-            /// Every identity a save ever tried to write, so that a key no document names any more is still looked for.
-            private var written: Set<SecretID> = []
-
-            /// The written identities that still hold a key.
-            func remaining() async throws -> Set<SecretID> {
-                var result: Set<SecretID> = []
-                for id in written {
-                    if try await base.exists(id) { result.insert(id) }
-                }
-                return result
-            }
-
-            func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
-                written.insert(id)
-                if let storeError { throw storeError }
-                try await base.store(secret, for: id)
-            }
-
-            func load(_ id: SecretID) async throws(SecretStoreError) -> SecretBytes {
-                if let accessError { throw accessError }
-                return try await base.load(id)
-            }
-
-            func delete(_ id: SecretID) async throws(SecretStoreError) {
-                if let deleteError { throw deleteError }
-                try await base.delete(id)
-            }
-
-            func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
-                written.insert(id)
-                try await base.replace(id, with: secret)
-            }
-
-            func exists(_ id: SecretID) async throws(SecretStoreError) -> Bool {
-                if let accessError { throw accessError }
-                return try await base.exists(id)
-            }
-        }
-
-        private final class Daemon {
-            var profiles: [UUID: TunnelProfile] = [:]
-            var failInstall: any Error?
-            var failRemoval = false
-        }
-
-        private struct Rig {
-            let root = MacWorkflowTests.scratch()
-            let store: ProfileStore
-            let secrets = FaultySecrets()
-            let daemon = Daemon()
-            let journal: URL
-            init() {
-                store = ProfileStore(container: root, admitsIncomplete: true)
-                journal = root.appendingPathComponent("mac-profile-transactions.json")
-            }
-
-            func repository(crashAt: MacProfileRepository.SavePoint? = nil) -> MacProfileRepository {
-                let daemon = daemon
-                return MacProfileRepository(
-                    container: root, store: ProfileStore(container: root, admitsIncomplete: true), secrets: secrets,
-                    installProfile: {
-                        if let error = daemon.failInstall { throw error }
-                        daemon.profiles[$0.id] = $0
-                    },
-                    removeProfile: { id, _ in
-                        if daemon.failRemoval { throw TunnelError.backendUnavailable }
-                        daemon.profiles[id] = nil
-                    },
-                    crashPoint: { point in
-                        if point == crashAt { throw MacProfileRepository.SimulatedTermination() }
-                    },
-                )
-            }
-
-            func accounts(_ profile: TunnelProfile) -> Set<SecretID> {
-                var result: Set<SecretID> = []
-                if case let .daemonStore(id) = profile.secrets.privateKey {
-                    result.insert(SecretID(profileID: profile.id, kind: .privateKey, id: id))
-                }
-                for case let .daemonStore(id) in profile.secrets.presharedKeys.values {
-                    result.insert(SecretID(profileID: profile.id, kind: .presharedKey, id: id))
-                }
-                return result
-            }
-
-            /// The stored document is one of the expected revisions and every key it references loads.
-            func expectIntact(_ expected: [TunnelProfile], sourceLocation: SourceLocation = #_sourceLocation) async throws {
-                let stored = try await store.load(expected[0].id)
-                #expect(expected.contains { $0 == stored }, "neither the old nor the new revision", sourceLocation: sourceLocation)
-                for id in accounts(stored) {
-                    let key = try await secrets.base.load(id)
-                    #expect(key.count > 0, sourceLocation: sourceLocation)
-                }
-            }
-
-            /// Of all keys ever written, exactly those of the surviving document are left: none when no document survived.
-            func expectOnlyKeys(of survivor: TunnelProfile?, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-                let left = try await secrets.remaining()
-                let named = survivor.map { accounts($0) } ?? []
-                #expect(left.subtracting(named).map(\.account) == [], "orphan keys", sourceLocation: sourceLocation)
-                #expect(named.subtracting(left).map(\.account) == [], "missing keys", sourceLocation: sourceLocation)
-            }
-
-            /// Two restarts (new store and repository on the same directory): each reconciles, leaves nothing pending, and the
-            /// stored document is one of the complete revisions with loadable keys, no other key and no key bytes in the journal.
-            func restartTwice(_ expected: [TunnelProfile], sourceLocation: SourceLocation = #_sourceLocation) async throws {
-                for _ in 0 ..< 2 {
-                    let fresh = repository()
-                    try await fresh.reconcile()
-                    #expect(try fresh.pendingRepairs().isEmpty, sourceLocation: sourceLocation)
-                    try await expectIntact(expected, sourceLocation: sourceLocation)
-                    try await expectOnlyKeys(of: store.load(expected[0].id), sourceLocation: sourceLocation)
-                    try noKeyBytes()
-                }
-            }
-
-            func noKeyBytes() throws {
-                guard FileManager.default.fileExists(atPath: journal.path) else { return }
-                let text = try String(contentsOf: journal, encoding: .utf8)
-                #expect(try !EditorFixtures.containsSecret(text, others: MacProfileCrashRecoveryTests.generatedKeys))
-            }
-        }
+        private typealias Rig = MacProfileRecoveryRig
 
         /// `multi-peer-split` (one preshared key), or that profile with a second preshared key on its other peer.
         private static func fixture(presharedKeys: Bool) throws -> ParsedConfiguration {
@@ -197,7 +74,7 @@
             try editor.setPrivateKey(replacement)
             // Every preshared key changes too, so the edit writes a key per slot and can be killed between them.
             for (index, peer) in editor.draft.peers.enumerated() where peer.presharedReference != nil {
-                let raw = Self.generatedKey(index)
+                let raw = Rig.generatedKey(index)
                 var encoded = try SecretBytes(zeroedCount: 44)
                 try raw.withUnsafeBytes { source in
                     try encoded.withUnsafeMutableBytes { try ByteCodec.encode(source, into: $0, encoding: .base64) }
@@ -222,6 +99,7 @@
                 _ = try await rig.repository(crashAt: point).save(edit.profile, secrets: edit.secrets, previous: original)
                 Self.expectTerminated(point)
             } catch is MacProfileRepository.SimulatedTermination {}
+            #expect(rig.daemon.terminations == [point])
             let atCrash = try await rig.store.load(original.id)
             let asExpected = Self.precedesDocument(point) ? atCrash == original : Self.sameContent(atCrash, edit.profile)
             #expect(asExpected, "the document at the termination is neither the original nor the edit")
@@ -269,7 +147,7 @@
 
         // MARK: Create and draft completion
 
-        @Test(arguments: crashCases)
+        @Test(arguments: createCrashCases)
         func `create survives termination at every step`(_ run: CrashCase) async throws {
             let point = run.point
             let rig = Rig()
@@ -279,6 +157,7 @@
                 _ = try await rig.repository(crashAt: point).save(parsed.profile, secrets: parsed.secrets, previous: nil)
                 Self.expectTerminated(point)
             } catch is MacProfileRepository.SimulatedTermination {}
+            #expect(rig.daemon.terminations == [point])
             let requested = parsed.profile
             for _ in 0 ..< 2 {
                 try await rig.repository().reconcile()
@@ -315,6 +194,7 @@
                 _ = try await rig.repository(crashAt: point).save(complete, secrets: parsed.secrets, previous: draft)
                 Self.expectTerminated(point)
             } catch is MacProfileRepository.SimulatedTermination {}
+            #expect(rig.daemon.terminations == [point])
             for _ in 0 ..< 2 {
                 try await rig.repository().reconcile()
                 let stored = try await rig.store.load(draft.id)
@@ -339,16 +219,6 @@
             return copy
         }
 
-        /// The preshared key `edited` gives the peer at `index`.
-        nonisolated static func generatedKey(_ index: Int) -> [UInt8] {
-            (0 ..< 32).map { UInt8(truncatingIfNeeded: $0 &* 3 &+ index &+ 90) }
-        }
-
-        /// The generated keys in Base64, for more peers than any fixture here has.
-        nonisolated static var generatedKeys: [String] {
-            (0 ..< 4).map { Data(generatedKey($0)).base64EncodedString() }
-        }
-
         /// Whether a termination at this point comes before the document is written, so that the old state must survive.
         static func precedesDocument(_ point: MacProfileRepository.SavePoint) -> Bool {
             switch point {
@@ -369,12 +239,12 @@
         @Test func `the key search finds every key as JSONEncoder writes it`() throws {
             let fixtures = try EditorFixtures.keys()
             #expect(fixtures.count == 4 && fixtures.contains { $0.contains("/") })
-            for key in fixtures + Self.generatedKeys {
+            for key in fixtures + Rig.generatedKeys {
                 let json = try String(decoding: JSONEncoder().encode(["value": key]), as: UTF8.self)
-                let found = try EditorFixtures.containsSecret(json, others: Self.generatedKeys)
+                let found = try EditorFixtures.containsSecret(json, others: Rig.generatedKeys)
                 #expect(found, "a key was not found in its JSON form")
             }
-            #expect(try !EditorFixtures.containsSecret("{\"value\":\"no key\"}", others: Self.generatedKeys))
+            #expect(try !EditorFixtures.containsSecret("{\"value\":\"no key\"}", others: Rig.generatedKeys))
         }
 
         // MARK: Faults
@@ -450,16 +320,14 @@
                 container: rig.root, store: ProfileStore(container: rig.root, writeHook: { _, _ in throw ProfileStoreError.system(28) }),
                 secrets: rig.secrets,
             )
-            await #expect(throws: ProfileStoreError.system(28)) { try await full.save(
-                edit.profile,
-                secrets: edit.secrets,
-                previous: original,
-            ) }
+            await #expect(throws: ProfileStoreError.system(28)) {
+                try await full.save(edit.profile, secrets: edit.secrets, previous: original)
+            }
             try await rig.restartTwice([original])
             #expect(try await rig.store.load(original.id) == original)
         }
 
-        @Test func `journal that cannot be written stops the save before any durable step`() async throws {
+        @Test func `journal that cannot be read stops the save before any durable step`() async throws {
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let parsed = try EditorFixtures.parsed()
@@ -467,11 +335,9 @@
             let edit = try edited(parsed, of: original)
             try? FileManager.default.removeItem(at: rig.journal)
             try FileManager.default.createDirectory(at: rig.journal, withIntermediateDirectories: false)
-            await #expect(throws: (any Error).self) { try await rig.repository().save(
-                edit.profile,
-                secrets: edit.secrets,
-                previous: original,
-            ) }
+            await #expect(throws: (any Error).self) {
+                try await rig.repository().save(edit.profile, secrets: edit.secrets, previous: original)
+            }
             try FileManager.default.removeItem(at: rig.journal)
             #expect(try await rig.store.load(original.id) == original)
             try await rig.expectIntact([original])
@@ -490,11 +356,9 @@
             // The rollback cannot delete the fresh key either.
             let repository = rig.repository()
             rig.secrets.deleteError = .locked
-            await #expect(throws: TunnelError.backendUnavailable) { try await repository.save(
-                edit.profile,
-                secrets: edit.secrets,
-                previous: original,
-            ) }
+            await #expect(throws: TunnelError.backendUnavailable) {
+                try await repository.save(edit.profile, secrets: edit.secrets, previous: original)
+            }
             #expect(try repository.pendingRepairs() == [original.id], "the pending repair is explicit")
             try rig.noKeyBytes()
             // A restart while the fault persists: still pending, still explicit, and a complete revision still loads.
@@ -570,11 +434,9 @@
                 calls += 1
                 if calls == 1 { throw CancellationError() }
             })
-            await #expect(throws: CancellationError.self) { try await repository.save(
-                edit.profile,
-                secrets: edit.secrets,
-                previous: original,
-            ) }
+            await #expect(throws: CancellationError.self) {
+                try await repository.save(edit.profile, secrets: edit.secrets, previous: original)
+            }
             #expect(try await rig.store.load(original.id) == original)
             try await rig.restartTwice([original])
         }

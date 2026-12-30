@@ -38,7 +38,7 @@ private struct SignInCLITests {
     @Test
     func `status says whether a window is open, the seconds left and whether it was extended`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         #expect(await cli.run(["signin", "status"]) == CLIResult(exitCode: 0, output: "no sign-in window is open\n"))
         #expect(try await fields(cli.run(["signin", "status", "--json"])) as NSDictionary == ["open": false])
 
@@ -63,7 +63,7 @@ private struct SignInCLITests {
     @Test
     func `under Lockdown there is no window to extend and the tool says to turn Lockdown off`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         var status = TunnelStatus.idle
         status.protection = .blocked
         status.lockdownActive = true
@@ -79,9 +79,22 @@ private struct SignInCLITests {
     }
 
     @Test
+    func `Lockdown is named also while the protection is unknown`() async throws {
+        let (service, _, _, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
+        var status = verified(.blocked, age: 21)
+        status.lockdownActive = true
+        await service.setStatus(status)
+        let result = await cli.run(["signin", "extend", "--json"])
+        #expect(result.exitCode == 10)
+        #expect(try fields(result)["error"] as? String == "lockdownOn")
+        await client.disconnect()
+    }
+
+    @Test
     func `extend asks the service once and a second ask is refused without reaching it`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         await openWindow(service, extended: false)
 
         let first = await cli.run(["signin", "extend", "--json"])
@@ -103,7 +116,7 @@ private struct SignInCLITests {
     @Test
     func `extend with no window open is refused and opens nothing`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         let result = await cli.run(["signin", "extend", "--json"])
         #expect(result.exitCode == 10)
         #expect(try fields(result)["error"] as? String == "noSignInWindow")
@@ -120,7 +133,7 @@ private struct SignInCLITests {
     @Test
     func `extend is not sent to a service too old to say whether the window was extended`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         await openWindow(service, extended: nil)
         let result = await cli.run(["signin", "extend", "--json"])
         #expect(result.exitCode == 17)
@@ -135,7 +148,7 @@ private struct SignInCLITests {
     @Test
     func `a protection fault during an extension keeps its own exit status`() async throws {
         let (service, _, transport, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         await openWindow(service, extended: false)
         _ = try await client.connect()
         await transport.override(.error(.protectionUnknown(reason: "captivePolicyFailed")), for: .extendCaptiveWindow)
@@ -148,7 +161,7 @@ private struct SignInCLITests {
     @Test
     func `end with no window open says so`() async {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         let result = await cli.run(["signin", "end"])
         #expect(result.exitCode == 0)
         #expect(result.output.hasPrefix("no sign-in window was open\n"))
@@ -159,7 +172,7 @@ private struct SignInCLITests {
     @Test
     func `end closes the window and reports the protection that follows`() async throws {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         await openWindow(service, extended: false)
         let result = await cli.run(["signin", "end", "--json"])
         #expect(result.exitCode == 0)
@@ -170,10 +183,100 @@ private struct SignInCLITests {
         await client.disconnect()
     }
 
+    /// A status the service measured just now, whose policy check is `age` seconds old.
+    private func verified(_ protection: ProtectionState, age: TimeInterval) -> TunnelStatus {
+        var status = TunnelStatus.idle
+        status.protection = protection
+        status.policyEnforcing = true
+        status.captiveWindowExtended = false
+        status.measuredAt = Date(); status.measuredAtContinuous = XPCClock.continuousSeconds
+        status.verifiedAt = Date(); status.verifiedAtContinuous = XPCClock.continuousSeconds - age
+        return status
+    }
+
+    @Test(arguments: [false, true])
+    func `a window without current evidence is neither open nor closed, and is not extended`(reportedUnknown: Bool) async throws {
+        let (service, _, _, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
+        let window = ProtectionState.captiveWindow(expires: Date().addingTimeInterval(60))
+        await service.setStatus(reportedUnknown ? verified(.unknown, age: 1) : verified(window, age: 21))
+        for command in ["status", "extend"] {
+            let text = await cli.run(["signin", command])
+            #expect(text.exitCode == 12)
+            #expect(text.output.hasPrefix("protectionUnknown: It is not known whether a sign-in window is open"))
+            let json = await cli.run(["signin", command, "--json"])
+            #expect(json.exitCode == 12)
+            #expect(try fields(json)["error"] as? String == "protectionUnknown")
+            #expect(try fields(json)["open"] is NSNull)
+        }
+        #expect(await !service.requests.contains { if case .extendCaptiveWindow = $0 { true } else { false } })
+        let end = try await fields(cli.run(["signin", "end", "--json"]))
+        #expect(end["result"] as? String == "closeAccepted")
+        #expect(await service.requests.filter { $0 == .closeCaptiveWindow }.count == 1)
+        await client.disconnect()
+    }
+
+    @Test
+    func `a window and a block with current evidence are still told apart`() async throws {
+        let (service, _, _, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
+        await service.setStatus(verified(.captiveWindow(expires: Date().addingTimeInterval(60)), age: 1))
+        #expect(try await fields(cli.run(["signin", "status", "--json"]))["open"] as? Bool == true)
+        await service.setStatus(verified(.blocked, age: 1))
+        #expect(try await fields(cli.run(["signin", "status", "--json"])) as NSDictionary == ["open": false])
+        #expect(try await fields(cli.run(["signin", "extend", "--json"]))["error"] as? String == "noSignInWindow")
+        #expect(await cli.run(["signin", "end"]).output.hasPrefix("no sign-in window was open\n"))
+        await client.disconnect()
+    }
+
+    @Test
+    func `end after a failed read closes once and does not say that no window was open`() async throws {
+        let (service, _, transport, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
+        await openWindow(service, extended: false)
+        _ = try await client.connect()
+        await transport.override(.error(.busy), for: .status)
+        let result = await cli.run(["signin", "end"])
+        #expect(result == CLIResult(exitCode: 0, output: "close accepted; it is not known whether a sign-in window was open\n"))
+        await openWindow(service, extended: false)
+        #expect(try await fields(cli.run(["signin", "end", "--json"])) as NSDictionary == ["result": "closeAccepted"])
+        #expect(await transport.requests.filter { $0 == .closeCaptiveWindow }.count == 2)
+        await client.disconnect()
+    }
+
+    @Test
+    func `an extension the service granted is reported also when the window cannot be read back`() async throws {
+        let (service, _, transport, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
+        await openWindow(service, extended: false)
+        await transport.queue([
+            .statusTelemetry(StatusTelemetry(status: service.status)),
+            .statusTelemetry(StatusTelemetry(status: verified(.captiveWindow(expires: Date().addingTimeInterval(60)), age: 21))),
+        ], for: .status)
+        let result = await cli.run(["signin", "extend", "--json"])
+        #expect(result.exitCode == 0)
+        #expect(try fields(result)["result"] as? String == "extended")
+        #expect(try fields(result)["open"] is NSNull)
+
+        await openWindow(service, extended: false)
+        await transport.queue([
+            .statusTelemetry(StatusTelemetry(status: service.status)), .statusTelemetry(StatusTelemetry(status: verified(
+                .unknown,
+                age: 1,
+            ))),
+        ], for: .status)
+        let text = await cli.run(["signin", "extend"])
+        // Nothing invites a second ask, which the service would refuse.
+        #expect(text == CLIResult(
+            exitCode: 0, output: "extended\nThe time left could not be read back. Run wgex signin status to see it.\n",
+        ))
+        await client.disconnect()
+    }
+
     @Test
     func `an unknown or missing signin action is a usage error`() async {
         let (_, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: IdleService())
+        let cli = WGEXCLICore(client: client, service: IdleService(), catalog: .empty)
         #expect(await cli.run(["signin"]).exitCode == 2)
         #expect(await cli.run(["signin", "open"]).exitCode == 2)
         #expect(await cli.run(["signin", "extend", "now"]).exitCode == 2)

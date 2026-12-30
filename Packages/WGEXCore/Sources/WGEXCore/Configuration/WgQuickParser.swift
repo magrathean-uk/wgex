@@ -82,7 +82,6 @@ private struct WgQuickParser {
     private var publicRanges: [Range<Int>] = []
     private var hookFields: [(phase: HookPhase, field: Field)] = []
     private var tableOff = false
-    private var sawDNS = false
     private var references: [SecretRef: Range<Int>] = [:]
     private var secretCount = 0
     private var allowedCount = 0
@@ -127,7 +126,7 @@ private struct WgQuickParser {
         }
         applyImportDefaults(to: &profile)
         guard !diagnostics.contains(where: { $0.severity == .error }) else { throw ConfigParseError.diagnostics(diagnostics) }
-        if !sawDNS {
+        if profile.interface.dns.isEmpty {
             diagnostics.append(ConfigDiagnostic(severity: .warning, code: .missingDNS, line: interface.line))
         }
         let original = redactedOriginal()
@@ -232,7 +231,6 @@ private struct WgQuickParser {
         }
         if current == 0 {
             if ["address", "dns"].contains(key) {
-                if key == "dns", !field.range.isEmpty { sawDNS = true }
                 interface?.lists[key, default: []].append(field)
             } else {
                 guard interface?.fields.updateValue(field, forKey: key) == nil else { throw failure(.duplicateKey, line: field.line) }

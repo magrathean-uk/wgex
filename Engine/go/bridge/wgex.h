@@ -79,10 +79,11 @@ typedef struct {
 } wgex_create_params;
 
 /* Process-wide settings. memory_limit_bytes 0 = runtime default; gc_percent 0 = default,
-   -1 = GC off; queue_profile 0 = default, 1 = constrained (256-deep queues and pools; applies
+   -1 = GC off; queue_profile 0 = default, 1 = constrained (the sizes in engine/memgov.go; applies
    under GOOS=ios only, wireguard-go queue sizes are constants on macOS). Applied immediately
-   and only before the first wgex_create; a repeat with identical values returns WGEX_OK,
-   different values or a call after an engine was created return WGEX_ESTATE. */
+   and only before the first wgex_create. A repeat with the accepted values returns WGEX_OK,
+   also after a create, and applies nothing. Different values, or a first call after a
+   create, return WGEX_ESTATE. */
 typedef struct { int64_t memory_limit_bytes; int32_t gc_percent; int32_t queue_profile; } wgex_process_params;
 int32_t      wgex_abi_version(void);
 int32_t      wgex_configure_process(const wgex_process_params *p);
@@ -103,7 +104,7 @@ int32_t      wgex_down(wgex_handle h);
 /* Idempotent; see the callback rule above. */
 int32_t      wgex_destroy(wgex_handle h);
 /* Returns at once; rebinds in the background (BindUpdate up to 10 x 500 ms, then keepalives),
-   cancelling a previous attempt. A wgex_force_handshake called meanwhile runs after the rebind.
+   replacing a previous attempt, which then reports nothing. A wgex_force_handshake called meanwhile runs after the rebind.
    The outcome arrives as an engine event "socketsBumped". */
 int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6);
 /* Only {"kind":"udp"} until phase 6 (udp -> udp rebinds on the same port); else WGEX_EINVAL. */

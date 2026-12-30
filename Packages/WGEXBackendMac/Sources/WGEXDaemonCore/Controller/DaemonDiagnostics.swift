@@ -14,6 +14,8 @@ public protocol DaemonDiagnosticsProviding: Sendable {
     func recordHookOutput(_ message: String, date: Date, profileID: UUID?)
     /// Registers installed metadata before any global section export.
     func register(_ profile: TunnelProfile)
+    /// A removed profile's log lines are dropped, later ones too, until it is registered again.
+    func retire(_ profileID: UUID)
     /// Registers borrowed secret bytes in the redactor without retaining plaintext.
     func registerSecretWire(_ wire: borrowing SecretBytes) throws
     /// Retries registration before exporting diagnostics.
@@ -52,6 +54,8 @@ public extension DaemonDiagnosticsProviding {
 
     /// An unavailable diagnostics port has no export state or registrations.
     func register(_: TunnelProfile) {}
+    /// An unavailable diagnostics port keeps nothing to drop.
+    func retire(_: UUID) {}
     /// An unavailable diagnostics port never retains secret material.
     func registerSecretWire(_: borrowing SecretBytes) throws {}
     /// An unavailable diagnostics port cannot export sections.

@@ -51,10 +51,20 @@ public extension DaemonClient {
         return report.state == .verified ? connection : nil
     }
 
-    /// One exchange on `connection`, never on a reconnected one.
-    package func exchange(_ request: Request, on connection: Int) async throws -> Reply {
+    /// The tunnel on-demand is armed for, read on `connection` only; nil when it is armed for none, or when the service hides
+    /// another user's status, which shows no tunnel of this one. Every other failure is thrown: it says nothing about what is armed.
+    func armedProfileID(onConnection connection: Int) async throws -> UUID? {
+        do {
+            guard case let .status(status) = try await exchange(.status, on: connection) else { throw DaemonError.malformedMessage }
+            return status.onDemand?.armedProfileID
+        } catch DaemonError.notAuthorised(.notOwner) { return nil }
+    }
+
+    /// One exchange on `connection`, never on a reconnected one; nil is whatever connection there is.
+    package func exchange(_ request: Request, on connection: Int?, secrets: Data? = nil) async throws -> Reply {
+        guard let connection else { return try await exchange(request, secrets: secrets) }
         guard connected, epoch == connection else { throw DaemonError.disconnected }
-        let reply = try await exchange(request)
+        let reply = try await exchange(request, secrets: secrets)
         guard connected, epoch == connection else { throw DaemonError.disconnected }
         return reply
     }

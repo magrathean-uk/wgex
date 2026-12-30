@@ -5,6 +5,7 @@ disabled its controls), GUI timing is measured from the press, not from before i
 counted a 116 s walk), evidence is collected before any cleanup step (offlineEn0Capture's tail never ran), and element
 searches use the helper's targeted walk (a complete walk of the connected main window took 142-161 s, longer than
 GUI_SEARCH). Recorded replies only; never a VM, never osascript."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -129,6 +130,48 @@ class LeadDropRunner(run8.Run8Runner):
         return value
 
 
+class ResolverQueryRunner(replay.RecordedRunner):
+    """RecordedRunner whose en0 capture holds a system resolver query for the chosen unprotected windows only (by position)."""
+
+    def __init__(self, *seen):
+        super().__init__()
+        self.seen = seen
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        result = super().run(argv, data, timeout, env)
+        if argv[0] != "tcpdump" or LIVE.OUTSIDE_FLOW_FILTER in argv:
+            return result
+        windows = [record for record in self.records if record["windows"][0]["state"] == "unprotected"]
+        lines = [f'{windows[i]["windows"][0]["start"] + 2:.6f} IP 192.168.64.5.1234 > 192.168.64.1.53: UDP\n{windows[i]["nonce"]}-system\n'
+                 for i in self.seen]
+        return self.reply(argv, "".join(lines).encode())
+
+
+class TrailingResolverTests(unittest.TestCase):
+    """M5.1-01 measures an unprotected window of its own before the trailing control; only the control's query counts."""
+
+    def run_row(self, *seen, accepted):
+        runner, result = replay.LiveReplayTests().run_recorded("M5.1-01", ResolverQueryRunner(*seen), accepted=accepted)
+        windows = [w for w in result["states"] if w["state"] == "unprotected"]
+        self.assertEqual([w["role"] for w in windows], ["unprotected", "unprotectedTail"])
+        self.assertLess(windows[0]["end"], windows[1]["start"], "the two windows are disjoint")
+        self.assertEqual(len({r["nonce"] for r in runner.records if r["windows"][0]["state"] == "unprotected"}), 2)
+        self.assertEqual((result["tailControlPosition"], result["tailControl"]["met"]), ("trail", True), "every ordinary receipt arrived")
+        self.assertEqual(result["gaps"], [])
+        return run8.check(result, "offlineEn0Capture")
+
+    def test_a_query_in_the_earlier_window_alone_fails_the_trailing_check(self):
+        check = self.run_row(0, accepted=False)
+        self.assertEqual((check["met"], check["tailSystemResolverObserved"]), (False, False))
+        self.assertEqual((check["port53Leaks"], check["ipv6Leaks"]), (0, 0), "nothing else fails the check")
+
+    def test_a_query_in_the_trailing_window_passes_with_or_without_the_earlier_one(self):
+        for seen in ((1,), (0, 1)):
+            with self.subTest(seen=seen):
+                check = self.run_row(*seen, accepted=True)
+                self.assertEqual((check["met"], check["tailSystemResolverObserved"]), (True, True))
+
+
 class LeadControlTests(unittest.TestCase):
     """Fix pass: the lockdown rows' positive control leads, before the lockdown press, and stands in for the skipped tail."""
 
@@ -166,6 +209,9 @@ class LeadControlTests(unittest.TestCase):
         self.assertFalse(LIVE.inspect_capture_text(text, records, control_roles=("unprotectedLead",))["tailSystemResolverObserved"])
         self.assertTrue(LIVE.inspect_capture_text(text.replace("trail-nonce", "lead-nonce"), records,
                                                   control_roles=("unprotectedLead",))["tailSystemResolverObserved"])
+        self.assertTrue(LIVE.inspect_capture_text(text, records, control_roles=("unprotectedTail",))["tailSystemResolverObserved"])
+        self.assertFalse(LIVE.inspect_capture_text(text.replace("trail-nonce", "lead-nonce"), records,
+                                                   control_roles=("unprotectedTail",))["tailSystemResolverObserved"])
 
     def test_without_a_lead_control_the_skipped_tail_is_the_gap(self):
         """A lockdown row whose lead control did not run (here: no lead kinds) keeps lockdownOffNeedsAdmin as its gap and
@@ -204,6 +250,7 @@ class PressTimingTests(unittest.TestCase):
         offset = result["clockMeasurement"]["offsetSeconds"]
         opened = [item["openClickedAt"] for item in observation(result)["scenarios"]]
         self.assertEqual(len(opened), 3)
+        self.assertEqual(len(presses), len(opened), "zip would skip the stamps of a press the ledger does not hold")
         for stamp, press in zip(opened, presses):
             self.assertAlmostEqual(stamp, press["start"] + offset, delta=0.05)
 
@@ -245,12 +292,15 @@ class EvidenceBeforeCleanupTests(unittest.TestCase):
     def test_captures_and_receivers_are_collected_before_the_fixture_cleanup(self):
         runner, _ = replay.LiveReplayTests().run_recorded("M5.1-04")
         lines = [" ".join(argv) for argv in runner.commands]
-        stop = next(i for i, c in enumerate(lines) if "stop-capture.sh" in c)
-        peer_stop = next(i for i, c in enumerate(lines) if c.endswith("/peer.stop"))
-        cleanup = [i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop") or "peer-fault.sh cleanup" in c]
-        self.assertTrue(cleanup)
-        self.assertLess(max(stop, peer_stop), cleanup[-1])
-        self.assertLess(stop, next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop")))
+        # The command that runs the script, not the earlier upload that only names it.
+        stop = next(i for i, argv in enumerate(runner.commands) if argv[-1].startswith("bash ") and argv[-1].endswith("/stop-capture.sh"))
+        copies = [i for i, c in enumerate(lines) if "sudo -n cat " in c and c.endswith(".pcap")]
+        peer_read = next(i for i, c in enumerate(lines) if "sudo -n cat " in c and c.endswith("/peer.json"))
+        # The peer fault's own cleanup runs during preparation, so only the guest fixture cleanup marks the end.
+        cleanup = next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh diagnostics-stop"))
+        self.assertTrue(copies)
+        self.assertLess(stop, min(copies))
+        self.assertLess(max(*copies, peer_read), cleanup)
 
     def test_a_failed_cleanup_step_is_a_ledger_warning_not_a_gap(self):
         runner = FailingStepRunner(lambda arg: "verdict-actions.sh diagnostics-stop" in arg)
@@ -703,6 +753,37 @@ class VerdictSummaryTests(unittest.TestCase):
         self.assertEqual([warning.split(":", 1)[0] for warning in result["cleanupWarnings"]], ["remove-resolver"])
         _, result = replay.LiveReplayTests().run_recorded("M5.1-04")
         self.assertEqual(result["cleanupWarnings"], [])
+
+    def test_the_step_ledger_is_written_once_and_complete(self):
+        # A passing row, and one that stops in its first measured window; in both a fixture cleanup step fails as well.
+        for fail_generator in (False, True):
+            with self.subTest(fail_generator=fail_generator):
+                runner = FailingStepRunner(lambda arg: "verdict-actions.sh diagnostics-stop" in arg)
+                runner.fail_generator = fail_generator
+                sessions, writes, make, write_text = [], [], LIVE.Session, Path.write_text
+
+                def session(*args, **kw):
+                    sessions.append(make(*args, **kw))
+                    return sessions[-1]
+
+                def counted(path, data, *args, **kw):
+                    if path.name == "steps.json":
+                        writes.append(path)
+                    return write_text(path, data, *args, **kw)
+                with patch.object(LIVE, "Session", session), patch.object(Path, "write_text", counted):
+                    _, result = replay.LiveReplayTests().run_recorded("M5.1-04", runner, accepted=not fail_generator)
+                path = Path(result["buildRoot"]) / "steps.json"
+                self.assertEqual(writes, [path], "cleanup writes the finished ledger; nothing rewrites it")
+                self.assertEqual(result["rowCompleted"], not fail_generator)
+                ledger = sessions[0].ledger
+                expected = json.dumps(ledger, indent=2).encode()
+                self.assertEqual(path.read_bytes(), expected, "nothing joined the ledger after its write")
+                self.assertEqual(result["recordHashes"]["steps.json"], hashlib.sha256(expected).hexdigest())
+                self.assertEqual([item["cleanupWarning"] for item in steps(result) if "cleanupWarning" in item], result["cleanupWarnings"])
+                self.assertEqual(len(result["cleanupWarnings"]), 1, result["cleanupWarnings"])
+                gui = [item["end"] - item["start"] for item in ledger if item.get("argv", [])[:3] == ["just", "lab", "gui"] and "end" in item]
+                self.assertGreater(result["guiSeconds"], 0)
+                self.assertEqual(result["guiSeconds"], round(sum(gui), 3))
 
     def test_the_utun_capture_restarts_after_the_lead_reconnect(self):
         class Runner(run8.Run8Runner):

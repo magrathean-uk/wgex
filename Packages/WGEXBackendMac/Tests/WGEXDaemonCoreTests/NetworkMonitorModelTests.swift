@@ -96,7 +96,18 @@ private struct NetworkMonitorModelTests {
         #expect(UnderlayMonitorModel.mtu(override: 1300, underlay: 1500, carrier: false) == 1300)
         #expect(UnderlayMonitorModel.mtu(override: 1500, underlay: 1400, carrier: false) == 1320)
         #expect(UnderlayMonitorModel.mtu(override: nil, underlay: 9000, carrier: true) == 1420)
-        #expect(UnderlayMonitorModel.mtu(override: nil, underlay: 9000, carrier: false) == 1500)
+        #expect(UnderlayMonitorModel.mtu(override: nil, underlay: 9000, carrier: false) == 1420)
+    }
+
+    @Test(arguments: [
+        ([], 1420), ([1400], 1320), ([1500], 1420), ([1580], 1500), ([9000], 1500), ([9000, 1500], 1420), ([9000, 1400], 1320),
+    ] as [([UInt16], UInt16)])
+    func `a written MTU follows the smallest interface, an automatic one stays at 1420`(observed: [UInt16], expected: UInt16) {
+        let underlay = UnderlayMonitorModel.underlayMTU(observed: observed)
+        #expect(UnderlayMonitorModel.mtu(override: 1500, underlay: underlay, carrier: false) == expected)
+        #expect(UnderlayMonitorModel.mtu(override: nil, underlay: underlay, carrier: false) == min(1420, expected))
+        #expect(UnderlayMonitorModel.mtu(override: 1300, underlay: underlay, carrier: false) == min(1300, expected))
+        #expect(UnderlayMonitorModel.mtu(override: 1500, underlay: underlay, carrier: true) == min(1420, expected))
     }
 
     @Test(arguments: [5, 6], [110, 111])
@@ -147,6 +158,7 @@ private struct NetworkMonitorModelTests {
             wall: wall.addingTimeInterval(-1000),
         )
         #expect(extended.extended); #expect(extended.expiresAtContinuousSeconds == 80)
+        #expect(extended.expiresAtWall == wall.addingTimeInterval(-1000 + 60))
         #expect(throws: DaemonFailure.captiveAlreadyExtended) {
             try CaptiveWindowModel.extend(extended, seconds: 1, maximum: 60, continuous: .seconds(21), wall: wall)
         }
@@ -159,6 +171,20 @@ private struct NetworkMonitorModelTests {
         #expect(throws: DaemonFailure.captiveExpired) {
             try CaptiveWindowModel.extend(initial, seconds: 1, maximum: 60, continuous: .seconds(30), wall: wall)
         }
+    }
+
+    /// The clock moved back, not at all, or forward; a short request leaves the old deadline, a long one moves it.
+    @Test(arguments: [-1000.0, 0, 1000], [(5, 19.5), (60, 60.0)])
+    func `an extended window shows what is left of its deadline by the clock as it reads now`(
+        _ correction: TimeInterval, _ request: (seconds: Int, left: TimeInterval),
+    ) throws {
+        let wall = Date(timeIntervalSince1970: 1_700_000_000)
+        let initial = try CaptiveWindowModel.open(seconds: 30, maximum: 60, continuous: .zero, wall: wall)
+        let now = wall.addingTimeInterval(10 + correction)
+        let extended = try CaptiveWindowModel.extend(
+            initial, seconds: request.seconds, maximum: 60, continuous: .milliseconds(10500), wall: now,
+        )
+        #expect(abs(extended.expiresAtWall.timeIntervalSince(now) - request.left) < 0.001)
     }
 
     @Test

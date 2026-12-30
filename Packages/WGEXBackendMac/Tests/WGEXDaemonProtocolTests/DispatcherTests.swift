@@ -36,7 +36,11 @@ private final class EventRecorder: Sendable {
 
     /// The events up to the marker; gives up after about five seconds, and the caller's comparison then fails.
     func drained() async throws -> [String] {
-        for _ in 0 ..< 1000 where !received.contains("marker") {
+        for _ in 0 ..< 1000 {
+            let snapshot = received
+            if snapshot.contains("marker") {
+                return snapshot
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
         return received
@@ -136,6 +140,8 @@ private struct DispatcherTests {
         let other = try await handshaken(dispatcher, uid: 999)
         _ = try await call(other, .diagnostics(.init(includeLogs: true, since: nil, profileIDs: [])))
         #expect(await service.contexts.last?.visibleProfileIDs == [])
+        _ = try await call(transport, .statistics)
+        #expect(await service.contexts.last?.visibleProfileIDs == [], "a polled read collects no profile list")
         #expect(try await call(other, .status) == .error(.notAuthorised(.notOwner)))
     }
 
@@ -203,9 +209,8 @@ private struct DispatcherTests {
         )
         let transport = try await handshaken(dispatcher)
         let first = Task { try await call(transport, .startIntent(profileID: service.profile, transport: nil, hasSecrets: false)) }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the start reaches the service") { await service.waiting != nil }
         #expect(try await call(transport, .stop(profileID: service.profile, reason: .userRequested)) == .ok)
         await service.release()
         #expect(try await first.value == .started(Generation(rawValue: 42)))

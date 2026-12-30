@@ -45,8 +45,41 @@ private struct EditorTextSessionTests {
         #expect(!session.keysHidden && !session.isEdited)
         #expect(try session.text == (model.configurationTextForEditing()))
         #expect(try EditorFixtures.containsSecret(session.text))
-        session.hideKeys()
+        session.hideKeys(model)
         #expect(session.text == hidden && session.keysHidden && !session.isEdited)
+    }
+
+    @Test(arguments: ["PrivateKey", "PresharedKey"], ["", "# my note\n"])
+    func `a key replaced in shown text survives Hide Keys`(name: String, note: String) throws {
+        let model = try editor()
+        let other = ProfileEditorModel()
+        other.generateKeypair()
+        let replacement = try #require(other.privateKeyForField())
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.showKeys(model)
+        let line = try #require(keyLines(session.text).first { $0.hasPrefix(name) })
+        session.text = session.text.replacingOccurrences(of: String(line), with: "\(name) = \(replacement)") + note
+        session.hideKeys(model)
+        #expect(session.keysHidden && !session.isEdited && !session.text.contains(replacement))
+        #expect(model.isDirty)
+        session.showKeys(model)
+        #expect(session.text.contains("\(name) = \(replacement)") && session.text.hasSuffix(note))
+        let returned = session.returnToForm(model)
+        #expect(returned)
+        #expect(try model.configurationTextForEditing().contains("\(name) = \(replacement)"))
+    }
+
+    @Test func `Hide Keys leaves text that does not parse shown, with its problem`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.showKeys(model)
+        let typed = session.text + "NotASetting\n"
+        session.text = typed
+        session.hideKeys(model)
+        #expect(!session.keysHidden && session.text == typed && session.isEdited)
+        #expect(session.problems.first == MacStrings.textIsNotAConfiguration)
     }
 
     @Test func `applying hidden text keeps the keys, the servers and every field`() throws {
@@ -103,12 +136,16 @@ private struct EditorTextSessionTests {
         let withKeys = model.draft.peers.filter { model.presharedKeyForField(peerID: $0.id) != nil }
         try #require(withKeys.count >= 1)
         let expected = Dictionary(uniqueKeysWithValues: withKeys.map { ($0.publicKey, model.presharedKeyForField(peerID: $0.id)) })
+        let order = model.draft.peers.map(\.publicKey)
+        try #require(Set(order).count >= 2)
         var session = EditorTextSession()
         try session.open(model, hidingKeys: true)
         let parts = session.text.components(separatedBy: "[Peer]")
         session.text = ([parts[0]] + parts.dropFirst().reversed()).joined(separator: "[Peer]")
+        #expect(session.isEdited)
         let returned = session.returnToForm(model)
         #expect(returned)
+        #expect(model.draft.peers.map(\.publicKey) == Array(order.reversed()))
         for peer in model.draft.peers {
             #expect(model.presharedKeyForField(peerID: peer.id) == expected[peer.publicKey] ?? nil)
         }
@@ -271,7 +308,7 @@ private extension EditorTextSessionTests {
         let text = try source("Editor/ProfileEditorForm+Text.swift")
         for marker in [
             "textSession.open(model, hidingKeys: true)", "\"configurationText\"", "\"editAsText\"", "\"editAsForm\"", "\"showKeys\"",
-            "textSession.returnToForm(model)", "textSession.showKeys(model)", "textSession.hideKeys()", ".privacySensitive()",
+            "textSession.returnToForm(model)", "textSession.showKeys(model)", "textSession.hideKeys(model)", ".privacySensitive()",
             "model.canEditAsText", "textSession.notice",
         ] {
             #expect(text.contains(marker), "\(marker)")
@@ -284,6 +321,8 @@ private extension EditorTextSessionTests {
             #expect(form.contains(marker), "\(marker)")
         }
         #expect(!form.contains("MacTextSession"), "The iPhone editor uses the shared session, not a Mac name")
+        #expect(!text.contains("MacStrings.textHooksNote"), "Run anyway exists only on the Mac")
+        #expect(text.contains(#".wgexControl(.editor, "showKeys", label: keysTitle)"#), "spoken as it reads")
     }
 
     @Test func `the Mac names are aliases of the shared session`() throws {

@@ -49,11 +49,13 @@ internal nonisolated struct SystemSelfTestProbes: IOSSelfTestProbing {
         guard await connection.ready(timeout: timeout) else { return connection.timedOut ? .timedOut : .noAnswer }
         let request = "HEAD / HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n"
         guard await connection.send(Data(request.utf8)) else { return .noAnswer }
-        guard let bytes = await connection.receive(maximum: 512, timeout: timeout) else {
+        // The stream may deliver the status line in pieces: wait for the whole prefix.
+        let prefix = Data("HTTP/".utf8)
+        guard let bytes = await connection.receive(minimum: prefix.count, maximum: 512, timeout: timeout) else {
             return connection.timedOut ? .timedOut : .noAnswer
         }
         // Any HTTP status line is a pass.
-        return bytes.starts(with: Data("HTTP/".utf8)) ? .success : .noAnswer
+        return bytes.starts(with: prefix) ? .success : .noAnswer
     }
 
     internal func nudge(address: String) async {
@@ -129,11 +131,12 @@ private final nonisolated class ProbeConnection: Sendable {
         } onCancel: { connection.cancel() }
     }
 
-    func receive(maximum: Int, timeout: Duration) async -> Data? {
+    /// `minimum` applies to a stream; a datagram arrives whole. A stream that ends sooner gives what it had.
+    func receive(minimum: Int = 1, maximum: Int, timeout: Duration) async -> Data? {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
                 let once = Once<Data?>(continuation)
-                connection.receive(minimumIncompleteLength: 1, maximumLength: maximum) { data, _, _, error in
+                connection.receive(minimumIncompleteLength: minimum, maximumLength: maximum) { data, _, _, error in
                     once.finish(error == nil ? data : nil)
                 }
                 arm(once, after: timeout, fallback: nil)

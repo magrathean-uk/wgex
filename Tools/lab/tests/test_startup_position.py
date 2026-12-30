@@ -248,7 +248,8 @@ class GapLineTests(unittest.TestCase):
     def test_a_group_as_big_as_the_window_cannot_dump_the_window_into_a_verdict(self):
         huge = SERVICE.replace(f"id={GROUP} | pos=170,744 size=684x16", f"id={GROUP} | pos=0,0 size=1024x2000")
         secret = "AXStaticText | name=wrapping key reminder | value=x | desc=text | id= | pos=10,10 size=10x10 en=true\n"
-        huge += secret + "".join(f"AXStaticText | name=filler {n} | value=v | desc=text | id= | pos={n},20 size=10x10 en=true\n" for n in range(40))
+        window, rest = huge.split("\n", 1)  # just after the window header, inside the lines the cap keeps
+        huge = window + "\n" + secret + rest + "".join(f"AXStaticText | name=filler {n} | value=v | desc=text | id= | pos={n},20 size=10x10 en=true\n" for n in range(40))
         runner, live = element.session(huge)
         with self.assertRaises(LIVE.RowFailure) as raised:
             live.select_startup_option("1", "boot")
@@ -258,7 +259,10 @@ class GapLineTests(unittest.TestCase):
         self.assertLessEqual(len(group_dump.split(" / ")), LIVE.GAP_LINES + 1)
         self.assertIn("more lines)", group_dump)
         self.assertNotIn("wrapping key", message)
+        self.assertIn("<redacted credential line>", message)
         recorded = live.ledger[-1]["startupGroupLines"]
+        self.assertIn("<redacted credential line>", recorded)
+        self.assertNotIn("wrapping key", " ".join(recorded))
         self.assertLessEqual(len(recorded), LIVE.GAP_LINES + 1)
         self.assertTrue(all(len(line) <= LIVE.GAP_LINE_WIDTH for line in recorded))
 

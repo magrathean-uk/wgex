@@ -17,6 +17,19 @@ private struct IOSOnDemandEditorTests {
 
     private static let lists: [[String]] = [[], ["Home", "Cafe"]]
 
+    @Test func `a late current network is dropped once the rule, the editor or the request moved on`() async throws {
+        let model = try editor(policy: .iosInterfaces(.wifiOnly(.onlySSIDs(["Office"]))))
+        #expect(await model.readConnectedNetwork { .ssid("Home") } == .ssid("Home"))
+        #expect(await model.readConnectedNetwork { model.iosOnDemand.match = .except; return .ssid("Home") } == nil)
+        #expect(await model.readConnectedNetwork { model.iosOnDemand.wifi = false; return .ssid("Home") } == nil)
+        #expect(await model.readConnectedNetwork { model.dropConnectedNetworkRequest(); return .ssid("Home") } == nil)
+        let older = await model.readConnectedNetwork {
+            #expect(await model.readConnectedNetwork { .ssid("Newer") } == .ssid("Newer"))
+            return .ssid("Older")
+        }
+        #expect(older == nil)
+    }
+
     /// The policy every combination must write, derived independently of the form.
     private static func expected(cellular: Bool, wifi: Bool, match: Match, names: [String]) -> OnDemandPolicy {
         if !cellular, !wifi {
@@ -66,13 +79,35 @@ private struct IOSOnDemandEditorTests {
         #expect(!ProfileEditorModel(profile: TunnelProfile(name: "New")).keysUnchanged)
     }
 
+    @Test(arguments: [false, true])
+    func `removing a server with a preshared key changes the keys`(editedFirst: Bool) throws {
+        let parsed = try EditorFixtures.parsed("multi-peer-split")
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
+        let keyed = try #require(model.draft.peers.first { model.presharedKeyForField(peerID: $0.id) != nil }?.id)
+        if editedFirst {
+            model.generateKeypair()
+            model.markSaved()
+        }
+        model.removePeer(id: UUID())
+        #expect(model.keysUnchanged)
+        model.addPeer(intent: .existingServer)
+        try model.removePeer(id: #require(model.draft.peers.last?.id))
+        #expect(model.keysUnchanged)
+        model.removePeer(id: keyed)
+        #expect(!model.keysUnchanged)
+        model.markSaved()
+        #expect(model.keysUnchanged)
+    }
+
     @Test
     func `every combination saves through the editor model and survives a reopen`() throws {
+        var parsed = try EditorFixtures.parsed()
+        parsed.profile.onDemand = .off
         for cellular in [false, true] {
             for wifi in [false, true] {
                 for match in Match.allCases {
                     for names in Self.lists {
-                        let model = try editor(policy: .off)
+                        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
                         model.iosOnDemand = IOSOnDemandForm(
                             cellular: cellular,
                             wifi: wifi,
@@ -83,7 +118,8 @@ private struct IOSOnDemandEditorTests {
                         #expect(model.canSave)
                         let saved = try model.validatedProfile()
                         #expect(saved.onDemand == want)
-                        let reopened = try editor(policy: saved.onDemand)
+                        let reopened = try ProfileEditorModel(profile: saved, secrets: parsed.secrets)
+                        #expect(reopened.profileID == parsed.profile.id)
                         #expect(reopened.iosOnDemand.policy == want)
                         #expect(!reopened.isDirty)
                     }
@@ -157,6 +193,33 @@ private struct IOSOnDemandEditorTests {
         model.iosOnDemand.networks.append(.init(name: "Home"))
         #expect(model.iosOnDemand.issues == [.duplicate])
         #expect(!model.canSave)
+    }
+
+    @Test(arguments: [
+        ([""], IOSOnDemandForm.Issue.nameLength),
+        (["Home", "Home"], .duplicate),
+        ([String(repeating: "a", count: 33)], .nameLength),
+    ])
+    func `a Save refused in Edit as Text names the list problem and its section`(
+        _ names: [String], _ issue: IOSOnDemandForm.Issue,
+    ) throws {
+        let model = try editor(policy: .off)
+        model.iosOnDemand = IOSOnDemandForm(wifi: true, match: .only, networks: names.map { .init(name: $0) })
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        let applied = session.apply(to: model)
+        #expect(applied)
+        #expect(!model.canSave)
+        session.saveBlocked(model)
+        let named = session.problems.filter { $0.contains(IOSOnDemandStrings.section) }
+        #expect(named.count == 1)
+        #expect(named.first?.hasSuffix(issue.message) == true)
+
+        model.iosOnDemand.networks = [.init(name: "Home")]
+        let reapplied = session.apply(to: model)
+        #expect(reapplied)
+        #expect(model.canSave)
+        #expect(!session.problems.contains { $0.contains(IOSOnDemandStrings.section) })
     }
 
     @Test

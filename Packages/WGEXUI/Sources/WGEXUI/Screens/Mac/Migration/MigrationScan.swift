@@ -33,13 +33,23 @@
         }
 
         /// One look, cut off at the deadline: a stuck `scutil` reads as "could not look", never as a hang behind a spinner.
+        /// A look that ran out of time starts no further call.
         public func scan() async -> MigrationScanResult {
             let race = ScanRace()
             return await withCheckedContinuation { continuation in
                 race.install(continuation)
-                Task { await race.finish(look()) }
+                let looking = Task { await look() }
                 let wait = deadline
-                Task { try? await Task.sleep(for: wait); race.finish(.unavailable) }
+                let timer = Task {
+                    try? await Task.sleep(for: wait)
+                    guard !Task.isCancelled else { return }
+                    looking.cancel()
+                    race.finish(.unavailable)
+                }
+                Task {
+                    await race.finish(looking.value)
+                    timer.cancel()
+                }
             }
         }
 
@@ -67,10 +77,12 @@
                   listText.contains(Self.listHeader) else { return .unavailable }
             var list = ScutilNCParser.parseList(listText)
             for index in list.services.indices where Self.needsShow(list.services[index]) {
+                guard !Task.isCancelled else { return .unavailable }
                 // A failed show leaves that service's on-demand state unknown, which the detector reports as unverified.
                 guard let show = try? await runner.run(arguments: ["--nc", "show", list.services[index].id]) else { continue }
                 list.services[index] = list.services[index].applying(show: show)
             }
+            guard !Task.isCancelled else { return .unavailable }
             return .scanned(OfficialWireGuardDetector.scan(list, ignoredBundleIDs: ignoredBundleIDs))
         }
 

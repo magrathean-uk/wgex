@@ -54,7 +54,7 @@ public struct NetworkProtectionVerifier: ProtectionVerifying {
         let stats = try await expectation.engine.statistics()
         guard stats.interfaceName == identity.name else { throw Self.refused(.engineInterfaceMismatch) }
         #if WGEX_LAB_BUILD
-            verdict = TunnelController.expectedVerification(expectation.policy)
+            verdict = verification
         #endif
     }
 

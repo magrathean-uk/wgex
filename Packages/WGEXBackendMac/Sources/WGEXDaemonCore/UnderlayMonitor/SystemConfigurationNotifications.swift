@@ -26,6 +26,8 @@ public actor SystemConfigurationNotifications {
         private var store: SCDynamicStore?
     #endif
     private var sink: AsyncStream<Void>.Continuation?
+    /// Counts starts, so that a stream that ends late stops only its own subscription.
+    private var subscription: UInt64 = 0
     /// Creates the system adapter; runtime resources are acquired by its methods.
     public init() {}
 
@@ -57,12 +59,20 @@ public actor SystemConfigurationNotifications {
                   SCDynamicStoreSetDispatchQueue(created, DispatchQueue(label: "WGEX.configd.notifications"))
             else { throw DaemonFailure.hostSystem(SCError()) }
             store = created; sink = pair.continuation
-            pair.continuation.onTermination = { [weak self] _ in Task { await self?.stop() } }
+            subscription += 1
+            pair.continuation.onTermination = { [weak self, subscription] _ in Task { await self?.stop(subscription: subscription) } }
             pair.continuation.yield(())
             return pair.stream
         #else
             throw DaemonFailure.hostUnsupportedPlatform
         #endif
+    }
+
+    /// The cleanup of an ended stream runs in its own task, which may come after the next start.
+    private func stop(subscription ended: UInt64) {
+        if ended == subscription {
+            stop()
+        }
     }
 
     /// Compares exact owned DNS keys; physical primary service UUIDs remain observable.

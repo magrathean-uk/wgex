@@ -49,7 +49,7 @@ The tunnel runs in a background service, not in the app window. macOS must allow
 2. In System Settings, find **Login Items and Extensions**.
 3. Turn on **WGEX**.
 4. Go back to WGEX. The **Background service** row changes from **Needs approval** to **Starting…** and then **Running**.
-5. Choose **Secure install** and enter an administrator's password. WGEX then belongs to the system, so that no other app can change it. No tunnel can connect before this. **Continue** stays disabled until it is done.
+5. Choose **Secure install** and enter an administrator's password. WGEX then belongs to the system. This makes it harder for other software to change WGEX, but does not rule it out: software running in an administrator's account can still replace the app, and software that had opened its files for writing before this step can still change them. The [threat model](threat-model.md), section 7, has the details. No tunnel can connect before secure install is done, and **Continue** stays disabled until then.
 
 If macOS did not register the service, choose **Register Again**. You may be asked for an administrator's approval.
 
@@ -122,7 +122,9 @@ Closing WGEX does not deactivate the tunnel.
 
 ## Adding a tunnel
 
-You need a WireGuard configuration made for this device. Do not reuse the same private key on two devices at once. If you do, WGEX warns you, because it can interrupt both connections.
+You need a WireGuard configuration made for this device. Do not use the same private key on two devices, because that can interrupt both connections. WGEX cannot see the tunnels on your other devices, so it cannot warn you about this.
+
+When you import or edit a tunnel, WGEX compares its key only with the other tunnels saved in WGEX on this device, and warns you if one has the same key. The Mac app also compares the tunnels in one import with each other. Without a warning, the key can still be in use on another device.
 
 ### On the Mac
 
@@ -168,13 +170,13 @@ Return does not choose either one. A file is not offered when moving it would lo
 
 If you open or drop more files while this question is showing, they wait. WGEX reads them after you answer, and never decides for you.
 
-If a tunnel with the same name or key already exists, you see **A tunnel with this name or key already exists**. Choose **Keep both** or **Replace**. With several tunnels this choice is in **Details**. A tunnel whose key a saved tunnel already has starts without a tick there, so that importing the same export again does not add everything twice: choose **Replace**, or tick it to keep both.
+If a tunnel with the same name or key already exists, you see **A tunnel with this name or key already exists**. Choose **Keep both** or **Replace**. With several tunnels this choice is in **Details**. A tunnel whose key a saved tunnel already has starts without a tick there, so that importing the same export again does not add everything twice: choose **Replace**, or tick it to keep both. When opening a file starts WGEX on the Mac, the review appears at once, and the buttons that add work as soon as your saved tunnels have been read. If the saved tunnels change while the review is open, it follows; if the tunnel you chose to replace is no longer the same one, choose **Replace** again.
 
 ### Warnings you may see
 
 | What you see | What it means |
 |---|---|
-| No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver. | The configuration has no `DNS` line. The tunnel works, but name lookups may not use it. Add a DNS line in the editor. |
+| No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver. | The configuration names no DNS server: it has no `DNS` line, or its lines hold only search domains or nothing. The tunnel works, but name lookups may not use it. Add a DNS server in the editor. |
 | This setting is not used by WGEX and was ignored. Nothing else is needed for the tunnel to work. | A line that WGEX does not use was dropped. |
 | This setting is not recognised and cannot be applied. | A line WGEX does not know. |
 | Commands such as PostUp are kept in the text but are not run. | The file has hook lines. See [Hook lines](#hook-lines). |
@@ -222,7 +224,12 @@ WGEX can help you move your tunnels over. It never turns off, edits or removes a
 5. **Set on-demand up again.** If WGEX saw tunnels with On-Demand on in WireGuard, it names them after setup, with buttons that open their pages in WGEX.
 6. **Afterwards.** When every tunnel you brought in has connected, WGEX says so and explains how to delete the old ones in the WireGuard app. WGEX does not do it for you. It also names the tunnels that WireGuard has and WGEX does not have, or cannot start yet. Keep those. It compares by name, so a tunnel you renamed is named too. WireGuard deletes a tunnel's private key with the tunnel, so export your tunnels there first if you may want to go back.
 
-**Finish Later** and **Stop Migration** leave the setup. The tunnels you imported stay. A **Finish Setting Up…** item brings you back.
+You can leave these steps in two ways. Both keep the tunnels you imported.
+
+- **Finish Later** keeps your progress once you have imported a tunnel. The main window then shows **Finish Setting Up…**, which brings you back. If you have not imported anything yet, there is no progress to keep: the setup closes and **Finish Setting Up…** does not appear.
+- **Stop Migration** ends the setup and clears your progress, including your choice in **Choose your protection**. You cannot resume it.
+
+When there is nothing to resume, **Set Up WGEX…** in the WGEX menu starts the setup again from the beginning.
 
 WGEX keeps watching. If the WireGuard app turns a tunnel on again, or another VPN comes on, the menu warns you. It tells you to turn it off in that app.
 
@@ -256,7 +263,7 @@ Choose **Activate** on the tunnel's page, or choose the tunnel in the menu bar m
 
 Turn on the switch at the top of the tunnel's page. Turn it off to stop. Activating one tunnel deactivates the one that is running.
 
-After **Add and Activate** WGEX says that the tunnel is active only once the server has answered. If no answer has come after about 15 seconds, it says so and offers **What to Check** and **Turn Off**. The tunnel's page says **No reply from the server yet** in the same case. **What to Check** shows the server address and this device's public key, and lists the usual causes: the server is off, the address, the port or a key is wrong, the network blocks UDP, or another device uses the same key. A tunnel that carries only some addresses can stay quiet until something uses one of them.
+After **Add and Activate** WGEX says that the tunnel is active only once the server has answered. If no answer has come after about 15 seconds, it says so and offers **What to Check** and **Turn Off**. The tunnel's page says **No reply from the server yet** in the same case. **What to Check** shows the server address and this device's public key, and lists the usual causes: the server is off, the address, the port or a key is wrong, the network blocks UDP, or another device uses the same key. A tunnel that carries only some addresses can stay quiet until something uses one of them. If the tunnel was on and another of your tunnels takes over before the server has answered, the result says that the connection changed.
 
 ### What the status says
 
@@ -301,7 +308,7 @@ On iPhone and iPad the test shows on the tunnel's page and on the **Connect now*
 
 The Mac makes the same checks. A step that fails is tried again every five seconds. If a tunnel that carries all IPv4 traffic has no DNS server that can be reached through it, the Mac looks up `captive.apple.com` outside the tunnel, and the iPhone and iPad leave the lookup to the system. The web request itself goes through the tunnel.
 
-A step can be skipped, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**.
+A step that does not fit the tunnel is skipped. On iPhone and iPad its row says why, for example **Skipped: no DNS server to test through this tunnel** or **Skipped: split tunnel**. The Mac does not show that a step was skipped: its row reads **Checking…** until the test finishes.
 
 A quiet tunnel starts its handshake only when it has something to send, so the test sends one small packet through it.
 

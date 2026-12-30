@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 	"github.com/magrathean-uk/wgex/engine/wgexd/journal"
 	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
 )
@@ -78,6 +79,26 @@ func TestRecoverRefusesUnprovedOwnership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+func TestRecoverRemovesAnOwnedResolverInAnUnclearState(t *testing.T) {
+	c, l, f, r, snap := recoveryFixture(t)
+	defer l.Close()
+	f.resolver = ports.ResolverIntent{Resource: r.Resolver.Resource}
+	f.resolverErr = contract.Failure{Code: contract.ProtectionUnknown}
+	if err := c.Recover(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	if !containsOrder(calls(f), []string{"resolver:remove", "filter:remove", "journal:stopped"}) {
+		t.Fatal(calls(f))
+	}
+	// The same answer without the resource proves nothing.
+	c, other, f, _, snap := recoveryFixture(t)
+	defer other.Close()
+	f.resolver = ports.ResolverIntent{}
+	f.resolverErr = contract.Failure{Code: contract.ProtectionUnknown}
+	if !errors.Is(c.Recover(context.Background(), snap), ErrRecoveryOwnership) || containsOrder(calls(f), []string{"resolver:remove"}) {
+		t.Fatal("removed without proof", calls(f))
 	}
 }
 func TestRecoverInterruptedEngineAndStopped(t *testing.T) {
@@ -162,5 +183,55 @@ func TestRecoverRemovalFailureRetainsBlock(t *testing.T) {
 				t.Fatal(calls(f))
 			}
 		})
+	}
+}
+
+// stopJournal keeps what reached the disk and acts on the stopped write.
+type stopJournal struct {
+	kept   LifecycleRecord
+	cancel context.CancelFunc
+	err    error // returned by the first stopped write although it is kept
+}
+
+func (j *stopJournal) Save(_ context.Context, r LifecycleRecord) error {
+	j.kept = r
+	if r.Attempted != "stopped" {
+		return nil
+	}
+	j.cancel()
+	err := j.err
+	j.err = nil
+	return err
+}
+func TestRecoverCommittedStopOutlivesCancellation(t *testing.T) {
+	c, l, f, _, snap := recoveryFixture(t)
+	defer l.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	j := &stopJournal{cancel: cancel}
+	c.ports.Journal = j
+	if err := c.Recover(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(f); got[len(got)-1] != "filter:remove" || j.kept.Attempted != "stopped" {
+		t.Fatal("finished teardown left a block", got, j.kept.Attempted)
+	}
+}
+func TestRecoverUncertainStopRemainsRecoverable(t *testing.T) {
+	c, l, f, _, snap := recoveryFixture(t)
+	defer l.Close()
+	j := &stopJournal{cancel: func() {}, err: errors.New("not durable")}
+	c.ports.Journal = j
+	if err := c.Recover(context.Background(), snap); err == nil {
+		t.Fatal("expected failure")
+	}
+	if got := calls(f); got[len(got)-1] != "filter:block" || j.kept.Attempted == "stopped" {
+		t.Fatal("hold not recorded", got, j.kept.Attempted)
+	}
+	before := len(calls(f))
+	if err := c.Recover(context.Background(), recoverySnapshot(t, j.kept)); err != nil {
+		t.Fatal(err)
+	}
+	if !containsOrder(calls(f)[before:], []string{"filter:remove"}) || j.kept.Attempted != "stopped" {
+		t.Fatal("replay left the block", calls(f)[before:])
 	}
 }

@@ -3,6 +3,17 @@ import Foundation
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
 
+/// The journalled translation record at one load; `commit` is false for the syntax check (`-n`), which installs nothing.
+package struct PFNATLoad: Sendable {
+    package let sources: [String]?
+    package let interfaces: [String]?
+    package let commit: Bool
+
+    package init(_ record: PFTokenState, commit: Bool) {
+        sources = record.natSources; interfaces = record.natInterfaces; self.commit = commit
+    }
+}
+
 /// A scripted pfctl that keeps the nat and filter rulesets of the anchor apart, as the kernel does (M08-T18). It also
 /// checks the fail-closed invariant (R3, R4) after every command: the anchor changes only by an atomic commit of a whole
 /// text. Any flush in the anchor, a committed filter without its final drop, or an empty commit straight after a text
@@ -16,6 +27,8 @@ package actor PFNATSystem: PacketFilterSystem {
     package private(set) var violations: [String] = []
     /// What the anchor held right after each entry of `calls`.
     package private(set) var anchorAfter: [String] = []
+    /// Whether pf was enabled and the daemon's reference listed right after each entry of `calls`.
+    package private(set) var ownedAfter: [Bool] = []
     private var natAnchor = true
     private var dropNAT = false
     private var fault: Fault?
@@ -35,9 +48,10 @@ package actor PFNATSystem: PacketFilterSystem {
     private var enabled = true, parentAttached = true
     private var evaluations: UInt64 = 0
     private var states: [String] = []
-    private var journalProbe: (@Sendable () -> [String]?)?
-    /// The journalled sources at each load of a text with a nat section, before pfctl sees it (M08-T19).
-    package private(set) var journalAtNATLoads: [[String]?] = []
+    private var journalProbe: (@Sendable () -> PFTokenState)?
+    /// The journalled translation record at each load of a text with a nat section, before pfctl sees it (M08-T19).
+    package private(set) var journalAtNATLoads: [PFNATLoad] = []
+
     package enum Fault: Sendable, CaseIterable {
         case natReadError, natMismatch, filterReadError, filterMismatch, canaryReadError, tableError
     }
@@ -52,10 +66,6 @@ package actor PFNATSystem: PacketFilterSystem {
         if enabled, parentAttached {
             evaluations += 1
         }
-    }
-
-    package func seedState(_ line: String) {
-        states.append(line)
     }
 
     /// `.fails` makes the en0 flush fail; `.leavesStates` makes every flush succeed without removing a state.
@@ -202,9 +212,9 @@ package actor PFNATSystem: PacketFilterSystem {
 
     package func run(arguments: [String], input: Data, deadline _: TimeInterval) throws -> PFCommandResult {
         calls.append(arguments)
-        defer { checkInvariant(arguments); anchorAfter.append(loaded) }
+        defer { checkInvariant(arguments); anchorAfter.append(loaded); ownedAfter.append(enabled && referenced) }
         if arguments.contains("-f"), String(decoding: input, as: UTF8.self).contains("nat on"), let journalProbe {
-            journalAtNATLoads.append(journalProbe())
+            journalAtNATLoads.append(.init(journalProbe(), commit: !arguments.contains("-n")))
         }
         if let result = injected(arguments, input: input) {
             return result
@@ -322,11 +332,15 @@ package actor PFNATSystem: PacketFilterSystem {
 
 /// M08-T19 additions: the state table, a journal probe at nat loads and the empty read-back fault.
 package extension PFNATSystem {
+    func seedState(_ line: String) {
+        states.append(line)
+    }
+
     var stateLines: [String] {
         states
     }
 
-    func probeJournal(_ probe: @escaping @Sendable () -> [String]?) {
+    func probeJournal(_ probe: @escaping @Sendable () -> PFTokenState) {
         journalProbe = probe
     }
 

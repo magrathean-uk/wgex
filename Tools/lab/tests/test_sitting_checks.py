@@ -378,6 +378,18 @@ class Fake(C.Runner):
         return [result for result in self.log if result.argv[0] == program]
 
 
+class TickingFake(Fake):
+    """A Fake whose clock moves on by `tick` seconds at every reading, as a real one does."""
+
+    def __init__(self, tick, rules=()):
+        super().__init__(rules)
+        self.tick = tick
+
+    def monotonic(self):
+        self.t += self.tick
+        return self.t
+
+
 def ok(out="", err=""):
     return (0, out, err)
 
@@ -581,8 +593,8 @@ class DisarmAndAbort(Base):
                 self.assertIn("NOT-DISARMED", text)
                 self.assertNotIn("armed-empty", text)
 
-    def abort(self, reply_rc, docs):
-        return Fake([([CLI, "cutover", "abort", "--json"], (reply_rc, js(docs[0]), "")), status_rule(*docs)])
+    def abort(self, reply_rc, docs, reply=None):
+        return Fake([([CLI, "cutover", "abort", "--json"], (reply_rc, js(reply or docs[0]), "")), status_rule(*docs)])
 
     def test_abort_accepts_completed_rollback_reasons_and_no_trial(self):
         # Round 4 item 3: timeout and startFailed rollbacks are already complete; abort returns without a new reason.
@@ -595,6 +607,18 @@ class DisarmAndAbort(Base):
         self.assertIn("no trial exists", text)
         failures = status(cutover={"state": "rolledBack", "reason": "aborted"}, cutoverRollbackFailures=["removeDNS"])
         self.passes(["abort"], self.abort(0, [failures]))
+
+    def test_abort_is_judged_on_the_status_read_after_it_not_on_its_reply(self):
+        done = status(cutover={"state": "rolledBack", "reason": "aborted"})
+        busy = status(cutover={"state": "rolledBack", "reason": "aborted"}, operationInFlight=True)
+        for after, rc in ((done, 0), (busy, 1)):
+            with self.subTest(rc=rc):
+                fake = self.abort(0, [after], reply=done)
+                code, text, _ = self.check(["abort"], fake)
+                self.assertEqual(code, rc, text)
+                self.assertEqual([argv[1:] for argv, _ in fake.timeouts], [["cutover", "abort", "--json"], ["status", "--json"]])
+                if rc:
+                    self.assertIn("an operation is still in flight", text)
 
     def test_abort_failures(self):
         rolled = {"state": "rolledBack", "reason": "aborted"}
@@ -1023,6 +1047,42 @@ class TunnelLayouts(Base):
         self.assertEqual(C.resolver_interface(scutil_dns(DNSIP, "utun8")), "utun8")
         self.assertIsNone(C.resolver_interface("DNS configuration\n\nresolver #1\n  nameserver[0] : 1.1.1.1\n"))
 
+    def test_only_the_first_default_resolver_counts(self):
+        # The scoped section numbers its resolvers from 1 again; what it says never fills a gap in the default one.
+        def block(server, interface, number=1):
+            return "\nresolver #%d\n" % number + ("  nameserver[0] : %s\n" % server if server else "") + (
+                "  if_index : 31 (%s)\n" % interface if interface else "") + "  flags    : Request A records\n"
+
+        default, scoped = "DNS configuration\n", "\nDNS configuration (for scoped queries)\n"
+        for name, listing, server, on_tunnel in (
+                ("no interface", lambda utun: default + block(DNSIP, None) + scoped + block(DNSIP, utun), DNSIP, False),
+                ("no name server", lambda utun: default + block(None, utun) + scoped + block(DNSIP, utun), None, True),
+                ("second resolver", lambda utun: default + block(DNSIP, None) + block(DNSIP, utun, 2), DNSIP, False),
+                ("scoped only", lambda utun: scoped.lstrip() + block(DNSIP, utun), None, False),
+                ("empty default", lambda utun: default + scoped + block(DNSIP, utun), None, False),
+                ("complete", lambda utun: default + block(DNSIP, utun) + scoped + block("192.0.2.53", "en0"), DNSIP, True)):
+            with self.subTest(name):
+                self.assertEqual(C.first_resolver(listing("utun8")), server)
+                self.assertEqual(C.resolver_interface(listing("utun8")), "utun8" if on_tunnel else None)
+
+                def answering(utun, fake):
+                    fake.rules.insert(0, (("/usr/sbin/scutil", "--dns"), ok(listing(utun))))
+                    return fake
+
+                s3 = ["s3", "--phys", "en0", "--dns", DNSIP]
+                fake = answering("utun4", Fake(network_rules(), healthy_captures()))
+                if server:
+                    self.passes(s3, fake)
+                else:
+                    self.fails(s3, fake, "resolver #1 is None, not %s" % DNSIP)
+                fake = answering("utun8", self.baseline())
+                if server and on_tunnel:
+                    self.passes(self.ARGS, fake)
+                elif on_tunnel:
+                    self.fails(self.ARGS, fake, "resolver #1 is None, not %s" % DNSIP)
+                else:
+                    self.fails(self.ARGS, fake, "resolver #1 is on None, not on utun8")
+
     def test_baseline_scoped_layout_of_14_nov_passes(self):
         fake = self.baseline()
         text = self.passes(self.ARGS, fake)
@@ -1142,6 +1202,49 @@ class Watches(Base):
         for _, timeout in fake.timeouts:
             self.assertIsNotNone(timeout)
             self.assertLessEqual(timeout, 120)
+
+    def test_leakwatch_measures_with_a_fraction_of_a_second_to_spare(self):
+        # 50 samples of 0.37 s with 2 s between them leave 1.5 s: one more request of one second still fits.
+        def watch(last):
+            def answer(argv, fake):
+                if fake.t > 118:
+                    return last(argv, fake)
+                fake.t += 0.27  # and the 0.1 s that Fake.run adds
+                return http(VPS4)
+
+            return TickingFake(1e-6, [(["/usr/bin/curl", "-4"], answer)])
+
+        def hang(argv, fake):
+            fake.t += float(argv[argv.index("--max-time") + 1])
+            return (28, "", "curl: (28) timed out\n")
+
+        healthy = watch(lambda argv, fake: http(VPS4))
+        text = self.passes(["leakwatch", "--vps4", VPS4], healthy)
+        self.assertIn("no outage seen", text)
+        self.assertNotIn("not asked", text)
+        outage = watch(hang)
+        self.assertIn("exit 28", self.fails(["leakwatch", "--vps4", VPS4], outage, "VPS4 did not return within 120"))
+        for fake in (healthy, outage):
+            self.assertEqual(len(fake.timeouts), 51)
+            for (argv, timeout), start in zip(fake.timeouts, fake.starts):
+                self.assertLessEqual(start + float(argv[argv.index("--max-time") + 1]), 120)
+                self.assertLessEqual(start + timeout, 120.001)
+
+    def test_leakwatch_adds_no_outage_when_the_budget_runs_out_before_a_request(self):
+        def watch(first):
+            fake = TickingFake(0.2, [(["/usr/bin/curl", "-4"], first)])
+            # 1.1 s are left when the watch looks, and less than one when the probe does.
+            fake.sleep = lambda seconds: setattr(fake, "t", 118.9)
+            return fake
+
+        fake = watch(http(VPS4))
+        self.assertIn("no outage seen", self.passes(["leakwatch", "--vps4", VPS4], fake))
+        self.assertEqual(len(fake.timeouts), 1)
+        # An outage that was measured still stands, and a watch without any request proves nothing.
+        self.fails(["leakwatch", "--vps4", VPS4], watch(DNS_FAIL), "VPS4 did not return within 120")
+        fake = TickingFake(0.6)
+        self.fails(["leakwatch", "--vps4", VPS4, "--window", "2"], fake, "no probe ran")
+        self.assertEqual(fake.timeouts, [])
 
     def test_phasewatch_reply_after_the_window_fails(self):
         def answer(argv, fake):

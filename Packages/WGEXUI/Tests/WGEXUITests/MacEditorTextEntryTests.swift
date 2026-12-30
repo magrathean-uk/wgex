@@ -69,7 +69,7 @@
             #expect(host.window.makeFirstResponder(name))
             host.type("wgex")
             #expect(model.draft.name == "wgex", "every typed character lands in Name")
-            #expect(host.focusedField != nil, "Name keeps the focus after the empty-name caption goes")
+            #expect(host.focusedField === name, "Name keeps the focus after the empty-name caption goes")
         }
 
         @Test func `typing an address after the name keeps every character`() throws {
@@ -84,7 +84,7 @@
             #expect(host.window.makeFirstResponder(addresses))
             host.type("10.250.0.2/32")
             #expect(model.draft.addresses == "10.250.0.2/32")
-            #expect(host.focusedField != nil)
+            #expect(host.focusedField === addresses)
         }
 
         @Test func `Return in Edit as Text is a new line and does not save`() async throws {

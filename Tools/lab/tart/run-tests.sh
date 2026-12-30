@@ -5,8 +5,11 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
-suite="${1:-smoke}"
-(($# == 0)) || shift
+suite=smoke
+if (($# > 0)) && [[ "$1" != --keep ]]; then
+  suite="$1"
+  shift
+fi
 keep=0
 if [[ "${1:-}" == --keep ]]; then
   keep=1
@@ -17,7 +20,10 @@ fi
 lab_connect
 guest_is_lab
 # Require a reset source before testing; never destroy a guest on a guard failure.
-if [[ "$keep" == 0 ]]; then lab_inventory_is "$LAB_VM-approved" stopped || lab_die 'approved snapshot missing or running'; fi
+if [[ "$keep" == 0 ]]; then
+  reset_source="$(lab_snapshot approved)"
+  lab_inventory_is "$reset_source" stopped || lab_die 'approved snapshot missing or running'
+fi
 reset_after_suite() {
   local status=$?
   trap - EXIT

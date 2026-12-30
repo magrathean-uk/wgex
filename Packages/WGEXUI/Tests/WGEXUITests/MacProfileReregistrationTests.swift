@@ -32,7 +32,7 @@
 
             let repository = MacProfileRepository(container: root, store: store, secrets: secrets)
             var asked: [UUID] = []
-            let sent = try await repository.registerMissing { profile in
+            let sent = try await repository.registerMissing { profile, _ in
                 asked.append(profile.id)
                 return profile.id != kept.id
             }
@@ -43,7 +43,7 @@
             #expect(keys > 0)
 
             // A service that refuses one query or install leaves the rest to go ahead, and the next connection tries again.
-            let again = try await repository.registerMissing { profile in
+            let again = try await repository.registerMissing { profile, _ in
                 if profile.id == kept.id {
                     throw TunnelError.busy
                 }
@@ -77,9 +77,9 @@
 
             let relaunched = MacProfileRepository(container: root, store: store, secrets: secrets)
             #expect(relaunched.isUnacknowledged(saved.id))
-            try await relaunched.registerMissing { _ in throw TunnelError.busy }
+            try await relaunched.registerMissing { _, _ in throw TunnelError.busy }
             #expect(relaunched.isUnacknowledged(saved.id))
-            let sent = try await relaunched.registerMissing { _ in true }
+            let sent = try await relaunched.registerMissing { _, _ in true }
             #expect(sent == [saved.id])
             #expect(!relaunched.isUnacknowledged(saved.id))
 
@@ -194,32 +194,37 @@
             let store = ProfileStore(container: root, admitsIncomplete: true)
             let secrets = InMemorySecretStore()
             let parsed = try EditorFixtures.parsed()
-            let complete = try await MacProfileRepository(container: root, store: store, secrets: secrets)
-                .save(parsed.profile, secrets: parsed.secrets, previous: nil)
-            var routeless = try EditorFixtures.profile()
+            let saving = MacProfileRepository(container: root, store: store, secrets: secrets)
+            let complete = try await saving.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            // As an earlier version left it: saved with its keys, its routes empty by today's rules.
+            let second = try EditorFixtures.parsed()
+            var routeless = try await saving.save(second.profile, secrets: second.secrets, previous: nil)
             for index in routeless.peers.indices {
                 routeless.peers[index].allowedIPs = []
             }
             try await store.save(routeless)
             #expect(!routeless.peers.isEmpty && !routeless.isComplete)
+            #expect(try await Self.keyCount(secrets, [complete, routeless]) == 2)
 
+            var refuses = true
             var removed: [UUID] = []
             var purged: [Bool] = []
             let repository = MacProfileRepository(
                 container: root, store: store, secrets: secrets,
-                removeProfile: { id, purge in removed.append(id); purged.append(purge) },
+                removeProfile: { id, purge in
+                    removed.append(id); purged.append(purge)
+                    if refuses { throw TunnelError.busy }
+                },
             )
-            try await repository.registerMissing { _ in false }
+            // A service that refuses is asked again on the next connection.
+            try await repository.registerMissing { _, _ in false }
             #expect(removed == [routeless.id])
-            #expect(purged == [false], "the keys stay")
+            refuses = false
+            try await repository.registerMissing { _, _ in false }
+            #expect(removed == [routeless.id, routeless.id])
+            #expect(purged == [false, false], "the keys stay")
             #expect(try await Set(store.list().map(\.id)) == [complete.id, routeless.id])
-
-            // A service that refuses now is asked again on the next connection.
-            let refusing = MacProfileRepository(
-                container: root, store: store, secrets: secrets,
-                removeProfile: { _, _ in throw TunnelError.busy },
-            )
-            try await refusing.registerMissing { _ in false }
+            #expect(try await Self.keyCount(secrets, [complete, routeless]) == 2)
         }
 
         /// M04-T34 review: a verified reconnect during a save dropped the pass, and the lost tunnels stayed missing until
@@ -254,19 +259,46 @@
             await repository.whenIdle { passes += 1 }
             #expect(passes == 2)
         }
+    }
 
+    private extension MacProfileReregistrationTests {
         @Test
-        func `a verified install on each connection asks the app to install missing tunnels`() async {
+        func `a verified install on each connection asks the app to install missing tunnels`() async throws {
             let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false))
             var ready = 0
             model.daemonHooks.secureInstallStatus = { .needsAttention(.bundleWritable) }
             model.daemonHooks.daemonReady = { ready += 1 }
+            // Only connection events start a read; each is awaited before the answer changes.
             model.receiveConnection(.connected(daemonBuild: 1))
-            await model.refreshSecureInstall()
+            let unverified = try #require(model.secureInstallTask)
+            await unverified.value
             #expect(ready == 0)
+
+            // A verified answer that arrives after its connection has gone counts for nothing.
+            var held: CheckedContinuation<Void, Never>?
+            model.daemonHooks.secureInstallStatus = {
+                await withCheckedContinuation { held = $0 }
+                return .verified
+            }
+            model.receiveConnection(.connected(daemonBuild: 1))
+            let superseded = try #require(model.secureInstallTask)
+            for _ in 0 ..< 10000 where held == nil {
+                await Task.yield()
+            }
+            let late = try #require(held)
+            model.receiveConnection(.disconnected(lastError: nil))
+            late.resume()
+            await superseded.value
+            #expect(ready == 0)
+
             model.daemonHooks.secureInstallStatus = { .verified }
-            await model.refreshSecureInstall()
-            #expect(ready >= 1)
+            for connection in 1 ... 2 {
+                model.receiveConnection(.connected(daemonBuild: 1))
+                let verified = try #require(model.secureInstallTask)
+                await verified.value
+                #expect(ready == connection)
+                model.receiveConnection(.disconnected(lastError: nil))
+            }
         }
 
         private static func keyCount(_ store: InMemorySecretStore, _ profiles: [TunnelProfile]) async throws -> Int {

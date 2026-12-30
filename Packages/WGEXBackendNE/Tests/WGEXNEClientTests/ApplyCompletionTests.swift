@@ -178,7 +178,8 @@ private struct ApplyCompletionTests {
     func `a restart the status stream never shows still completes`(connectsAtOnce: Bool) async throws {
         let (system, client, _, original) = try await connected(connectsAtOnce ? .connectsAtOnce : .held)
         var updates = Updates(client)
-        _ = await updates.until { isActive($0, original) }
+        let before = await updates.until { isActive($0, original) }
+        let mark = updates.seen.count
         let profile = flagsEdited(original)
         let install = Task { try await client.install(profile) }
         if !connectsAtOnce {
@@ -188,10 +189,28 @@ private struct ApplyCompletionTests {
         }
         try await install.value
         #expect(await system.running[profile.id]?.profileRevision == NEManagerClient.profileRevision(profile))
-        // Nothing reached the report between the edit and this marker.
-        await system.emit(profile.id, .reasserting)
-        let next = await updates.until { _ in true }
-        guard case .reasserting = next?.phase else { Issue.record("The stream showed the restart"); return }
+        // The new session is reported all the same, under a generation of its own.
+        let after = await updates.until { isActive($0, profile) }
+        let earlier = try #require(generation(before))
+        #expect(generation(after) == earlier.next())
+        #expect(updates.seen.dropFirst(mark).allSatisfy { $0.phase != .idle })
+        await client.shutdown()
+    }
+
+    /// The stream shows the session leave connected for connecting and no more: that is a new session.
+    @Test
+    func `a connected tunnel seen connecting again gets a new generation, and a reassertion keeps it`() async throws {
+        let (system, client, _, original) = try await connected()
+        var updates = Updates(client)
+        let first = await updates.until { isActive($0, original) }
+        await system.emit(original.id, .reasserting)
+        await system.emit(original.id, .connected)
+        let reasserted = await updates.until { isActive($0, original) }
+        #expect(generation(reasserted) == generation(first))
+        await system.emit(original.id, .connecting)
+        await system.emit(original.id, .connected)
+        let again = await updates.until { isActive($0, original) }
+        #expect(try #require(generation(again)) > #require(generation(first)))
         await client.shutdown()
     }
 
@@ -352,4 +371,55 @@ private struct ApplyCompletionTests {
         #expect(outcome([.disconnecting, .disconnected]) == .failed)
         #expect(outcome([.disconnected, .invalid]) == .failed)
     }
+}
+
+// MARK: A stream that is behind the restart it was not asked about
+
+private extension ApplyCompletionTests {
+    @Test
+    func `a connecting status the stream delivers after a restart was confirmed starts no new session`() async throws {
+        let (system, client, _, original) = try await connected(.connectsAtOnce)
+        var updates = Updates(client)
+        let before = try await #require(generation(updates.until { isActive($0, original) }))
+        let profile = flagsEdited(original)
+        try await client.install(profile)
+        let restarted = await updates.until { isActive($0, profile) && generation($0) == before.next() }
+        let mark = updates.seen.count
+        await system.replay(profile.id, .connecting)
+        await system.emit(profile.id, .reasserting)
+        _ = await updates.until { isReasserting($0) }
+        await system.emit(profile.id, .connected)
+        let after = await updates.until { isActive($0, profile) }
+        #expect(generation(after) == generation(restarted))
+        #expect(updates.seen.dropFirst(mark).allSatisfy { isActive($0, profile) || isReasserting($0) })
+        await client.shutdown()
+    }
+
+    @Test
+    func `a tunnel coming up again before the stream showed its restart is still reported as coming up`() async throws {
+        let (system, client, _, original) = try await connected(.connectsAtOnce)
+        var updates = Updates(client)
+        let before = try await #require(generation(updates.until { isActive($0, original) }))
+        let profile = flagsEdited(original)
+        try await client.install(profile)
+        let restarted = await updates.until { isActive($0, profile) && generation($0) == before.next() }
+        await system.emit(profile.id, .connecting)
+        let again = await updates.until { isPreparing($0) }
+        #expect(try #require(generation(again)) > #require(generation(restarted)))
+        await client.shutdown()
+    }
+}
+
+private func isPreparing(_ status: TunnelStatus) -> Bool {
+    if case .preparing = status.phase {
+        return true
+    }
+    return false
+}
+
+private func isReasserting(_ status: TunnelStatus) -> Bool {
+    if case .reasserting = status.phase {
+        return true
+    }
+    return false
 }

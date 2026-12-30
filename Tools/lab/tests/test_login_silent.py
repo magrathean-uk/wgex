@@ -126,10 +126,13 @@ class Guest:
         self.auto_login, self.hide_dock, self.console, self.running = False, False, "lab", True
         self.relogin, self.login_launch, self.menu_works = True, True, True
         self.window_open = True
-        self.calls = []
+        # order: the list of the driver's steps, which the logouts and menu openings join.
+        self.calls, self.order = [], []
 
     def action(self, action, *args, check=True, **kw):
         self.calls.append((action,) + args)
+        if action in ("logout", "menu-open"):
+            self.order.append((action,))
         if action == "login-item-state":
             return f"autoConnectAtLogin={'true' if self.auto_login else 'false'}\nhideDockIcon={'true' if self.hide_dock else 'false'}\n".encode()
         if action == "logout":
@@ -154,7 +157,7 @@ def driven(guest, **overrides):
     runner = replay.RecordedRunner()
     live = LIVE.Session("fixture", {}, runner=runner)
     live.profile_ids["full4"] = PROFILE
-    order = []
+    order = guest.order
 
     def startup(window, option):
         order.append(("startup", option))
@@ -201,7 +204,11 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(records, [dict(state="protected", role="afterLoginLaunch")])
         self.assertLess(order.index(("hideDock", False)), order.index(("lab", "gui", "run", "open", "-a", "WGEX")))
         self.assertLess(order.index(("lab", "gui", "run", "open", "-a", "WGEX")), order.index(("startup", "login")))
-        self.assertEqual(names.count("prevent"), 1, "the reopen-state prevention is applied once, before the first logout")
+        self.assertEqual(names.count("prevent"), 1, "the reopen-state prevention is applied once")
+        cycle = [step for step in order if step[0] in ("quit", "prevent", "logout", "settle", "menu-open")]
+        after_logout = [("logout",), ("settle", "login"), ("menu-open",)]
+        self.assertEqual(cycle, [("quit",), ("quit",), ("prevent",), *after_logout, ("quit",), *after_logout],
+                         "the ordinary launch quits; each variant quits before its logout, after the one prevention")
         self.assertEqual(order.count(("hideDock", True)), 1)
         self.assertEqual([step for step in order if step[0] == "click"], [("click", LIVE.MENU_OPEN_WINDOW, "1")] * 2)
         self.assertEqual(order.count(("settle", "login")), 2, "the login's load settles once per login, before the menu opens")
@@ -211,13 +218,6 @@ class DriverTests(unittest.TestCase):
         checks = {item["name"]: item for item in V.row_checks("login-silent", observation)}
         self.assertTrue(all(item["met"] for item in checks.values()), [name for name, item in checks.items() if not item["met"]])
         self.assertTrue(row["protectedWithoutAction"])
-
-    def test_each_variant_quits_before_its_logout_and_prevention_precedes_the_first_logout(self):
-        guest = Guest()
-        live, order, _ = driven(guest)
-        logouts = [index for index, call in enumerate(guest.calls) if call[0] == "logout"]
-        self.assertEqual(len(logouts), 2)
-        self.assertEqual(order.count(("quit",)), 3, "the ordinary launch and each variant quit first")
 
     def test_no_console_login_is_the_named_gap(self):
         guest = Guest()

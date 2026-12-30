@@ -29,7 +29,7 @@ private struct CLITests {
         var status = TunnelStatus.idle
         status.protection = .blocked; status.recoveryFailureReason = .noPrimaryInterface
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let result = await cli.run(["status", "--json"])
         #expect(result.exitCode == 0)
         #expect(result.output.contains("\"recoveryFailureReason\":1"))
@@ -39,7 +39,7 @@ private struct CLITests {
     @Test
     func `status text and JSON goldens`() async throws {
         let (_, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         #expect(await cli.run(["status"]) == CLIResult(
             exitCode: 0,
             output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
@@ -65,7 +65,7 @@ private struct CLITests {
     func `doctor identifiers reachability service and secure install goldens`() async {
         let (_, _, _, client) = clientFixture()
         let ids = BuildIdentifiers(base: "com.example.fixture.dev", team: "TESTTEAM00")
-        let cli = WGEXCLICore(client: client, service: CLIServiceState(), identifiers: ids, plistExists: { true })
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), identifiers: ids, plistExists: { true }, catalog: .empty)
         let expected = "app: com.example.fixture.dev\ncli: com.example.fixture.dev.cli\ndaemon: com.example.fixture.dev.daemon\n"
             + "version: 1.0 (build 10)\nserviceVersion: 1.0 (build 10)\n"
             + "daemonReachable: true\nserviceState: requiresApproval\nsecureInstall: verified\n"
@@ -80,7 +80,7 @@ private struct CLITests {
     @Test
     func `up has no secret store and down routes through owner checked dispatcher`() async {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         #expect(await cli.run(["up", service.id.uuidString]) == CLIResult(
             exitCode: 3,
             output: "secretsUnavailable: open WGEX to connect\n",
@@ -111,7 +111,7 @@ private struct CLITests {
             for: cutover ? .startCutover : .startIntent,
         )
         let args = cutover ? ["cutover", "start", service.id.uuidString, "--confirm-within", "60s"] : ["up", service.id.uuidString]
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args + (json ? ["--json"] : []))
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(args + (json ? ["--json"] : []))
         #expect(result.exitCode == 8)
         #expect(result.output.contains("underlayResolverNoAnswer"))
         #expect(result.output.contains("No answer from the underlay resolver"))
@@ -123,7 +123,7 @@ private struct CLITests {
     func `doctor reports unavailable daemon without service mutations`() async {
         let (_, _, transport, client) = clientFixture()
         await transport.failConnections(1)
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let result = await cli.run(["doctor", "--json"])
         #expect(result.exitCode == 1)
         #expect(result.output.contains("\"daemonReachable\":false"))
@@ -134,7 +134,7 @@ private struct CLITests {
     func `doctor names a service that refuses because a newer build has run`() async {
         let (_, _, transport, client) = clientFixture()
         await transport.override(.error(.downgradeDetected))
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let text = await cli.run(["doctor"])
         #expect(text.exitCode == 4)
         #expect(text.output.hasPrefix(
@@ -153,7 +153,7 @@ private struct CLITests {
             protocolVersion: toolIsOlder ? Envelope.currentProtocolVersion : Envelope.currentProtocolVersion - 1, minimumClientBuild: 1,
         )))
         let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10)
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let text = await cli.run(["doctor"])
         #expect(text.exitCode == (toolIsOlder ? 4 : 17))
         #expect(!text.isError)
@@ -176,7 +176,7 @@ private struct CLITests {
     @Test
     func `an error goes to standard error, a report and all JSON to standard output`() async {
         let (service, _, transport, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         #expect(await cli.run([]).isError)
         #expect(await !cli.run(["--json"]).isError)
         #expect(await cli.run(["up", service.id.uuidString]).isError)
@@ -200,7 +200,7 @@ private struct CLITests {
             operations: .init(register: {}, unregister: {}, status: { queried.withLock { $0 = true }; return .notFound }, openApproval: {}),
             isDebugBuild: false,
         )
-        let cli = WGEXCLICore(client: client, service: service, plistExists: { false })
+        let cli = WGEXCLICore(client: client, service: service, plistExists: { false }, catalog: .empty)
         let text = await cli.run(["doctor"])
         #expect(text.exitCode == (reachable ? 0 : 1))
         #expect(text.output.contains("serviceState: unavailable (query from the app; the CLI runs outside the app bundle)\n"))
@@ -219,12 +219,39 @@ private struct CLIFailureCategoriesTests {
     func `down without UUID resolves the current intent before reporting acceptance`() async {
         let (service, _, _, client) = clientFixture()
         await service.configureStop(status: .idle, error: .tunnel(.backendUnavailable))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down"])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["down"])
         #expect(result == CLIResult(
             exitCode: 0,
             output: "stopped: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
         ))
         #expect(await service.requests.contains(.stop(profileID: service.id, reason: .userRequested)))
+        await client.disconnect()
+    }
+
+    /// #351: each `wgex` run starts unconnected, so whatever connecting does comes before the stop.
+    @Test(arguments: [false, true])
+    func `down on a fresh client sends its stop before it reads any status`(named: Bool) async throws {
+        let (service, _, transport, client) = clientFixture()
+        await transport.override(.error(.busy), for: .status)
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
+        let result = await cli.run(["down"] + (named ? [service.id.uuidString] : []))
+        #expect(result == CLIResult(exitCode: 12, output: "stop accepted (status unavailable)\n"))
+        let kinds = await transport.requests.map(\.kind)
+        let stop = try #require(kinds.firstIndex(of: named ? .stop : .stopCurrent))
+        #expect(kinds.count { $0 == .stop || $0 == .stopCurrent } == 1)
+        #expect(try stop < #require(kinds.firstIndex(of: .status)))
+        #expect(kinds.contains(.hello) && kinds.contains(.subscribeEvents))
+        await client.disconnect()
+    }
+
+    @Test
+    func `a refused stop on a fresh client reports the refusal`() async {
+        let (service, _, transport, client) = clientFixture()
+        await transport.override(.error(.busy), for: .status)
+        await transport.override(.error(.notAuthorised(.notOwner)), for: .stop)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["down", service.id.uuidString])
+        #expect(result.exitCode != 0 && result.exitCode != 12)
+        #expect(await !transport.requests.contains(.status))
         await client.disconnect()
     }
 
@@ -234,7 +261,7 @@ private struct CLIFailureCategoriesTests {
         _ = try await client.connect()
         await transport.override(.error(.disconnected), for: .status)
         let args = ["down", service.id.uuidString] + (json ? ["--json"] : [])
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(args)
         #expect(result.exitCode == 12)
         #expect(result
             .output == (json ? "{\"result\":\"stopAccepted\",\"statusAvailable\":false}\n" : "stop accepted (status unavailable)\n"))
@@ -252,7 +279,7 @@ private struct CLIFailureCategoriesTests {
         }
         await service.configureStop(status: status, error: teardownError ? .tunnel(.backendUnavailable) : nil)
         await dispatcher.setRecovering(true)
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let text = await cli.run(["down", service.id.uuidString])
         #expect(text == CLIResult(
             exitCode: failedStatus ? 18 : 0,
@@ -276,7 +303,7 @@ private struct CLIFailureCategoriesTests {
             status.protection = .unknown; status.recoveryFailureReason = .reconciliationFailed
         }
         await service.configureStop(status: status, error: .protectionUnknown(reason: "opaque adapter detail"))
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let text = await cli.run(["down", service.id.uuidString])
         #expect(text == CLIResult(
             exitCode: 12,
@@ -301,7 +328,8 @@ private struct CLIFailureCategoriesTests {
         var status = TunnelStatus.idle
         status.phase = phase
         await service.configureStop(status: status, error: nil)
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down", service.id.uuidString, "--json"])
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
+        let result = await cli.run(["down", service.id.uuidString, "--json"])
         #expect(result.exitCode == 18)
         #expect(result.output.contains("\"result\":\"stopAccepted\""))
         await client.disconnect()
@@ -314,7 +342,7 @@ private struct CLIFailureCategoriesTests {
         status.activeProfileID = inFlight ? nil : service.id
         status.operationInFlight = inFlight
         await service.configureStop(status: status, error: .tunnel(.backendUnavailable))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down", service.id.uuidString])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["down", service.id.uuidString])
         #expect(result.exitCode != 0)
         #expect(!result.output.contains("stopped"))
         await client.disconnect()
@@ -325,7 +353,7 @@ private struct CLIFailureCategoriesTests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(error))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down"])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["down"])
         #expect(result.exitCode != 0)
         #expect(!result.output.contains("stopped"))
         await client.disconnect()
@@ -341,7 +369,7 @@ private struct CLIFailureCategoriesTests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(error))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", UUID().uuidString, "--json"])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["up", UUID().uuidString, "--json"])
         #expect(result == CLIResult(exitCode: code, output: "{\"error\":\"\(category)\"}\n"))
         await client.disconnect()
     }
@@ -352,7 +380,7 @@ private struct CLIFailureCategoriesTests {
         _ = try await client.connect()
         await transport.override(.error(.unsupportedProtocolVersion(10)))
         let args = ["up", UUID().uuidString] + (json ? ["--json"] : [])
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(args)
         let message = "The background service is from a different version of WGEX."
         let next = "Open the WGEX app to finish the update."
         #expect(result.exitCode == 17)
@@ -368,7 +396,7 @@ private struct CLIFailureCategoriesTests {
         _ = try await client.connect()
         await transport.override(.error(.tunnel(.anotherVPNActive)))
         let args = ["up", UUID().uuidString] + (json ? ["--json"] : [])
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(args)
         let message = "Another VPN, or the official WireGuard app, seems to be connected on this Mac, so WGEX did not connect."
         let next = "Turn the other VPN off first, then try again."
         #expect(result.exitCode == 26)
@@ -383,7 +411,7 @@ private struct CLIFailureCategoriesTests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(.malformedMessage))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", UUID().uuidString])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["up", UUID().uuidString])
         #expect(result.exitCode == 17)
         #expect(result.output.hasPrefix("protocol: The background service gave an answer this tool could not read."))
         #expect(result.output.hasSuffix("Open the WGEX app to finish the update.\n"))
@@ -400,7 +428,7 @@ private struct CLIFailureCategoriesTests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(error))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", UUID().uuidString])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["up", UUID().uuidString])
         #expect(result.exitCode == code)
         #expect(!result.output.contains("protection is blocked"))
         await client.disconnect()
@@ -412,7 +440,7 @@ private struct CLIFailureCategoriesTests {
         var status = TunnelStatus.idle
         status.phase = .failed(.engine(code: -5), blockedByPolicy: false, needsSecrets: false)
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let cli = WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty)
         let result = await cli.run(["status", "--json"])
         #expect(result.exitCode == 0)
         #expect(result.output.contains("\"phase\":\"failed\""))
@@ -426,7 +454,7 @@ private struct CLIFailureCategoriesTests {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
         await transport.override(.error(.notAuthorised(.notOwner)))
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status", "--json"])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["status", "--json"])
         #expect(result.exitCode == 4)
         #expect(result.output.contains("unauthorised"))
         await client.disconnect()
@@ -436,9 +464,36 @@ private struct CLIFailureCategoriesTests {
     func `recovering CLI reports measured unprotected instead of inventing blocking`() async {
         let (service, dispatcher, _, client) = clientFixture()
         await dispatcher.setRecovering(true)
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", service.id.uuidString])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState(), catalog: .empty).run(["up", service.id.uuidString])
         #expect(result.exitCode == 5)
         #expect(result.output.contains("protection=unprotected"))
+        await client.disconnect()
+    }
+}
+
+private extension CLIFailureCategoriesTests {
+    /// Each read is held at the startup fence, so none follows the four of `observe`.
+    @Test(arguments: [["status"], ["status", "--json"], ["cutover", "status"], ["cutover", "status", "--json"]])
+    func `a status that stays recovering ends after its four reads`(_ arguments: [String]) async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        let before = await transport.requests.count
+        await transport.override(.error(.recovering))
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(arguments)
+        #expect(result.exitCode == 5)
+        #expect(!result.output.contains("protection="))
+        let reads = await transport.requests.dropFirst(before).filter { $0.kind == .status }
+        #expect(reads == Array(repeating: Request.statusTelemetry, count: 4))
+        await client.disconnect()
+    }
+
+    @Test
+    func `a status that answers on the fourth read is shown`() async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        await transport.queue(Array(repeating: .error(.recovering), count: 3), for: .status)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status"])
+        #expect(result.exitCode == 0)
         await client.disconnect()
     }
 }

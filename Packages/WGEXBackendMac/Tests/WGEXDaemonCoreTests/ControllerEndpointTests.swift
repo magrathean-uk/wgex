@@ -52,6 +52,47 @@ private struct ControllerEndpointTests {
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
     }
 
+    @Test(arguments: [true, false])
+    func `a due retry that waited for the slot does nothing once it is stale`(replaced: Bool) async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        await harness.ports.setAnswers(["192.0.2.1"])
+        _ = try await harness.start()
+        let controller = harness.controller
+        harness.clock.advance(.seconds(10)); try await controller.tick()
+        try await waitForCondition { harness.clock.pendingSleeps.contains(.seconds(5)) }
+        let parking = Parking()
+        let (parked, sink) = AsyncStream<Void>.makeStream()
+        let busy = Watched {
+            try await controller.maintenance { _, _ in await parking.park(cancellable: false) { sink.yield(()) } }
+        }
+        defer { busy.cancel(); parking.release() }
+        for await _ in parked {
+            break
+        }
+        harness.clock.advance(.seconds(5)) // The retry is due and waits behind the parked operation.
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        let restart: Watched<Generation>?
+        if replaced {
+            let before = await controller.currentGeneration
+            restart = Watched { try await harness.start() }
+            try await waitForCondition { await controller.currentGeneration != before }
+        } else {
+            restart = nil
+            await controller.stopLookingForPeers()
+        }
+        parking.release()
+        _ = try? await busy.outcome()
+        _ = try await restart?.outcome().get()
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        try await waitForCondition { await controller.operation == nil }
+        #expect(harness.trace.calls.filter { $0 == "resolver.resolve" }.count == (replaced ? 2 : 1))
+        _ = try await controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+    }
+
     @Test
     func `successful handshake cancels a pending all candidates retry`() async throws {
         let harness = try ControllerHarness(); try await harness.install()
@@ -200,6 +241,32 @@ private struct ControllerEndpointTests {
         #expect(await StatusAssessment(status: harness.controller.status, platform: .mac).standing == .active)
     }
 
+    @Test
+    func `a stop that returns after its watchdog leaves the next tunnel's endpoints alone`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let controller = harness.controller, gate = StepGate(point: .createEngine)
+        let engine = try #require(await harness.ports.engine)
+        await engine.parkShutdown(using: gate)
+        let stop = Task {
+            _ = try? await controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+        }
+        await gate.wait()
+        let stale = await controller.operation
+        await controller.operationExpired(id: controller.operationID)
+        try await controller.reconcileAtStartup()
+        _ = try await harness.start()
+        let selected = await controller.selectedEndpoints
+        #expect(!selected.isEmpty)
+        await gate.release()
+        _ = await stale?.result
+        await stop.value
+        #expect(await controller.selectedEndpoints == selected)
+        harness.clock.advance(.seconds(10)); try await controller.tick()
+        #expect(await controller.selectedEndpoints != selected, "the silent server is still rotated")
+    }
+}
+
+private extension ControllerEndpointTests {
     /// A tunnel with nothing to send would otherwise wait for its first traffic; one that has sent already shakes hands itself.
     @Test(arguments: [UInt64(0), 148])
     func `a start asks a server for a handshake only when nothing was sent to it yet`(sent: UInt64) async throws {

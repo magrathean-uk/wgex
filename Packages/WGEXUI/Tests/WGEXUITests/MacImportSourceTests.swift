@@ -41,9 +41,14 @@
             #expect(throws: MacImportSources.Failure.self) { try MacImportSources.archive(data) }
         }
 
-        @Test(arguments: [Data(), Data(repeating: 0, count: 64), Data(repeating: 0, count: MacImportSources.maximumBytes + 1)])
-        func `malformed or oversized archives are rejected`(_ data: Data) {
-            #expect(throws: MacImportSources.Failure.self) { try MacImportSources.archive(data) }
+        @Test(arguments: [Data(), Data(repeating: 0, count: 64)])
+        func `malformed archives are rejected`(_ data: Data) {
+            #expect(throws: MacImportSources.Failure.invalid) { try MacImportSources.archive(data) }
+        }
+
+        /// The reader's own suite refuses a larger input; the Mac sources must read up to the same size.
+        @Test func `the Mac archive limit is the reader's`() {
+            #expect(MacImportSources.maximumBytes == ZipArchiveReader.maximumBytes)
         }
 
         // MARK: bounded memory through the production import path

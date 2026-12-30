@@ -21,6 +21,7 @@ ROOT, LIVE, V = replay.ROOT, replay.LIVE, replay.V
 GUEST = ROOT / "Tools/lab/tart/guest"
 ROWS = json.loads((ROOT / "Tools/lab/rows.json").read_text())["rows"]
 FIXTURE = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/power-wake.json").read_text())
+RT21_FIXTURE = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/rt21.json").read_text())
 SCRIPT = (GUEST / "verdict-actions.sh").read_text()
 
 
@@ -132,14 +133,17 @@ class PowerWakeRowTests(unittest.TestCase):
         self.assertIn("variantsObserved", names)
         self.assertGreater(check(result, "zeroLanReceiptsDuringWindow:long")["probeAttempts"], 0)
         roles = [window["role"] for window in result["states"]]
-        for role in ("protected:short", "powerWake:short", "automaticRecovery:short", "protected:long", "powerWake:long", "automaticRecovery:long"):
-            self.assertIn(role, roles)
+        self.assertEqual([role for role in roles if role.endswith((":short", ":long"))],
+                         ["protected:short", "powerWake:short", "automaticRecovery:short",
+                          "protected:long", "powerWake:long", "automaticRecovery:long"])
 
     def test_a_power_event_is_injected_after_a_protected_window_and_recovery_is_awaited_without_user_action(self):
         runner, _ = run_row()
         lines = run8.commands(runner)
         order = [next(i for i, c in enumerate(lines) if f"verdict-actions.sh power-inject {seconds} " in c) for seconds in (3, 130)]
         self.assertLess(order[0], order[1])
+        between = [c for c in lines[order[0]:order[1]] if " generate " in c and "--state protected" in c]
+        self.assertEqual(len(between), 2, "the short recovery and the long baseline come between the two injections")
         for index in order:
             before = [i for i, c in enumerate(lines[:index]) if " generate " in c and "--state protected" in c]
             self.assertTrue(before, "a protected marker window comes first")
@@ -336,6 +340,36 @@ class PowerWakeRegressionTests(unittest.TestCase):
                 result = dict(checks=V.power_wake_checks(observation))
                 self.assertFalse(check(result, "neverUnprotected:" + item["variant"])["met"])
 
+    def test_an_unprotected_daemon_status_in_the_window_fails_both_rows_although_every_sample_is_protected(self):
+        # Between two samples of the short sleep, then after the long variant's wake with recovery in time.
+        for kind, passing in (("power-wake", FIXTURE["pass"]), ("rt21", RT21_FIXTURE["pass"])):
+            for index, instant, offset in ((0, "sleep", 1.2), (1, "wake", 0.3)):
+                with self.subTest(kind=kind, instant=instant):
+                    observation = copy.deepcopy(passing)
+                    self.assertTrue(all(c["met"] for c in V.row_checks(kind, observation)))
+                    item = observation["powerWakes"][index]
+                    at = V.power_instants(item)[instant] + offset
+                    item["daemonStatus"] = sorted(item["daemonStatus"] + [[at, "idle", "unprotected", "none", 282],
+                                                                          [at + 0.2, "active", "protected", "none", 282]])
+                    checks = V.row_checks(kind, observation)
+                    name = "neverUnprotected:" + item["variant"]
+                    # Nothing else fails: the recovery after the wake stays in time, so only continuity is lost.
+                    self.assertEqual([c["name"] for c in checks if not c["met"]], [name])
+                    counted = check(dict(checks=checks), name)
+                    self.assertEqual((counted["unprotectedCount"], counted["daemonUnprotectedCount"]), (0, 1))
+
+    def test_an_unprotected_daemon_status_outside_the_window_is_not_counted_in_either_row(self):
+        for kind, passing in (("power-wake", FIXTURE["pass"]), ("rt21", RT21_FIXTURE["pass"])):
+            with self.subTest(kind=kind):
+                observation = copy.deepcopy(passing)
+                item = observation["powerWakes"][0]
+                sleep, wake = V.power_instants(item)["sleep"], V.power_instants(item)["wake"]
+                item["daemonStatus"] = [[sleep - 0.8, "idle", "unprotected", "none", 282], [sleep - 0.6, "active", "protected", "none", 282]]
+                self.assertTrue(all(c["met"] for c in V.row_checks(kind, observation)))
+                # Lost after the window and never back: no recovery is proven, so the window ends 3 s after the wake, before the line.
+                item["daemonStatus"] = [[wake + V.POWER_WAKE_SECONDS + 1, "idle", "unprotected", "none", 282]]
+                self.assertEqual([c["name"] for c in V.row_checks(kind, observation) if not c["met"]], ["protectedWithin3sOfWake:short"])
+
     def test_P8_P9_short_sleep_must_be_at_least_1_s_and_below_the_5_s_force_threshold(self):
         for probe, held in [("P8", 0.05), ("P9", 5.9)]:
             with self.subTest(probe=probe):
@@ -419,6 +453,7 @@ class PowerWakeParserTests(unittest.TestCase):
         text = self.TEXT.replace("lab power inject sleep pid=282", "lab power inject sleep pid=282 key=SECRET").replace("reason=wake", "reason=wake extra")
         value = V.parse_power(text)
         self.assertEqual([line[1] for line in value["injected"]], ["wake"], "a line with any other text is not an injected-event line")
+        self.assertEqual(value["daemonStatus"], [], "a line with any other text is not a status line")
 
 
 class PowerWakeWindowTests(unittest.TestCase):

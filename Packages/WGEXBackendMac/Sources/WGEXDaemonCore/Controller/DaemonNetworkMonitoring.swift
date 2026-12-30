@@ -50,6 +50,18 @@ public actor DaemonNetworkMonitoring {
         queuedActions.count
     }
 
+    /// Whether a route change waits for the next batch, and which underlay does; tests wait on both before moving the clock.
+    package var pendingRouteChange: Bool {
+        pending.contains(where: \.isRoute)
+    }
+
+    package var pendingUnderlay: UnderlaySnapshot? {
+        pending.compactMap { trigger -> UnderlaySnapshot? in
+            guard case let .underlay(value) = trigger else { return nil }
+            return value.snapshot
+        }.first
+    }
+
     private let revisions = MonitorActionRevisions()
     private var streamSink: AsyncStream<NetworkTrigger>.Continuation?
     private var lifecycleBarriers: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -246,30 +258,24 @@ public actor DaemonNetworkMonitoring {
     private func reconcile() async {
         guard !reconciling, retryAt.map({ clock.now >= $0 }) ?? true else { return }
         reconciling = true; defer { reconciling = false }
-        var batch = pending; pending = []
+        // Only route and underlay events wait here (lifecycle actions have their own queue), so every batch reconciles the network.
+        let batch = pending; pending = []
         debounce = NetworkEventDebounce()
         _ = routeModel.takeReconciliation(at: clock.now)
         let route = batch.contains(where: \.isRoute)
-        let network = batch.isEmpty || retryAt != nil || route || batch.contains(where: \.isUnderlay)
-        if network {
-            guard let event = await currentUnderlay(requeue: batch) else { return }
-            if await recoveryUnderlay(event) {
-                pending = batch + pending; retryAt = clock.now + .seconds(5); return
-            }
-            do {
-                try await controller.networkChanged(trigger: route ? .route : .configuration, underlay: event)
-                await controller.monitoringRecovered()
-            } catch {
-                // A controller operation failure already publishes its own blocking/recovery state.
-                pending = batch + pending; await deferRetry(monitorFailure: false); return
-            }
-            batch.removeAll { $0.isRoute || $0.isUnderlay }
+        guard let event = await currentUnderlay(requeue: batch) else { return }
+        if await recoveryUnderlay(event) {
+            pending = batch + pending; retryAt = clock.now + .seconds(5); return
         }
-        pending = batch + pending
+        do {
+            try await controller.networkChanged(trigger: route ? .route : .configuration, underlay: event)
+            await controller.monitoringRecovered()
+        } catch {
+            // A controller operation failure already publishes its own blocking/recovery state.
+            pending = batch + pending; await deferRetry(monitorFailure: false); return
+        }
         if needsRestart {
             retryAt = clock.now + .seconds(5)
-        } else if !batch.isEmpty {
-            retryAt = await controller.maintenanceState.retryAt ?? clock.now + .seconds(5)
         } else {
             retryAt = nil; retryAttempt = 0
         }

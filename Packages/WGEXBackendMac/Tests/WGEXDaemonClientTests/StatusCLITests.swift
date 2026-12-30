@@ -21,7 +21,7 @@ private func statusRig(uninstall: UninstallProgress?) async -> (WGEXCLICore, Dae
     var telemetry = StatusTelemetry(status: .idle)
     telemetry.uninstall = uninstall
     await transport.override(.statusTelemetry(telemetry), for: .status)
-    return (WGEXCLICore(client: client, service: StatusCLIService()), client)
+    return (WGEXCLICore(client: client, service: StatusCLIService(), catalog: .empty), client)
 }
 
 private func jsonFields(_ result: CLIResult) throws -> [String: Any] {
@@ -106,9 +106,16 @@ private struct StatusCLITests {
 
     @Test
     func `stop and cutover status keep the uninstall field`() async throws {
-        let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: false, pendingStep: nil))
+        let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: true, pendingStep: nil))
         let cutover = await cli.run(["cutover", "status", "--json"])
-        #expect(try jsonFields(cutover)["uninstall"] is [String: Any])
+        let down = await cli.run(["down", "--json"])
+        #expect(down.exitCode == 0)
+        #expect(try jsonFields(down)["result"] as? String == "stopped")
+        for result in [cutover, down] {
+            let uninstall = try #require(jsonFields(result)["uninstall"] as? [String: Any])
+            #expect(uninstall["completed"] as? Bool == true)
+            #expect(uninstall["purgeState"] as? Bool == true)
+        }
         await client.disconnect()
     }
 }
@@ -127,7 +134,7 @@ private struct StatusExclusionCLITests {
         status.localNetworkOverlaps = ["192.168.1.0/24"]
         status.resolvedExclusions = [ExclusionResolution(name: "printer.example", addresses: ["198.51.100.7"], source: .tunnel)]
         await transport.override(.statusTelemetry(StatusTelemetry(status: status)), for: .status)
-        let cli = WGEXCLICore(client: client, service: StatusCLIService())
+        let cli = WGEXCLICore(client: client, service: StatusCLIService(), catalog: .empty)
         let fields = await cli.run(["status", "--json"])
         #expect(try jsonFields(fields)["localNetworkOverlaps"] as? [String] == ["192.168.1.0/24"])
         let exclusions = try #require(jsonFields(fields)["exclusions"] as? [String: Any])

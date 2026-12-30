@@ -11,20 +11,22 @@ public struct RequestDeadline: Sendable {
         self.clock = clock
     }
 
-    /// Wire request budgets, including the stop-current cancellation path. Arming and disarming on-demand share the stop budget:
-    /// a disarm stops the tunnel and any control command can wait behind a slow stop on the serial lane (DEC-008, DEC-012); the
+    /// Wire request budgets, including the stop-current cancellation path. A start or a stop may run consented hooks for 50 s
+    /// within the daemon's 60 s operation watchdog, so both outlast it. Arming and disarming on-demand share that budget: a
+    /// disarm stops the tunnel and any control command can wait behind a slow stop on the serial lane (DEC-008, DEC-012); the
     /// settings and the sign-in window wait there too. A removal and an update preparation run a whole stop inside the request,
-    /// with up to two consented hooks of 30 s each, and an uninstall also drains running work and removes everything else.
-    /// Too short a budget is worse than a long one: the daemon carries on while the app reports a failure.
+    /// and an uninstall also drains running work and removes everything else. A diagnostics snapshot has its own 10 s deadline
+    /// before the archive is built. Too short a budget is worse than a long one: the daemon carries on while the app reports a
+    /// failure.
     public static func duration(for request: Request) -> Duration {
         switch request {
         case .hello: .seconds(10)
         // The test's own budget (the daemon clamps it to 10...300), plus the stop a failed test performs.
         case let .runSelfTest(seconds): .seconds(min(max(seconds, 10), 300) + 35)
         case .startIntent, .startCutover, .abortCutover, .stop, .stopCurrent, .performSecureInstall, .armOnDemand, .disarmOnDemand,
-             .setGlobalSettings, .openCaptiveWindow, .extendCaptiveWindow, .closeCaptiveWindow:
-            .seconds(30)
-        case .removeProfile, .prepareForUpdate: .seconds(90)
+             .setGlobalSettings, .openCaptiveWindow, .extendCaptiveWindow, .closeCaptiveWindow, .removeProfile, .prepareForUpdate:
+            .seconds(90)
+        case .diagnostics: .seconds(30)
         case .uninstall: .seconds(180)
         default: .seconds(5)
         }

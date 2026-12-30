@@ -11,6 +11,7 @@ Exit status: 0 complete, 3 saved but steps still open, 1 refused, 2 usage.
 """
 import argparse
 import datetime
+import ipaddress
 import json
 import os
 import re
@@ -66,8 +67,24 @@ def ask_field(name, prompt):
         print("  Not accepted: letters, digits, spaces and . , ( ) + / - only, one line.")
 
 
+def names_ipv6(note):
+    """Whether a word of the note is an IPv6 address, compressed or not; brackets, ports and zones are cut off."""
+    for word in re.split(r"[^0-9A-Za-z:.]+", note):
+        word = re.sub(r"^[A-Za-z]*[G-Zg-z][A-Za-z]*:", "", word.strip("."))  # a label such as "address:"
+        if word.endswith(":") and not word.endswith("::"):
+            word = word[:-1]
+        if ":" not in word or not any(c.isalnum() for c in word):
+            continue
+        try:
+            ipaddress.IPv6Address(word)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def private_note_problem(note):
-    if PRIVATE.search(note):
+    if PRIVATE.search(note) or names_ipv6(note):
         return "that looks like a key, an address or an endpoint; describe what you saw without it"
     if len(note) > 200:
         return "keep the note to one short line (200 characters)"
@@ -147,8 +164,12 @@ def new_record(args, template):
     if not facts["sha"]:
         built = build_file(args)
         facts["sha"], tree, digest = built["revision"], built["tree_clean"], built["app_digest"]
-        facts["version"] = facts["version"] or built.get("version")
-        facts["build"] = facts["build"] or built.get("build")
+        # The record vouches for this app by its digest, so its version and build number are the app's own.
+        for key in ("version", "build"):
+            stamped = built.get(key)
+            if stamped and facts[key] not in (None, stamped):
+                raise Refused(f"--{key} {facts[key]!r} is not the {key} of the built app ({stamped}); leave --{key} out")
+            facts[key] = stamped or facts[key]
     facts["version"] = facts["version"] or check.xcconfig_value(ROOT, "MARKETING_VERSION") or ""
     facts["build"] = facts["build"] or check.xcconfig_value(ROOT, "CURRENT_PROJECT_VERSION") or ""
     for key, value in facts.items():
@@ -175,6 +196,10 @@ def new_record(args, template):
 
 def sync_steps(record, template):
     """Add template steps the record lacks (a new record has none) and fill the ones that wait for a feature."""
+    ids = [step["id"] for step in record["steps"]]
+    repeated = sorted({step for step in ids if ids.count(step) > 1})
+    if repeated:
+        raise Refused("the record has steps more than once: " + ", ".join(repeated))
     known = {step["id"]: step for step in record["steps"]}
     template_ids = {step["id"] for step in template["steps"]}
     if set(known) - template_ids:
@@ -265,6 +290,8 @@ def main(argv):
     args = parser.parse_args(argv)
     template = json.loads((HERE / "template.json").read_text())
     try:
+        if args.sha is not None and not FIELD["sha"].fullmatch(args.sha):
+            raise Refused(f"--sha {args.sha!r} is not a revision of 7 to 40 lower-case hexadecimal characters")
         if args.out.exists() and not args.out.is_dir():
             raise Refused(f"{args.out} exists and is not a directory")
         args.out.mkdir(parents=True, exist_ok=True)

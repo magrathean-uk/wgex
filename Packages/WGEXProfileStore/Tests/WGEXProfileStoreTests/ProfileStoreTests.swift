@@ -104,13 +104,22 @@ private struct ProfileStoreTests {
         let store = ProfileStore(container: directory, writeHook: { point, candidate in
             if case .beforeMigrationReadBack = point {
                 #expect(try Data(contentsOf: url) == previous)
-                if readBackFailure != 0 {
+                if readBackFailure == 1 {
                     try Data("{}".utf8).write(to: candidate)
+                } else if readBackFailure == 2 {
+                    // Reads back without fault, but is not what was to be written.
+                    var changed = profile
+                    changed.name = "Changed"
+                    try ProfileDocument(profile: changed).encoded().write(to: candidate)
                 }
             }
         })
         if readBackFailure != 0 {
-            await #expect(throws: (any Error).self) { try await store.load(profile.id) }
+            if readBackFailure == 2 {
+                await #expect(throws: ProfileStoreError.invalidDocument) { try await store.load(profile.id) }
+            } else {
+                await #expect(throws: (any Error).self) { try await store.load(profile.id) }
+            }
             #expect(try Data(contentsOf: url) == previous)
             #expect(try await ProfileStore(container: directory).load(profile.id) == profile)
         } else {

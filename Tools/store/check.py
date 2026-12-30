@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -130,16 +131,41 @@ def check_listing(listing_path, banned_path):
 
 
 def read_plist(path):
+    """The root of the property list; OSError or ValueError (InvalidFileException is one) when it cannot be read."""
     with open(path, "rb") as handle:
-        return plistlib.load(handle)
+        try:
+            return plistlib.load(handle)
+        except ExpatError as error:  # broken or truncated XML
+            raise ValueError(f"invalid XML: {error}") from error
+
+
+def check_export_key(path, shown):
+    try:
+        plist = read_plist(path)
+    except (OSError, ValueError) as error:
+        return [f"export: cannot read {shown}: {error}"]
+    if not isinstance(plist, dict):
+        return [f"export: {shown} is not a dictionary"]
+    if not isinstance(plist.get(EXPORT_KEY), bool):
+        return [f"export: {shown} has no boolean {EXPORT_KEY}"]
+    return []
+
+
+def accessed_api_entries(manifest):
+    """The dictionaries of NSPrivacyAccessedAPITypes, and whether the value is an array of nothing else."""
+    declared = manifest.get("NSPrivacyAccessedAPITypes", []) if isinstance(manifest, dict) else None
+    entries = [entry for entry in declared if isinstance(entry, dict)] if isinstance(declared, list) else []
+    return entries, isinstance(declared, list) and len(entries) == len(declared)
 
 
 def check_manifest_content(path):
     """A manifest must say: no tracking, no tracking domains, no collected data, and only known API reasons."""
     try:
         manifest = read_plist(path)
-    except (OSError, plistlib.InvalidFileException, ValueError) as error:
+    except (OSError, ValueError) as error:
         return [f"manifest: {path} is not a readable property list: {error}"]
+    if not isinstance(manifest, dict):
+        return [f"manifest: {path} is not a dictionary"]
     errors = []
     if manifest.get("NSPrivacyTracking") is not False:
         errors.append(f"manifest: {path} must set NSPrivacyTracking to false")
@@ -147,12 +173,16 @@ def check_manifest_content(path):
         errors.append(f"manifest: {path} must list no NSPrivacyTrackingDomains")
     if manifest.get("NSPrivacyCollectedDataTypes") != []:
         errors.append(f"manifest: {path} must list no NSPrivacyCollectedDataTypes (the app collects no data)")
-    for entry in manifest.get("NSPrivacyAccessedAPITypes", []):
+    entries, well_formed = accessed_api_entries(manifest)
+    if not well_formed:
+        errors.append(f"manifest: {path} must declare NSPrivacyAccessedAPITypes as an array of dictionaries")
+    for entry in entries:
         category = entry.get("NSPrivacyAccessedAPIType")
-        reasons = entry.get("NSPrivacyAccessedAPITypeReasons") or []
-        if category not in API_REASONS:
+        reasons = entry.get("NSPrivacyAccessedAPITypeReasons")
+        if not isinstance(category, str) or category not in API_REASONS:
             errors.append(f"manifest: {path} declares an unknown API category {category}")
-        elif not reasons or not set(reasons) <= API_REASONS[category]:
+        elif not isinstance(reasons, list) or not reasons or not all(isinstance(reason, str) and reason in API_REASONS[category]
+                                                                     for reason in reasons):
             errors.append(f"manifest: {path} gives {category} reasons {reasons} that are not valid for it")
     return errors
 
@@ -175,8 +205,8 @@ def check_user_defaults(root):
     if not used:
         return []
     try:
-        entries = read_plist(Path(root) / APP_MANIFEST).get("NSPrivacyAccessedAPITypes", [])
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        entries, _ = accessed_api_entries(read_plist(Path(root) / APP_MANIFEST))
+    except (OSError, ValueError):
         return []  # check_sources reports a missing or unreadable manifest.
     if any(entry.get("NSPrivacyAccessedAPIType") == _CATEGORY + "UserDefaults" for entry in entries):
         return []
@@ -192,14 +222,7 @@ def check_sources(root):
         else:
             errors += check_manifest_content(path)
     for source in EXPORT_PLISTS:
-        path = Path(root) / source
-        try:
-            value = read_plist(path).get(EXPORT_KEY)
-        except (OSError, plistlib.InvalidFileException, ValueError) as error:
-            errors.append(f"export: cannot read {source}: {error}")
-            continue
-        if not isinstance(value, bool):
-            errors.append(f"export: {source} has no boolean {EXPORT_KEY}")
+        errors += check_export_key(Path(root) / source, source)
     return errors
 
 
@@ -218,13 +241,7 @@ def check_archived(app):
         if (app / relative).is_file():
             errors += check_manifest_content(app / relative)
     for relative in ("Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"):
-        try:
-            value = read_plist(app / relative).get(EXPORT_KEY)
-        except (OSError, plistlib.InvalidFileException, ValueError) as error:
-            errors.append(f"export: cannot read {app / relative}: {error}")
-            continue
-        if not isinstance(value, bool):
-            errors.append(f"export: {app / relative} has no boolean {EXPORT_KEY}")
+        errors += check_export_key(app / relative, app / relative)
     return errors
 
 
@@ -271,13 +288,15 @@ def run_check(root=ROOT, products=None, built=True):
     errors += check_sources(root)
     if built and products is None:
         products = products_directory(root)
+        if products is None:
+            errors.append("build: Config/Scripts/build_root.py gave no build directory; built bundles were not checked")
     apps = built_apps(products) if built and products else []
     if apps:
         errors += check_built(apps)
         print(f"store: checked {len(apps)} built iOS app(s) for privacy manifests")
     elif not built:
         print("store: source tree only; `just store check` also reads a build that is present")
-    else:
+    elif products:
         print("store: no iOS build present (run `just build ios`); built-bundle manifest check skipped")
     if "[[PLACEHOLDER" in fields.get("App Review notes", ""):
         print("store: note: the review notes still hold the demo-configuration placeholder (owner action before submission)")

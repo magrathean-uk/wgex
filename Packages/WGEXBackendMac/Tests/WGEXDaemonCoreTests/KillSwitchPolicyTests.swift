@@ -47,6 +47,7 @@ private struct KillSwitchPolicyTests {
             modifiers = PFModifiers(
                 allowLAN: modifiers.allowLAN, captiveWindow: true, ipv6Policy: modifiers.ipv6Policy,
                 ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary, killSwitch: modifiers.killSwitch,
+                lockdown: modifiers.lockdown,
             )
         }
         return try PacketFilterRenderer.render(phase: phase, modifiers: modifiers, context: context)
@@ -123,8 +124,10 @@ private struct KillSwitchPolicyTests {
     }
 
     @Test
-    func `lockdown on blocks the sign-in window too`() throws {
-        #expect(try lines(.error, profile(), captive: true, lockdown: true).last == Self.blockAll)
+    func `lockdown on refuses the sign-in window, so no text opens one`() {
+        #expect(throws: DaemonFailure.pfInvalidInput("sign-in window under Lockdown")) {
+            try lines(.error, profile(), captive: true, lockdown: true)
+        }
     }
 
     @Test

@@ -123,6 +123,25 @@ private struct PortNATEnforcerTests {
         try await Self.endsBlocking(system)
     }
 
+    @Test
+    func `the blocking replacement keeps no pass for a listed port, single or ranged`() async throws {
+        let system = PFNATSystem()
+        let enforcer = try await Self.enforcer(system)
+        try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
+        func passes(_ port: String) async -> Bool {
+            await system.loaded.split(separator: "\n").contains { $0.hasPrefix("pass") && $0.contains("port \(port)") }
+        }
+        #expect(await passes("1911"))
+        #expect(await passes("6881:6889"))
+        await system.inject(.filterReadError)
+        await #expect(throws: DaemonFailure.self) {
+            try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
+        }
+        try await Self.endsBlocking(system)
+        #expect(await !passes("1911"))
+        #expect(await !passes("6881:6889"))
+    }
+
     /// High 3: a failed state kill is retried at once; two failures then a success complete the apply.
     @Test
     func `a failed state kill is retried immediately`() async throws {

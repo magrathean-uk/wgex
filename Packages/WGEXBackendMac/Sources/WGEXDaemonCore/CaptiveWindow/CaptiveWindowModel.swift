@@ -19,8 +19,11 @@ public enum CaptiveWindowModel {
         guard !isExpired(record, continuous: continuous) else { throw DaemonFailure.captiveExpired }
         let next = try open(seconds: seconds, maximum: maximum, continuous: continuous, wall: wall)
         let deadline = max(record.continuousDeadline, next.continuousDeadline)
+        // The wall date is only what is shown: what is left of the deadline, from the clock as it reads now. The stored date
+        // may be from before a clock correction.
+        let left = (deadline - continuous).components
         return CaptiveWindowRecord(
-            expiresAtWall: max(record.expiresAtWall, next.expiresAtWall),
+            expiresAtWall: wall.addingTimeInterval(TimeInterval(left.seconds) + TimeInterval(left.attoseconds) / 1e18),
             expiresAtContinuousSeconds: deadline.components.seconds,
             expiresAtContinuousAttoseconds: deadline.components.attoseconds, extended: true,
         )

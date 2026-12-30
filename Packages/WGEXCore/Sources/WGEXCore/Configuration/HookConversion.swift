@@ -27,7 +27,16 @@ public struct HookConversionPlan: Sendable, Equatable {
     /// - Parameter allowedIPs: the ranges of each server, one list per server.
     public init(hooks: [HookLine], allowedIPs: [[IPAddressRange]], installsNoRoutes: Bool) {
         let hooks = hooks.map(Self.classifiedAfresh)
-        let outcomes = hooks.map { Self.outcome(of: $0, allowedIPs: allowedIPs, installsNoRoutes: installsNoRoutes) }
+        // Repeated proposals ask for the same range; its server, or that it has none, is looked up once.
+        var owners: [IPAddressRange: Int?] = [:]
+        let outcomes = hooks.map { hook in
+            Self.outcome(of: hook, installsNoRoutes: installsNoRoutes) { range in
+                if let known = owners[range] { return known }
+                let server = Self.server(for: range, allowedIPs: allowedIPs)
+                owners.updateValue(server, forKey: range)
+                return server
+            }
+        }
         let startTools = Self.startTools(hooks, outcomes)
         var listed = allowedIPs.map(Set.init)
         for (hook, outcome) in zip(hooks, outcomes) {
@@ -55,13 +64,13 @@ public struct HookConversionPlan: Sendable, Equatable {
         return hook
     }
 
-    private static func outcome(of hook: HookLine, allowedIPs: [[IPAddressRange]], installsNoRoutes: Bool) -> Outcome {
+    private static func outcome(of hook: HookLine, installsNoRoutes: Bool, owner: (IPAddressRange) -> Int?) -> Outcome {
         guard hook.retained, hook.classification.category == .convertible else { return .stays(note: nil) }
         let ranges = Self.ranges(hook.classification.proposals)
         if installsNoRoutes, !ranges.isEmpty { return .stays(note: ImportMessages.hookRouteTableOff) }
         var routes: [Route] = []
         for range in ranges {
-            guard let server = Self.server(for: range, allowedIPs: allowedIPs) else {
+            guard let server = owner(range) else {
                 return .stays(note: ImportMessages.hookRouteNeedsOneServer)
             }
             routes.append(Route(server: server, range: range))

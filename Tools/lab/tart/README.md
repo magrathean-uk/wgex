@@ -58,7 +58,10 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    `run`), waits for the agent and the lab marker, and judges the daemon again.
    The floor file is removed only with `--reset-floor` as well (`--reset-floor
    --reboot`); `--reboot` alone for a floor refusal stops and names
-   `--reset-floor`. Any other cause points at the daemon log and the approval path
+   `--reset-floor`. After the restart the floor is read again: only a floor that
+   is above the bundle at that moment is named as the cause. A refusal that is
+   only in the log is reported as an earlier one, beside the daemon's latest
+   failure. Any other cause points at the daemon log and the approval path
    in "First registration and approval" (Login Items approval is the app's, not
    the script's).
 6. `just lab clean import VARIANT FILE|-` pipes a profile from a host file (or
@@ -71,7 +74,8 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    and build, the lab fixtures in force and the UTC time. The measurement commands below write
    it themselves at the top of each file they create, at the moment they create
    it, and save the exact scripts used (with their SHA-256) in `FILE.scripts/`
-   beside it; nothing is a static copy. `WGEX_LAB_APP` selects a non-default
+   beside it, each under its path in `Tools/lab/`; nothing is a static copy. The
+   lifecycle, update and removal rows keep theirs under the bare file name. `WGEX_LAB_APP` selects a non-default
    bundle. Work in progress on a branch can be measured with
    `WGEX_LAB_ALLOW_DIRTY=1` (or `header --allow-dirty`): the header then says
    `git-tree: dirty`, so that evidence can never pass for a clean revision.
@@ -120,11 +124,19 @@ a blank figure.
   5. At the end of the block the drop counters are read: a blocked direction
      that dropped nothing fails (an idle inbound count of 0 is reported, not
      failed: the peer sends nothing unprompted).
-  6. The block is lifted (a guest-side timer lifts it even if the host is lost),
-     the run waits for recovery, and the report prints the baseline, the
-     first-flip time after the block, the recovery time after the lift, failed
-     samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
-     phases (20, 60 and 60 s by default).
+  6. The block is lifted (a guest-side timer lifts it even if the host is lost;
+     a lift that worked cancels that timer, and a new block replaces it, so it
+     never touches a later run), the run waits for recovery, and the report
+     prints the baseline, the first-flip time after the block, the recovery time
+     after the lift, failed samples and sample gaps. `--baseline`, `--block-for`
+     and `--recover` set the phases (20, 60 and 60 s by default). "State never
+     changed" needs samples from before the block until after the lift, at most
+     2.5 s apart, and the first one after the lift must still show the baseline.
+     Otherwise the first-flip line is a `FAIL` and the run fails. A lift that
+     fails is a `FAIL` line and fails the run too. The token of a pf reference
+     that could not be released stays in the guest, in
+     `~/lab/peerloss/pf-token`, for the next try. A reboot of the guest ends the
+     reference itself; delete the file then, or later runs keep failing on it.
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
   The product's own anchor passes the endpoint with `keep state`, and an
   established state bypasses a block rule added later, so right after the rules
@@ -140,8 +152,11 @@ a blank figure.
   restart-to-up delay: CLI = `wgex up` accepted, app = the window's action button
   (`wgex.main.action`; `wgex.main.connectionCommand` is a menu command that is
   not in the window; pressed through the in-guest accessibility helper only while
-  the tunnel is idle) moved the tunnel out of idle. It also
-  records when the tunnel becomes `active`, and every attempt's rc and message.
+  the tunnel is idle) moved the tunnel out of idle. An app trial counts only when
+  the helper reported a delivered press (`rc=0 ... path=element`) before that; a
+  tunnel that leaves idle earlier is a failed trial that names the last press
+  report. It also records when the tunnel becomes `active`, and every attempt's rc
+  and message.
   The app surface first selects the tunnel under test itself: it reads the window
   title (`NAME` or `NAME – status`), and when that is another tunnel it presses the
   sidebar rows' arrow keys (up once per row, then down to the wanted one) and reads
@@ -166,7 +181,9 @@ a blank figure.
   `guest/smoke-launch.sh` launches `/Applications/WGEX.app` N times (default 5) as the
   console user, waits for the window (`wgex.main.surface`; the catalogue's
   `wgex.main.profiles` is never exposed by SwiftUI), the status item, walks the
-  sidebar, quits and looks for new crash reports. `Tools/lab/smoke-verdict.py` prints
+  sidebar, quits and looks for new crash reports. A quit counts only when the guest
+  answers that the process is absent, not when that read failed, and the run stops when
+  the app is not confirmed gone after a failed quit. `Tools/lab/smoke-verdict.py` prints
   one line per check (`summary`, `requested`, `launches`, `failed`, `crashes`,
   `verdict`) into `DIR/smoke.txt` behind the header. The app must be installed and
   bootstrapped, and the console session logged in with the TCC rows.
@@ -212,9 +229,13 @@ guard and say why in the refusal.
   the sign-in window, manual stop then an en0 cycle and a wake). They use the
   tart-exec route (the agent keeps answering with en0 down or absent) and need
   the profile's Ethernet rule saved once through the app (`just lab verdict
-  ONDEMAND-ETH` does that). `pending` prints the generated list of every row that
-  cannot run unattended, with the reason; `Tools/lab/pending-rows.py --table`
-  prints every `rows.json` row with whether it runs on the clean guest.
+  ONDEMAND-ETH` does that). The baseline arms that profile, and every scenario
+  but the sign-in row starts only while it is the armed one. The verdicts of
+  `OD-DUP-EVENTS` and `OD-OFFLINE-BOOT` count only samples that show it armed;
+  those of the other rows do not check which profile is armed. `pending` prints
+  the generated list of every row that cannot run unattended, with the reason;
+  `Tools/lab/pending-rows.py --table` prints every `rows.json` row with whether
+  it runs on the clean guest.
 
 - `just lab traffic plan | run --profile split|full|nodns|nodns-split|failstart
   --out DIR [--echo-port N]` (issue 9) proves real traffic and DNS for one
@@ -234,7 +255,9 @@ guard and say why in the refusal.
   tunnel down must leave on en0 and never reach the far end), a resolver change
   while connected (the primary service's DNS is pointed at a TEST-NET address and
   restored, also on failure), and a before-connect against after-disconnect
-  compare of routes and resolvers. For the DNS-less profiles `wgex status`
+  compare of routes and resolvers. The tunnel-down control and the compare after a
+  failed start count only when the guest acknowledged that the tunnel was idle
+  after `down`. For the DNS-less profiles `wgex status`
   `systemDNSRoute` must name where the system resolvers are routed and the
   queries must follow it; the summary says the system resolvers stayed in use.
   Output is `name: ok` or `name: FAIL detail` per check and a non-zero exit on
@@ -252,6 +275,7 @@ guard and say why in the refusal.
   dialog's Cancel, a Login Items approval). Administrator steps use the lab grant (`just lab admin-grant`) only; a password is
   never typed. They drive the app through the M07 accessibility helpers over the guarded session (`just lab clean ssh`), not
   through `tart exec`. Each driver's docstring gives its run order; the rules are in `Tools/lab/lifecycle/lifecycle.py`.
+  A `midsave create` that rolled back to no tunnel prints neither `keysLoad` nor `daemonAcceptsTunnel`.
 - `just lab diag cases | plan --case C | run --case C --out DIR` exercises the
   diagnostics export and Save Log through the real app (issue 14): Help >
   Export Diagnostics... and the Log page's Save Log, with the save panel driven
@@ -260,12 +284,22 @@ guard and say why in the refusal.
   (more than 4096 daemon status lines, counted from the Lab daemon's own log
   lines), `section-oversize` (a pf section over 1 MiB), `low-space` (a 4 MiB disk
   image filled to the last block), `readonly` (a read-only image), `denied` (a
-  folder that refuses writes), `cancelled`, `save-log`. The guest unpacks the
+  folder that refuses writes), `cancelled`, `save-log`. A case that needs a
+  failed connection stops before its next step unless the guest saw the
+  connection fail and the tunnel return to idle. A window that could not be read
+  completely is recorded as `unreadable`, never as `idle`. The guest unpacks the
   archive and compares it with the keys of the imported lab profiles without
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
   no lab key to compare against fails. `redaction-setup` cannot be made from
-  outside the product and fails by name. `--dry-run` prints the plan only.
+  outside the product and fails by name. `--dry-run` prints the plan only. The
+  oversize ruleset and the destination carry a token of the run that set them up.
+  Only that run removes them, or for the ruleset a timer after 15 minutes when the
+  host is gone; rules or images that were there before, or came later, stay. A
+  clean-up that fails is a FAIL line and the run exits 1. A destination left by a
+  run that lost its host is refused by the next one before its other steps. The
+  refusal names the token; `just lab clean script diag.sh dest release TOKEN`
+  removes what that run left.
 
 ### Procedures: one list
 
@@ -288,19 +322,21 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 | Launch smoke | `just lab clean smoke --out $OUT --launches 5` | six lines (`summary requested launches failed crashes verdict`) all `ok` | app installed and bootstrapped, Console | T4 |
 | First-run reset | `just lab clean reset-onboarding --out $OUT [--wipe-tunnels]` | `quit: ok`, `first-run: ok ...`, `tunnels: ok kept N ...` | | first-run screen |
 | Traffic and DNS | `just lab traffic run --profile split\|full\|nodns\|nodns-split\|failstart --out $OUT` (one run per profile; `just lab traffic plan` lists the steps) | every line `name: ok`, `ok: evidence in .../traffic-P.txt`, `note ipv6: UNVERIFIED` | peer, relay, the variant imported as `wgex-lab-<variant>` | 9 |
-| Exclusions life cycle | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m08/m08-rows.py EXCL-REPLACE-SWITCH --report-root $OUT` | `$OUT/EXCL-REPLACE-SWITCH/verdict.json`: `result: passed`, `liveAcceptance: true`, `switch:protected` met | SSH, Grant, peer with the second client, relay, the `full4` profile saved | 11 |
-| Export and restore | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m07/m07-rows.py M07-EXPORT-RESTORE --report-root $OUT` | `result: passed`; `archiveEntries archiveKeys archiveNames tunnelsRemoved restoredAll restoredCount restoredConnects peerHandshake keysNotInLogs` met | SSH, Grant, peer, relay, Console | 13 |
-| On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok`; `OD-SIGNIN-EXTEND` always fails `cannot be made` (no product seam) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
+| Exclusions life cycle | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m08/m08-rows.py EXCL-REPLACE-SWITCH --report-root $OUT` | `$OUT/EXCL-REPLACE-SWITCH/verdict.json`: `result: passed`, `liveAcceptance: true`, `switch:protected` met | SSH, Grant, peer with the second client, relay, the `full4` profile saved, the kill switch in force at each traffic window (`killSwitchActive` true; without it the row stops, `notMeasured` unless a check had already failed, and no row turns the switch on yet) | 11 |
+| Export and restore | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m07/m07-rows.py M07-EXPORT-RESTORE --report-root $OUT` | `result: passed`; `archiveEntries archiveKeys archiveNames tunnelsRemoved restoredAll restoredCount appQuit restoredConnects peerHandshake keysNotInLogs` met | SSH, Grant, peer, relay, Console | 13 |
+| On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok`; `OD-SIGNIN-EXTEND` always fails `cannot be made` (no lab driver yet) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
 | Pending list | `just lab ondemand pending` | every row that cannot run unattended, with its reason | | 10 |
 | Killed save | `just lab lifecycle midsave edit\|create\|draft --out $OUT/mid-KIND` | per relaunch `revisionComplete pendingRepair noKeyMaterialInJournal keysLoad` ok; then `daemonAcceptsTunnel labProfileConnects handshake pskConnects pskHandshake` ok | SSH, Grant, service running, `wgex-lab-default` and `wgex-lab-psk` saved | 2 |
-| Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` | every check of the phase `ok`; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall | 6 |
+| Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` | every check of the phase `ok`; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall; `wgex-lab-default` saved before `import`, and imported again after `reinstall purge`, before its `--continue` | 6 |
 | Upgrade matrix | `bash Tools/lab/update/build.sh` once, then `just lab lifecycle upgrade downgrade\|old-app-new-service\|new-app-old-service\|killed-handoff\|pending-approval\|decline-retry --out $OUT/DIR` | `unchanged@end registrations connects handshake` ok plus the scenario's checks (`downgradeRefused` needs the daemon's refusal line) | SSH, Grant (`decline-retry`: none), a second bundle, the owner for `pending-approval` and `decline-retry` | 7 |
 | Update row | `just lab verdict M5.3-07` | `PASS`, including `profilesAndKeysUnchanged oneBackgroundItem handshakeAfterHandoff` | SSH, Grant, a second bundle | 7 |
 | Diagnostics | `just lab diag run --case complete\|restart\|ring-wrap\|section-oversize\|low-space\|readonly\|denied\|cancelled\|save-log --out $OUT` (`just lab diag cases` lists them) | `ok: evidence in ...`; `section-oversize` shows `pf-labelled-too-large` and `section-fixed-note` ok; `redaction-setup` always fails `cannot be made` | Console, the lab profiles imported (`wgex-lab-default`, `wgex-lab-wrong-key`) | 14 |
 | Decision record | `python3 -I -B Tools/lab/decision.py record --commit SHA --mac-ledger 26=L26.json --mac-ledger 27=L27.json --scope 26=S26.json --device iphone=R.json ...` | three `verdict:` lines (`pass` or `pass-with-waivers`), exit 0 | the evidence of the rows above | 23 |
 
 The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
-`Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). The pass lines above are what the offline tests check the parsers
+`Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). An upgrade scenario that stopped for the owner is resumed with
+`--after-approval`, the same bundles and the same `--out`, or with another `--out` and `--attempt DIR`, where `DIR` is the first
+run's. It fails unless the first run's evidence names that pending attempt. The pass lines above are what the offline tests check the parsers
 against; none of these procedures has run in a guest yet.
 
 ## Legacy SSH route
@@ -318,7 +354,19 @@ step explicitly says to use the guest terminal or the wrapper directory.
 
 ## One-time owner setup
 
-1. Either clone a macOS 26 guest you already have: in the wrapper
+1. Select the legacy guest first, in the shell that runs the later steps. Without
+   this the scripts use the clean guest's `admin` account and lab-only key:
+
+   ```sh
+   unset WGEX_LAB_USER WGEX_LAB_VM WGEX_LAB_SNAPSHOT_PREFIX
+   export WGEX_LAB_GUEST=legacy
+   export WGEX_LAB_KEY="$HOME/.ssh/id_ed25519"
+   ```
+
+   The guest's account is then `labuser`. If you will authorise another key in
+   step 2, give the path of its private half instead.
+   Repeat this in every new shell that runs a lab command for this guest, the
+   agent loop below included. Then either clone a macOS 26 guest you already have: in the wrapper
    directory, `./vm-tart clone SOURCE_VM macos26-wgex`, where `SOURCE_VM` is a
    guest of your choosing, or use the IPSW route below. Hosts may run macOS 26.x
    or 27.x. Provisioning accepts guest ProductVersion 26.x; 27.x is also
@@ -331,7 +379,7 @@ step explicitly says to use the guest terminal or the wrapper directory.
 2. In `$WGEX_LAB_VM_ROOT`, run
    `./vm-tart run --vnc macos26-wgex`. Complete Setup Assistant with administrator
    `labuser`; use the lab login standard. Enable Remote Login in System Settings.
-   Authorise the Mac key's public half in this guest user's `authorized_keys`.
+   Authorise the public half of `WGEX_LAB_KEY` in this guest user's `authorized_keys`.
    The private key stays on the Mac. Never put a password in a command or file.
 3. Establish the lab standard of passwordless sudo inside the guest. If needed,
    open the **guest terminal**, use `sudo visudo -f
@@ -343,13 +391,20 @@ step explicitly says to use the guest terminal or the wrapper directory.
    If macOS requires Full Disk Access for `systemsetup`, grant it in the guest
    and rerun provisioning; this has not been verified on the new guest.
 4. Resolve the address through `./vm-tart ip --resolver arp macos26-wgex`, with
-   `./vm-tart ip --resolver dhcp macos26-wgex` as fallback. Compare the guest's
-   SSH host-key fingerprint in its terminal before accepting the key from the
-   Mac. Set `K` to the private key you authorised (the same path as
-   `WGEX_LAB_KEY`), then
-   `ssh -F /dev/null -o IdentityAgent=none -i "$K" -o IdentitiesOnly=yes
-   labuser@ADDRESS` for the first interactive connection. Automation requires
-   an already trusted host key, key authentication and no SSH agent.
+   `./vm-tart ip --resolver dhcp macos26-wgex` as fallback. In the
+   **guest terminal**, print the guest's SSH host-key fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Compare it before accepting
+   the key from the Mac:
+   `ssh -F /dev/null -o IdentityAgent=none -i "$WGEX_LAB_KEY" -o IdentitiesOnly=yes
+   labuser@ADDRESS` for the first interactive connection. That connection records
+   the key only in `~/.ssh/known_hosts`, which automation does not read.
+   Then run `just lab trust` from the repository. It pins the host key in
+   `$WGEX_LAB_VM_ROOT/wgex-known_hosts` (`WGEX_LAB_VM_ROOT` defaults to
+   `~/wgex-lab-vm`), the file every lab script reads, and prints its fingerprint.
+   Compare that with the one in the guest terminal. If they differ, do not go on:
+   delete the line tagged `wgex-lab-guest=macos26` from that file and find out
+   which machine answered. Automation requires this pinned host key, key
+   authentication and no SSH agent.
 5. Run `bash Tools/lab/tart/provision.sh`. Enter a new password for the
    non-admin `tester` account on terminal stdin when prompted; terminal echo
    is disabled. Do not use a password literal, environment variable or file.
@@ -398,7 +453,9 @@ just lab down
 
 `up` restores `approved` and boots the working guest. Tests verify macOS 26 (27 is also accepted with a note),
 `kern.hv_vmm_present == 1`, and a non-symlink, root-owned 0644 marker before
-starting. Smoke reads the app's signature, short version and build version,
+starting. Without `--keep` they also require the snapshot that the reset will
+restore, `approved` under the snapshot prefix in use, to exist and be stopped.
+Smoke reads the app's signature, short version and build version,
 then reads `sudo -n pfctl -s info`. It does not register or launch anything.
 The suite output is saved as `$WGEX_LAB_REPORTS/<UTC-date>-smoke.log`.
 After a suite starts, its exit trap restores `approved` on success or failure;
@@ -411,9 +468,9 @@ Other commands: `just lab ssh [-- command ...]`, `just lab snapshot NAME`,
 Every restore clones the snapshot, which gives the guest a new MAC and address;
 the guest host key is therefore pinned for the host-only subnet in
 `$WGEX_LAB_VM_ROOT/wgex-known_hosts` (`-o UserKnownHostsFile`), written
-once by `just lab trust` (trust on first use; compare the printed fingerprint
-with the one accepted when the guest was provisioned). `~/.ssh/known_hosts` is
-not used.
+once by `just lab trust` in step 4 of the setup (trust on first use; compare the
+printed fingerprint with the one shown in the guest terminal). The lab scripts do
+not use `~/.ssh/known_hosts`.
 Restore validates that the source clone exists and is stopped before deleting
 only the working VM. Snapshots are local Tart clones, never registry pulls.
 Both snapshot and restore print elapsed time through guarded SSH readiness;
@@ -510,8 +567,11 @@ Root-owned PID records scope stop signals to recorded tcpdump processes.
 `lab pcaps` stops and flushes guest captures, then uses scp into
 `$(build_root)/lab-captures/manual`. Build output must be outside this repository;
 symlink destinations are rejected. It fails after the copy when an en0 capture had
-ended before it was stopped. Fetch before a suite resets the guest, or
-use `test smoke --keep`. The host never captures traffic.
+ended before it was stopped. Until then a second en0 capture is refused, so that it
+cannot hide the gap; a `utunN` capture restarts, because its interface may have been
+recreated. A capture started after a guest reboot is separate, and
+the gap from before it is not reported: fetch before a reboot. Fetch before a suite
+resets the guest, or use `test smoke --keep`. The host never captures traffic.
 
 `just lab peer up` makes and drives the Linux peer with `limactl` directly; no
 `vm-lima` wrapper directory is involved (`Tools/lab/lima/vm-lima` is the one
@@ -542,12 +602,14 @@ variant with the same keys; `just lab peer down` stops the VM. Because the keys
 are new on every `peer up`, import the profile again afterwards.
 
 Far-end observer: `just lab peer observe start [PORT]` starts a TCP and a UDP
-listener on `10.77.0.1:PORT` (default 7777) and `tcpdump -i wg0` in the peer;
-`peer observe show` prints what arrived (listener lines and wg0 packets) and
-`peer observe stop` ends it. From the macOS guest, for example
-`nc -u 10.77.0.1 7777`, then `peer observe show`: the datagram arriving there
-came through the tunnel. The cutover rehearsal and the verdict driver reach the
-peer through the same `vm-lima`.
+listener on `10.77.0.1:PORT` (default 7777) and `tcpdump -i wg0` in the peer. It
+reports success only once both listeners are bound; otherwise it fails, stops
+what it started and keeps no logs. A port above 65535 is refused before a
+running observer is touched. `peer observe show` prints what arrived (listener
+lines and wg0 packets) and `peer observe stop` ends it. From the macOS guest,
+for example `nc -u 10.77.0.1 7777`, then `peer observe show`: the datagram
+arriving there came through the tunnel. The cutover rehearsal and the verdict
+driver reach the peer through the same `vm-lima`.
 
 `wg-peer` was previously created on 26 October 2026 from the Debian 13.x
 genericcloud arm64 image (336 MB, SHA-512 verified against the published sums).
@@ -604,9 +666,10 @@ just lab restore base      # macos27-base -> macos27-wgex
 just lab ssh -- sw_vers
 ```
 
-`WGEX_LAB_USER` (default `labuser`) is the SSH and console user, also read by
-`verdict-live.py`. `WGEX_LAB_SNAPSHOT_PREFIX` (default `$WGEX_LAB_VM-`) must
-start with the VM's family (`macos27-`) and end with `-`; a snapshot or restore
+`WGEX_LAB_USER` (default `admin`, or `labuser` with `WGEX_LAB_GUEST=legacy`) is
+the SSH and console user, also read by `verdict-live.py`.
+`WGEX_LAB_SNAPSHOT_PREFIX` (default `$WGEX_LAB_VM-`) must start with the VM's
+family (`macos27-`) and end with `-`; a snapshot or restore
 that would name the working VM itself is refused. A `macos27` VM must report
 macOS 27.x; a `macos26` VM still accepts 27.x with the note.
 

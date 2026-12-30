@@ -15,7 +15,12 @@
         /// The window has already been taken to the Background Service page for this pending update.
         package var updatePageShown = false
         public private(set) var traffic = MacSessionTraffic()
-        public var profiles: [TunnelProfile]
+        public var profiles: [TunnelProfile] {
+            didSet { if let profilesChanged, profiles != oldValue { profilesChanged() } }
+        }
+
+        /// Runs after the saved list changed, whoever changed it; the app's open import reviews compare against that list.
+        @ObservationIgnored public var profilesChanged: (() -> Void)?
         public var selectedProfileID: UUID?
         /// The user picked a tunnel in the sidebar; later window opens keep it instead of the SPEC 5.1 destination.
         public internal(set) var tunnelChosen = false
@@ -42,6 +47,8 @@
         /// The service refused this app as older than itself; the Service page says to update the app.
         public private(set) var appTooOld = false
         public internal(set) var operationMessage: String?
+        /// Tunnels whose start-before-login choice the app itself turned off; an editor opened before that is not stale for it.
+        @ObservationIgnored public internal(set) var startupTurnedOff: Set<UUID> = []
         /// Tunnels whose save was interrupted and has not been finished or undone yet (`MacProfileRepository.pendingRepairs`).
         public internal(set) var pendingRepairs: [UUID] = []
         /// Set while a retry runs, and holds the reason the last retry left a repair pending.

@@ -407,11 +407,8 @@ package extension TunnelController {
             resourcesFailed = await rollbackCutoverResources(failures: &failures)
         }
         incomplete = resourcesFailed || incomplete
-        var policyFailed = false
         if !forUninstall, !unjournalled {
-            incomplete = await releaseCutoverPolicy(
-                trial, holdBlocking: resourcesFailed, failures: &failures, policyFailed: &policyFailed,
-            ) || incomplete
+            incomplete = await releaseCutoverPolicy(trial, holdBlocking: resourcesFailed, failures: &failures) || incomplete
         }
         await runDownHooks(.postDown, budget: hookBudget)
         await finishCutoverRollback(reason: reason, failures: failures, incomplete: incomplete, retrying: !forUninstall)
@@ -435,13 +432,9 @@ package extension TunnelController {
     /// The ordinary rollback's tail: the empty policy, the reference release and the trial bundle's deletion. `holdBlocking`:
     /// a resource step failed, so the final step loads the blocking text instead and the reference stays (M08-T19b R1).
     /// An abort not journalled never comes here (M08-T19d): it holds the blocking text and the bundle stays for the retry.
-    private func releaseCutoverPolicy(
-        _ trial: CutoverRecord, holdBlocking: Bool, failures: inout [String], policyFailed: inout Bool,
-    ) async -> Bool {
+    private func releaseCutoverPolicy(_ trial: CutoverRecord, holdBlocking: Bool, failures: inout [String]) async -> Bool {
         var incomplete = holdBlocking ? await holdCutoverBlocking(failures: &failures)
             : await releaseCutoverAnchor(failures: &failures)
-        // The empty anchor or the release is unproven: the enforcer kept (b) or its last load under the reference.
-        policyFailed = incomplete
         incomplete = await cutoverStep(.deleteSecrets, failures: &failures) {
             // The trial leaves an armed profile armed, so its keys stay for the next automatic start (ADR-030 section 7).
             if await !self.armedRetains(trial.profileID) {
@@ -495,6 +488,7 @@ package extension TunnelController {
 
     private func rollbackCutoverResources(failures: inout [String]) async -> Bool {
         var incomplete = false
+        let stillOwned = slotFence() // Blocking adapter calls run off the actor.
         for resource in journal.snapshot().resources {
             incomplete = await cutoverStep(.removeDNS, failures: &failures) {
                 try await self.ports.dns.remove(generation: resource.generation)
@@ -503,12 +497,14 @@ package extension TunnelController {
                 try await self.ports.routes.removeRoutes(of: resource.generation)
             } || incomplete
             incomplete = await cutoverStep(.inspectReality, failures: &failures) {
-                let observed = try await self.ports.reality.inspect(resource)
-                try await self.ports.reality.removeOwned(DaemonReconciliation.ownedResources(resource, observed: observed))
+                try await self.removeOwnedResources(resource, stillCurrent: stillOwned)
             } || incomplete
             if let identity = resource.identity {
                 incomplete = await cutoverStep(.configureInterface, failures: &failures) {
-                    try await self.ports.device.removeAddresses(identity, generation: resource.generation)
+                    try await self.offActor(.removeAddresses) {
+                        try await OffActor.removeAddresses(self.ports.device, identity: identity, generation: resource.generation)
+                    }
+                    try stillOwned()
                 } || incomplete
             }
         }
@@ -565,6 +561,9 @@ package extension TunnelController {
         snapshot.cutover = .rolledBack(reason: reason); snapshot.cutoverRollbackFailures = failures
         snapshot.phase = incomplete ? .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false) : .idle
         snapshot.recoveryFailureReason = incomplete ? .reconciliationFailed : nil
+        if !incomplete {
+            clearTunnelDetails()
+        }
         // As measured, and never protected: the trial's engine and routes are gone (M08-T19b R1).
         snapshot.protection = await measuredProtection()
         operationLog("cutover rollback end reason=\(reason.rawValue) \(incomplete ? "incomplete" : "complete")")

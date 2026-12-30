@@ -51,7 +51,7 @@ def scripted(outcome):
     class Rehearsal:
         def __init__(self, session, guest):
             self.session, self.guest, self.profile, self.gaps, self.unrelated = session, guest, None, [], []
-            self.checks = {key: dict(met=outcome == "pass", summary="synthetic") for key in READER.REHEARSAL_CHECKS}
+            self.checks = {key: dict(met=outcome in ("pass", "gap"), summary="synthetic") for key in READER.REHEARSAL_CHECKS}
 
         def run(self):
             if outcome == "interrupt":
@@ -122,7 +122,12 @@ class ProducerReaderAgreementTests(unittest.TestCase):
     def test_a_gap_is_not_accepted_even_with_every_check_true(self):
         code, run_id = self.produce("gap")
         self.assertEqual(code, 1)
-        self.assertTrue(any("gaps" in error or "liveAcceptance" in error for error in self.reader(run_id)))
+        record = self.read("verdict.json")
+        self.assertTrue(record["rehearsalCompleted"])
+        self.assertEqual([(record[key], record["checks"][key]["met"]) for key in READER.REHEARSAL_CHECKS], [(True, True)] * 14)
+        self.assertEqual((record["gaps"], record["contractErrors"]), (["synthetic gap"], ["gaps must be an empty list"]))
+        self.assertEqual((record["liveAcceptance"], self.read("attempt.json")["state"]), (False, "rejected"))
+        self.assertIn("gaps must be an empty list", self.reader(run_id))
 
     def test_an_interrupted_run_after_a_success_is_rejected_and_the_success_is_kept(self):
         _, first = self.produce("pass")
@@ -216,6 +221,55 @@ class AcceptanceWrapperTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("--run-id", calls[-1])
         self.assertIn("unknown-", files[-1].name)
+
+    def killed_producer(self, **write_attempt):
+        """The wrapper around the real producer with a block-buffered stdout, as on a pipe. The producer dies at its first
+        input read, and only what had left its buffer by its end reaches the wrapper."""
+        pipe = io.BytesIO()
+        stdout = io.TextIOWrapper(io.BufferedWriter(pipe), encoding="utf-8")
+        at_first_read, calls = [], []
+
+        def first_read(*_):
+            at_first_read.append(pipe.getvalue().decode())
+            raise KeyboardInterrupt
+
+        def run(argv):
+            calls.append(argv)
+            if argv[0] != "bash":
+                return 1, "cutover-rehearsal: latest attempt is started, not accepted\n"
+            with mock.patch.dict(os.environ, WGEX_LAB_VM="macos26-wgex"), mock.patch.object(LIVE.RUN, "read", first_read), \
+                    mock.patch.object(LIVE, "write_attempt", **write_attempt), mock.patch.object(LIVE, "load_module") as loaded, \
+                    contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    code = LIVE.main(["--report-root", str(self.tmp)])
+                except KeyboardInterrupt:
+                    code = -9
+            loaded.assert_not_called()
+            return code, pipe.getvalue().decode()
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = ACCEPT.accept(self.tmp, "macos26-wgex", "26", run=run)
+        files = list((self.tmp / "cutover-rehearsal").glob("acceptance-*.json"))
+        self.assertEqual(len(files), 1)
+        return code, at_first_read, calls, files[0]
+
+    def test_the_run_id_leaves_the_producer_before_its_first_input_read(self):
+        code, at_first_read, calls, file = self.killed_producer(wraps=LIVE.write_attempt)
+        attempt = json.loads((self.tmp / "cutover-rehearsal/attempt.json").read_text())
+        run_id = attempt["runID"]
+        self.assertEqual(attempt["state"], "started")
+        self.assertEqual(at_first_read, [f"cutover-rehearsal: run {run_id}\n"])
+        self.assertEqual(calls[1][-2:], ["--run-id", run_id])
+        record = json.loads(file.read_text())
+        self.assertEqual((file.name, record["runID"]), (f"acceptance-{run_id}.json", run_id))
+        self.assertEqual((code, record["producerExit"], record["readerExit"], record["accepted"]), (1, -9, 1, False))
+
+    def test_a_producer_that_fails_before_its_announcement_keeps_the_unknown_id(self):
+        code, at_first_read, calls, file = self.killed_producer(side_effect=OSError)
+        self.assertEqual(at_first_read, [])
+        self.assertNotIn("--run-id", calls[1])
+        self.assertTrue(file.name.startswith("acceptance-unknown-"))
+        record = json.loads(file.read_text())
+        self.assertEqual((code, record["runID"], record["producerExit"], record["readerExit"], record["accepted"]), (1, None, 2, 1, False))
 
     def test_wrapper_refuses_a_bad_guest_name(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

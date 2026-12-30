@@ -32,8 +32,21 @@ fail() { # fail <relative path> <message>
 
 # check_file <absolute path> <path relative to its root>
 check_file() {
-  local f="$1" r="$2" lines id ids base
-  grep -qI . "$f" 2>/dev/null || return 0 # binary or empty
+  local f="$1" r="$2" lines id ids rc=0
+  grep -qI . "$f" 2>/dev/null || rc=$?
+  if ((rc > 1)); then
+    fail "$r" "cannot be read"
+    return 0
+  fi
+  # A licence file must hold an allowed text, so this comes before the skip of empty and binary files.
+  case "$(basename "$f")" in
+    LICENSE | LICENSE.* | LICENCE | LICENCE.* | COPYING | COPYING.*)
+      if ! grep -qIE -e "$LICENCE_TEXTS" "$f"; then
+        fail "$r" "licence file is not a recognised allowed licence text"
+      fi
+      ;;
+  esac
+  ((rc == 0)) || return 0 # binary or empty
   scanned=$((scanned + 1))
 
   lines="$(grep -nIiE -e "$COPYLEFT" "$f" | cut -d: -f1 | paste -sd, - || true)"
@@ -54,15 +67,6 @@ check_file() {
       fail "$r" "SPDX identifier '$id' is not on the allowlist"
     fi
   done
-
-  base="$(basename "$f")"
-  case "$base" in
-    LICENSE | LICENSE.* | LICENCE | LICENCE.* | COPYING | COPYING.*)
-      if ! grep -qIE -e "$LICENCE_TEXTS" "$f"; then
-        fail "$r" "licence file is not a recognised allowed licence text"
-      fi
-      ;;
-  esac
 }
 
 # check_go_modules <notices file> <vendor/modules.txt>: every Go module linked into the engine is listed in the distributed
@@ -127,7 +131,7 @@ else
 fi
 
 if (($# == 0)); then
-  # Whole-tree run: check the vendor ledger and the explicit wgextest-only
+  # Whole-tree run: check the vendor ledger and the explicit test-only
   # module notices (gvisor, google/btree, x/exp and x/time), including licence texts.
   for module in gvisor.dev/gvisor github.com/google/btree golang.org/x/exp golang.org/x/time; do
     licence="Engine/go/vendor/$module/LICENSE"

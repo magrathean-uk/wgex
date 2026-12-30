@@ -135,14 +135,5 @@
             .accessibilityElement(children: .combine)
             .accessibilityValue(value)
         }
-
-        func server(_ profile: TunnelProfile) -> String {
-            profile.peers.first?.endpoint.map(EndpointText.format) ?? MacStrings.unavailable
-        }
-
-        func addresses(_ profile: TunnelProfile) -> String {
-            let text = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
-            return text.isEmpty ? MacStrings.unavailable : text
-        }
     }
 #endif

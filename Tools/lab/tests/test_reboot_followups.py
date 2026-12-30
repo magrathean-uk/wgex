@@ -47,17 +47,17 @@ class PreventRelaunchGuestTests(unittest.TestCase):
         count = listed + (1 if wgex_listed else 0)
         list_reply = "printf '(\\n%s)\\n' " + shlex.quote(entries) if count else "return 1"
         if clears:   # the saved list is gone once the action has deleted it
-            list_reply = f"if [[ -e {deleted} ]]; then return 1; fi; " + list_reply
+            list_reply = f"if [[ -e {shlex.quote(str(deleted))} ]]; then return 1; fi; " + list_reply
         pgrep_reply, write_reply = "echo 512" if app_running else "return 1", "return 0" if write_works else "return 1"
         stub = f'''
 pgrep() {{ {pgrep_reply}; }}
 stat() {{ echo {console}; }}
 id() {{ echo {ssh}; }}
 defaults() {{
-  printf '%s\\n' "$*" >>{log}
+  printf '%s\\n' "$*" >>{shlex.quote(str(log))}
   case "$*" in
     *write*) {write_reply} ;;
-    *delete*) touch {deleted}; return 0 ;;
+    *delete*) touch {shlex.quote(str(deleted))}; return 0 ;;
     *TALLogoutSavesState*) echo {savesstate} ;;
     *LoginwindowLaunchesRelaunchApps*) echo {relaunch} ;;
     *TALAppsToRelaunchAtLogin*) {list_reply} ;;
@@ -72,10 +72,11 @@ defaults() {{
         self.assertIn("  prevent-relaunch)", SCRIPT)
         result, calls = self.run_block()
         self.assertEqual(result.returncode, 0, result.stderr)
+        lines = calls.splitlines()  # whole lines: each user-domain command is a substring of its -currentHost one
         for scope in ("", "-currentHost "):
-            self.assertIn(f"{scope}write com.apple.loginwindow TALLogoutSavesState -bool false", calls)
-            self.assertIn(f"{scope}write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false", calls)
-            self.assertIn(f"{scope}delete com.apple.loginwindow TALAppsToRelaunchAtLogin", calls)
+            self.assertIn(f"{scope}write com.apple.loginwindow TALLogoutSavesState -bool false", lines)
+            self.assertIn(f"{scope}write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false", lines)
+            self.assertIn(f"{scope}delete com.apple.loginwindow TALAppsToRelaunchAtLogin", lines)
         self.assertEqual(result.stdout.splitlines(), ["mechanism=loginwindow-reopen-state", "usermatch=yes", "relaunchlistbefore=0", "relaunchlistwgex=no",
                                                       "savesstate=false", "relaunchapps=false", "relaunchlist=0", "app=none"])
 
@@ -550,7 +551,9 @@ class UnknownAppStartTests(unittest.TestCase):
 class AppLogCountGuestTests(unittest.TestCase):
     """M1 (VERIFY B): the guest's count of the app's own unified-log lines since the post-restart daemon's start. `/usr/bin/log` is
     replaced by a stub function of the same arguments (a path cannot be stubbed); everything else in the block is the real text."""
-    BLOCK = SCRIPT[SCRIPT.index("  boot-observe)"):SCRIPT.index("  anchor-rules)")]
+    # The arm up to the printed count only: what follows reads the installed app's launch daemon and asks launchd about it.
+    COUNT_LINE = "    printf 'appLogLines=%s\\n' \"$applog\"\n"
+    BLOCK = SCRIPT[SCRIPT.index("  boot-observe)"):SCRIPT.index(COUNT_LINE) + len(COUNT_LINE)] + "    ;;\n"
     NOW = 1793500060
 
     def run_block(self, *, daemon="01:00", app_lines=3, log_works=True):
@@ -566,7 +569,7 @@ sysctl() {{ echo "{{ sec = {self.NOW - 90}, usec = 0 }} Sat Nov  1 10:00:00 2026
 pgrep() {{ case "$*" in *WGEXDaemon*) echo 336 ;; *) return 1 ;; esac; }}
 ps() {{ if [[ "{daemon}" == none ]]; then return 1; fi; echo " {daemon}"; }}
 logstub() {{
-  printf '%s\\n' "$*" >>{calls}
+  printf '%s\\n' "$*" >>{shlex.quote(str(calls))}
   {"return 1" if not log_works else ""}
   case "$*" in
     *'process == "WGEX"'*)
@@ -577,6 +580,7 @@ logstub() {{
         block = self.BLOCK.replace("/usr/bin/log show", "logstub")
         program = f'set -euo pipefail\naction=boot-observe\n{stub}\ncase "$action" in\n{block}\nesac\n'
         result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+        self.assertEqual(result.returncode, 0, result.stderr)
         return result, calls.read_text() if calls.exists() else ""
 
     def test_the_guest_prints_only_the_count_of_stamped_app_lines_never_their_content(self):
@@ -597,9 +601,9 @@ logstub() {{
         expected = subprocess.run(["date", "-r", str(self.NOW - 60 - 5), "+%Y-%m-%d %H:%M:%S"], capture_output=True, text=True, env=dict(os.environ, TZ="UTC")).stdout.strip()
         self.assertIn(f"--start {expected} ", app_call + " ", "daemon start (etime) minus the 5 s margin, not the 300 s margin before boottime")
         self.assertIn("--info", app_call)
-        days, _ = self.run_block(daemon="1-00:00:05")
+        _, day_calls = self.run_block(daemon="1-00:00:05")
         expected_days = subprocess.run(["date", "-r", str(self.NOW - 86405 - 5), "+%Y-%m-%d %H:%M:%S"], capture_output=True, text=True, env=dict(os.environ, TZ="UTC")).stdout.strip()
-        self.assertIn(expected_days, "".join(self.run_block(daemon="1-00:00:05")[1]))
+        self.assertIn(expected_days, day_calls)
 
     def test_no_daemon_start_or_an_unreadable_log_is_unknown_never_zero(self):
         none, calls = self.run_block(daemon="none")

@@ -164,6 +164,7 @@ class CorpusClientTests(unittest.TestCase):
     guest it gets past that guard. Each skips, with its reason, where the other applies; neither assertion is weakened."""
     MODES = ("current", "old-protocol", "older-build", "probe-user")
     SERVICE = "com.example.wgex-lab-test.none"  # a name no WGEX build uses: even a broken guard could not reach a WGEX daemon
+    IN_GUEST = in_marked_lab_guest()  # read once, so that exactly one of the two guard tests runs
 
     @classmethod
     def setUpClass(cls):
@@ -179,7 +180,7 @@ class CorpusClientTests(unittest.TestCase):
         thin = subprocess.run(["lipo", "-archs", str(self.client) + "-x86_64"], capture_output=True, timeout=30, check=True).stdout.split()
         self.assertEqual(thin, [b"x86_64"], "the host cuts the unsigned slice: the guest has no developer tools, so no lipo")
 
-    @unittest.skipIf(in_marked_lab_guest(), "this host is a marked lab guest; the refusal is asserted off a lab VM, "
+    @unittest.skipIf(IN_GUEST, "this host is a marked lab guest; the refusal is asserted off a lab VM, "
                      "test_client_in_a_marked_guest_passes_the_guard covers this one")
     def test_client_refuses_outside_a_lab_vm_before_any_xpc(self):
         self.assertEqual(self.built.returncode, 0, self.built.stderr)
@@ -189,7 +190,7 @@ class CorpusClientTests(unittest.TestCase):
             self.assertIn(b"lab VM required", result.stderr)
             self.assertEqual(result.stdout, b"")
 
-    @unittest.skipUnless(in_marked_lab_guest(), "not a marked lab guest (no hypervisor or no root-owned 0644 /var/db/wgex-lab-host); "
+    @unittest.skipUnless(IN_GUEST, "not a marked lab guest (no hypervisor or no root-owned 0644 /var/db/wgex-lab-host); "
                          "test_client_refuses_outside_a_lab_vm_before_any_xpc covers this host")
     def test_client_in_a_marked_guest_passes_the_guard_and_reports_one_json_line(self):
         self.assertEqual(self.built.returncode, 0, self.built.stderr)
@@ -316,14 +317,16 @@ class CorpusEvidenceTests(unittest.TestCase):
         # 127 command not found, 126 not executable, 134 loader abort, 137 kernel kill, 142 the attempt's alarm, 2 the lab
         # guard or the CLI's usage, 64 the corpus client's usage, 255 a failed exec. Each fails even with the daemon's
         # refusal line, unchanged state and no lifecycle line in the same interval.
-        for index, item in enumerate(self.observation()["clients"]):
+        baseline = self.observation()
+        for index, item in enumerate(baseline["clients"]):
             for code in (127, 126, 134, 137, 142, 2, 64, 255):
                 for report in (None, {}, item["report"]):
                     with self.subTest(client=item["name"], code=code, report=report):
-                        value = self.observation()
+                        value = copy.deepcopy(baseline)
                         value["clients"][index].update(exitCode=code, report=report)
-                        self.assertFalse(self.checks(value)["refused:" + item["name"]])
-                        self.assertTrue(self.checks(value)["layoutServed"])
+                        checks = self.checks(value)
+                        self.assertFalse(checks["refused:" + item["name"]])
+                        self.assertTrue(checks["layoutServed"])
 
     def test_a_client_refusal_of_its_own_or_a_foreign_layout_daemon_cannot_pass(self):
         value = self.observation()
@@ -597,7 +600,7 @@ class DriverTests(unittest.TestCase):
                 session.runner.value += step
                 keep_probing()
             calls.append("finish")
-            return session.guest_now()
+            return session.guest_now(), session.peer_handshake()["now"]
 
         def start_probe(state, role):
             session.window_number += 1
@@ -667,6 +670,7 @@ class DriverTests(unittest.TestCase):
         checks = V.row_checks("update", session.row_observation)
         self.assertTrue(all(check["met"] for check in checks), checks)
         self.assertIn("handoffProbedThroughout", [check["name"] for check in checks])
+        self.assertEqual(session.row_observation["update"]["peerSince"], 100, "the bound is the one taken with the press")
         self.assertTrue({"profilesAndKeysUnchanged", "oneBackgroundItem", "handshakeAfterHandoff"} <= {check["name"] for check in checks})
         self.assertTrue(session.cleanups)
 

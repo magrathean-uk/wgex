@@ -10,9 +10,9 @@ import WGEXCore
 /// by reference, so a recycled object address can never untick a new review; `prune` drops the ones that left the list.
 @MainActor
 public struct MacImportSelection {
-    private var unticked: [ImportReviewModel] = []
+    private var unticked: [ImportReviewModel.ID: ImportReviewModel] = [:]
     /// Ticked by hand although a saved tunnel has the key.
-    private var kept: [ImportReviewModel] = []
+    private var kept: [ImportReviewModel.ID: ImportReviewModel] = [:]
     private let leavesOutSavedKeys: Bool
 
     public init(leavesOutSavedKeys: Bool = false) {
@@ -20,19 +20,20 @@ public struct MacImportSelection {
     }
 
     public func isTicked(_ review: ImportReviewModel) -> Bool {
-        guard review.canImport, !unticked.contains(where: { $0 === review }) else { return false }
-        return !leavesOutSavedKeys || !review.keyInUseElsewhere || kept.contains { $0 === review }
+        guard review.canImport, unticked[review.id] == nil else { return false }
+        return !leavesOutSavedKeys || !review.keyInUseElsewhere || kept[review.id] != nil
     }
 
     /// Ticking a review with errors does nothing.
     public mutating func set(_ review: ImportReviewModel, ticked: Bool) {
         guard review.canImport else { return }
-        unticked.removeAll { $0 === review }
-        kept.removeAll { $0 === review }
-        if ticked {
-            kept.append(review)
-        } else {
-            unticked.append(review)
+        unticked[review.id] = nil
+        kept[review.id] = nil
+        if !ticked {
+            unticked[review.id] = review
+        } else if review.keyInUseElsewhere {
+            // Only a tick made with the saved key in view counts: the saved tunnels may still be loading.
+            kept[review.id] = review
         }
     }
 
@@ -43,13 +44,18 @@ public struct MacImportSelection {
 
     /// "Add All" while every importable review is ticked, otherwise "Add" with the count.
     public func buttonTitle(in reviews: [ImportReviewModel]) -> String {
-        let count = ticked(in: reviews).count
-        return count == reviews.count(where: \.canImport) ? MacStrings.addAll : MacStrings.addCount(count)
+        Self.buttonTitle(ticked: ticked(in: reviews).count, in: reviews)
+    }
+
+    /// The same for a caller that has the ticked reviews already.
+    package static func buttonTitle(ticked count: Int, in reviews: [ImportReviewModel]) -> String {
+        count == reviews.count(where: \.canImport) ? MacStrings.addAll : MacStrings.addCount(count)
     }
 
     public mutating func prune(to reviews: [ImportReviewModel]) {
-        unticked.removeAll { review in !reviews.contains { $0 === review } }
-        kept.removeAll { review in !reviews.contains { $0 === review } }
+        let present = Set(reviews.map(\.id))
+        unticked = unticked.filter { present.contains($0.key) }
+        kept = kept.filter { present.contains($0.key) }
     }
 
     /// The row's endpoint: the first server's address and port, or Unavailable.

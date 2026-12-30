@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import pipe_input
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +27,7 @@ def load(name, path):
 
 
 AUTH = load("auth_real_under_test", LAB / "auth-real.py")
+RUN = load("auth_real_verdict_run", LAB / "verdict-run.py")
 
 
 class Differences(unittest.TestCase):
@@ -103,7 +105,8 @@ class AuthdLines(unittest.TestCase):
         self.assertEqual(result.stdout.decode().splitlines(), ["authd-lines: kept=0 engines="])
 
     def test_refuses_another_right(self):
-        for right in ("system.preferences", RIGHT + "x", "com.magrathean.WGEXApp.manage-protection.devx"):
+        # Another name, and each accepted form with one character more.
+        for right in ("system.preferences", RIGHT + "x", RIGHT.removesuffix(".dev") + "x"):
             with self.subTest(right=right):
                 self.assertNotEqual(self.filter(AUTHD.format(right=RIGHT), right).returncode, 0)
 
@@ -157,6 +160,64 @@ class Driver(unittest.TestCase):
         self.assertLess(len(payload), AUTH.REPORT_LIMIT)
         with self.assertRaises(ValueError):
             AUTH.bounded(dict(row="AUTH-REAL", other="x" * AUTH.REPORT_LIMIT))
+
+
+class WriteReport(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name) / "AUTH-REAL"
+
+    def names(self):
+        return sorted(path.name for path in self.directory.iterdir())
+
+    def write(self, accepted=False, **extra):
+        """write_report with the real attempt numbering; the number of bounding calls it made."""
+        with mock.patch.object(AUTH, "bounded", wraps=AUTH.bounded) as bounded:
+            AUTH.write_report(self.directory, dict(row="AUTH-REAL", liveAcceptance=accepted, **extra), RUN)
+        return bounded.call_count
+
+    def test_a_failed_run_is_bounded_once_and_both_files_hold_the_same_bytes(self):
+        for attempt in (1, 2):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.write(gaps=["row stopped: x"]), 1)
+                current = (self.directory / "verdict.json").read_bytes()
+                self.assertEqual((self.directory / f"verdict-{attempt}.json").read_bytes(), current)
+                self.assertEqual(json.loads(current)["attempt"], attempt)
+        self.assertEqual(self.names(), ["README.md", "verdict-1.json", "verdict-2.json", "verdict.json"])
+
+    def test_a_verdict_over_the_limit_leaves_no_numbered_file(self):
+        with self.assertRaises(ValueError):
+            self.write(other="x" * AUTH.REPORT_LIMIT)
+        self.assertEqual(self.names(), [])
+        self.write()
+        self.assertEqual(json.loads((self.directory / "verdict.json").read_text())["attempt"], 1)
+
+    def test_an_accepted_run_writes_one_unnumbered_verdict(self):
+        self.assertEqual(self.write(accepted=True), 1)
+        self.assertEqual(self.names(), ["README.md", "verdict.json"])
+        self.assertEqual((self.directory / "verdict.json").read_bytes(), AUTH.bounded(dict(row="AUTH-REAL", liveAcceptance=True)))
+
+
+class ReportAndScript(unittest.TestCase):
+    """Assertions that need no approval sheet or fill fixture."""
+
+    def test_report_destination(self):
+        self.assertEqual(AUTH.report_destination(True, None, "/r", "/b"), Path("/r").resolve())
+        self.assertEqual(AUTH.report_destination(False, "background-item approval: System Settings", "/r", "/b"), Path("/r").resolve())
+        self.assertEqual(AUTH.report_destination(False, None, "/r", "/b"), Path("/b/lab-verdict-failures").resolve())
+
+    def test_sheet_cancel_is_a_press_not_a_keystroke(self):
+        script = (LAB / "tart/guest/auth-real.sh").read_text()
+        block = script[script.index("  settings-sheet-cancel)"):script.index("  approval-log)")]
+        self.assertIn('perform action "AXPress" of last button of group 1 of sheet 1 of window 1', block)
+        self.assertNotIn("key code", block)
+        self.assertNotIn("keystroke", block)
+
+    def test_readme_names_the_console_step(self):
+        text = AUTH.readme(dict(guest="macos27-wgex", consoleStep="background-item approval: System Settings",
+                                approval=dict(sheetClosed=True), gaps=["row stopped: x"]))
+        self.assertIn("Console step: background-item approval: System Settings (sheet closed after cancel: true)", text)
 
 
 class ApprovalSheet(unittest.TestCase):
@@ -277,23 +338,6 @@ class ApprovalSheet(unittest.TestCase):
         self.approve(probe, "item=background-switch-WGEX was=1 pressed=no")
         self.assertEqual(probe.calls, [])
         self.assertIn(("gui", "activate", "WGEX"), probe.session.labs)
-
-    def test_report_destination(self):
-        self.assertEqual(AUTH.report_destination(True, None, "/r", "/b"), Path("/r").resolve())
-        self.assertEqual(AUTH.report_destination(False, "background-item approval: System Settings", "/r", "/b"), Path("/r").resolve())
-        self.assertEqual(AUTH.report_destination(False, None, "/r", "/b"), Path("/b/lab-verdict-failures").resolve())
-
-    def test_sheet_cancel_is_a_press_not_a_keystroke(self):
-        script = (LAB / "tart/guest/auth-real.sh").read_text()
-        block = script[script.index("  settings-sheet-cancel)"):script.index("  approval-log)")]
-        self.assertIn('perform action "AXPress" of last button of group 1 of sheet 1 of window 1', block)
-        self.assertNotIn("key code", block)
-        self.assertNotIn("keystroke", block)
-
-    def test_readme_names_the_console_step(self):
-        text = AUTH.readme(dict(guest="macos27-wgex", consoleStep="background-item approval: System Settings",
-                                approval=dict(sheetClosed=True), gaps=["row stopped: x"]))
-        self.assertIn("Console step: background-item approval: System Settings (sheet closed after cancel: true)", text)
 
 
 APPROVAL_LINE = ("2026-11-11 08:48:17.682 Df authd[202:1fbd] [com.apple.Authorization:authd] Validating shared credential admin "
@@ -491,10 +535,11 @@ class FillHelpers(unittest.TestCase):
         script = (LAB / "tart/guest/auth-real.sh").read_text()
         block = script[script.index("  settings-sheet-fill)"):script.index("  approval-log)")]
         pattern = re.search(r'\[\[ "\$out" =~ (.+) \]\]; then', block)[1].replace("\\ ", " ")
+        # The expression as the shell holds it: its own anchors are what keeps a longer line out.
         for line in ("fill=entered mode=set field=secure pressed=modify", "fill=no-sheet", "fill=error mode=keys"):
-            self.assertRegex(line, "^(?:" + pattern.strip("^$") + ")$")
-        for line in ("fill=entered " + SECRET.decode(), "fill=entered mode=set extra"):
-            self.assertNotRegex(line, "^(?:" + pattern.strip("^$") + ")$")
+            self.assertRegex(line, pattern)
+        for line in ("fill=entered " + SECRET.decode(), "fill=entered mode=set extra", "extra fill=no-sheet"):
+            self.assertNotRegex(line, pattern)
 
     def test_applescript_returns_fixed_lines_only(self):
         script = (LAB / "tart/guest/fill-sheet.applescript").read_text()

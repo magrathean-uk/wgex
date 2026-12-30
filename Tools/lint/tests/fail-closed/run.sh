@@ -456,6 +456,29 @@ cat >"$forms/open-quote.sh" <<'FORM'
 echo 'unfinished
 trap 'rm -rf "$work"' EXIT
 FORM
+# A redirection needs no space before it, and must not hide the signal beside it or the ones after it.
+printf '%s\n' "trap 'echo T' EXIT>/dev/null" >"$forms/redirect-attached.sh"
+printf '%s\n' "trap 'echo T' >&2 EXIT" >"$forms/redirect-before.sh"
+printf '%s\n' "trap 'echo T' &>/dev/null EXIT" >"$forms/redirect-both.sh"
+printf '%s\n' 'trap EXIT>/dev/null' >"$forms/redirect-oneword.sh"
+printf '%s\n' "trap 'echo \"a>b\" >/dev/null 2>&1' EXIT" >"$forms/redirect-quoted.sh"
+for form in redirect-attached redirect-before redirect-both redirect-oneword; do
+  expect "trap-discovery-refuses-$form" fail '^non-canonical EXIT trap at .*redirection' '^[0-9]+ canonical' trap_inventory "$work/forms.tsv" "$forms/$form.sh"
+done
+expect trap-discovery-keeps-quoted-redirect pass '^1 canonical EXIT trap\(s\) in 1 script' 'non-canonical|unaccounted' trap_inventory "$work/forms.tsv" "$forms/redirect-quoted.sh"
+# Unfinished input at the end of the file is refused with or without a final newline; the closed forms pass without one.
+printf '%s' 'value=$(printf ok' >"$forms/open-substitution.sh"
+printf '%s\n' 'value=$(printf ok' >"$forms/open-substitution-newline.sh"
+printf '%s' 'cat <<END' >"$forms/open-heredoc-eof.sh"
+printf '%s\n' 'cat <<END' >"$forms/open-heredoc-newline.sh"
+for form in open-substitution open-substitution-newline open-heredoc-eof open-heredoc-newline; do
+  expect "trap-discovery-fails-on-$form" fail '^trap discovery failed \(status 2\)' - trap_inventory "$work/forms.tsv" "$forms/$form.sh"
+done
+printf '%s' 'value=$(printf "%s" "$((1 + (2)))" $(printf ok))' >"$forms/closed-substitution.sh"
+printf 'cat <<END\nx\nEND' >"$forms/closed-heredoc.sh"
+for form in closed-substitution closed-heredoc; do
+  expect "trap-discovery-passes-$form" pass '^0 canonical EXIT trap\(s\) in 0 script' - trap_inventory "$work/forms.tsv" "$forms/$form.sh"
+done
 for form in indented function inif comment multisig zero dquote handler multiline continued trailing arith-hidden lowercase numeric prefixed oneword; do
   expect "trap-discovery-refuses-$form" fail '^non-canonical EXIT trap at ' '^[0-9]+ canonical' trap_inventory "$work/forms.tsv" "$forms/$form.sh"
 done

@@ -8,14 +8,14 @@ import WGEXUITesting
 
 private struct OrbPreviewScenarioTests {
     @Test
-    func `the scripted status stream plays the same sequence every time`() async {
+    func `the scripted status stream plays the same sequence every time`() async throws {
         for _ in 0 ..< 2 {
             let scenario = OrbPreviewScenario()
             await scenario.begin()
             await Self.waitFor { scenario.history.count == 1 }
             // One full cycle is 14 fake seconds; the 15th restarts it.
             for _ in 0 ..< 15 {
-                await scenario.clock.waitForSleepers(1)
+                try await scenario.clock.waitForSleepers(1)
                 scenario.tick()
                 await Self.waitFor { scenario.clock.sleeperCount == 1 }
             }
@@ -26,6 +26,26 @@ private struct OrbPreviewScenarioTests {
             scenario.cancel()
             #expect(scenario.history == expected)
         }
+    }
+
+    @Test
+    func `an endless replay keeps one cycle of verdicts and one call`() async throws {
+        let scenario = OrbPreviewScenario(historyLimit: OrbPreviewScenario.script.count)
+        await scenario.begin()
+        // Five cycles of 14 fake seconds.
+        for _ in 0 ..< 70 {
+            try await scenario.clock.waitForSleepers(1)
+            scenario.tick()
+            await Self.waitFor { scenario.clock.sleeperCount == 1 }
+        }
+        let cycle: [ProtectionVerdict] = [
+            .connecting, .connecting, .protected, .reasserting, .protected, .blocked, .unprotected,
+        ]
+        await Self.waitFor { scenario.history == cycle }
+        #expect(scenario.history == cycle)
+        #expect(scenario.backend.calls == [.start(PreviewFixtures.profile.id, transport: nil)])
+        scenario.cancel()
+        #expect(scenario.clock.sleeperCount == 0)
     }
 
     @Test

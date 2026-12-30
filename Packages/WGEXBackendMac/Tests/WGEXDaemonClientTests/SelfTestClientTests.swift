@@ -171,11 +171,12 @@ private struct SelfTestClientTests {
     @Test
     func `a confirm that stays busy is no pass: the trial is ended by id and the flow could not run`() async throws {
         let (transport, client) = await flow(result)
-        await client.useConfirmRetry(pause: .milliseconds(5), window: .milliseconds(60))
+        // No window at all, so that how long the first confirm takes cannot change how many are sent.
+        await client.useConfirmRetry(pause: .milliseconds(5), window: .zero)
         await transport.override(.error(.busy), for: .confirmCutover)
         await #expect(throws: DaemonError.busy) { try await client.firstConnectWithSelfTest(UUID()) }
         let envelopes = try await sent(transport)
-        #expect(envelopes.filter { $0.body.kind == .confirmCutover }.count >= 2)
+        #expect(envelopes.filter { $0.body.kind == .confirmCutover }.count == 1)
         let abort = try #require(envelopes.last { $0.body.kind == .abortCutover })
         #expect(abort.onlyCutoverTrial == trial && envelopes.last?.body.kind == .abortCutover)
         await client.disconnect()
@@ -242,7 +243,8 @@ private struct SelfTestClientTests {
         let transport = CancellableTransport(recording)
         let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
         let running = Task { try await client.firstConnectWithSelfTest(UUID()) }
-        while await !transport.testing { await Task.yield() }
+        defer { running.cancel() }
+        try await pollUntil("the self-test request is sent") { await transport.testing }
         running.cancel()
         await #expect(throws: CancellationError.self) { try await running.value }
         let abort = try #require(try await sent(recording).last { $0.body.kind == .abortCutover })

@@ -78,13 +78,34 @@ expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: 
   "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
-expect_caught package-deps "$T/package-deps/Packages/WGEXFixture/Package.swift" 'P0-04' \
-  "$L/check-package-deps.sh" "$T/package-deps/Packages"
+# The same key with its opening tag over two lines.
+mkdir -p "$OUT/splitkey"
+printf '<plist version="1.0"><dict><key\n>EnvironmentVariables</key><dict/></dict></plist>\n' >"$OUT/splitkey/split.plist"
+expect_caught launchd-plist-split-tag "$OUT/splitkey/split.plist" 'EnvironmentVariables key' \
+  "$L/check-launchd-plists.sh" "$OUT/splitkey/split.plist"
+# Each planted package fault by its own line: the summary alone also appears when no manifest evaluates.
+if bash "$T/package-deps/run.sh" "$LINT_ROOT" "$OUT" >"$OUT/package-deps.log" 2>&1; then
+  printf 'ok    %-22s every planted fault reported, a failing swift noticed\n' package-deps
+  pass=$((pass + 1))
+else
+  grep '^FAIL' "$OUT/package-deps.log" || tail -n 5 "$OUT/package-deps.log"
+  printf 'FAIL  %-22s package dependency regression\n' package-deps
+  fail=$((fail + 1))
+fi
 
-expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Release imports WGEXTesting' \
+expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Unsafe\.swift:1: Release imports WGEXTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports"
+# Each conditional branch by its own line, so that the unconditional import above cannot stand in for it.
+expect_caught release-imports-else "$T/release-imports/Unsafe.swift" ':5: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/Unsafe.swift"
+expect_caught release-imports-elseif "$T/release-imports/Unsafe.swift" ':10: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/Unsafe.swift"
 expect_caught release-imports-daemon-testing "$T/release-imports/UnsafeDaemonTesting.swift" 'Release imports WGEXDaemonCoreTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeDaemonTesting.swift"
+expect_caught release-imports-commented-endif "$T/release-imports/UnsafeCommentedEndif.swift" ':6: Release imports WGEXDaemonCoreTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeCommentedEndif.swift"
+expect_caught release-imports-commented-else "$T/release-imports/UnsafeCommentedElse.swift" ':6: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeCommentedElse.swift"
 
 # expect_clean <name> <fixture> <cmd...>: the linter must accept the fixture (exit 0)
 expect_clean() {
@@ -108,6 +129,12 @@ expect_clean() {
 expect_clean public-prose-shapes "$T/prose/clean-shapes.md" "$L/check-public-prose.sh" "$T/prose/clean-shapes.md"
 expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
+expect_clean release-imports-guarded-commented "$T/release-imports/GuardedCommented.swift" \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/GuardedCommented.swift"
+# The SMAppService scan reads code only: comments and literal text pass, interpolations do not. No manifest is evaluated.
+expect_caught service-reference "$T/service-api/references" 'References.swift: line 3 references SMAppService' \
+  "$L/check-package-deps.sh" "$T/service-api/references"
+expect_clean service-mentions "$T/service-api/mentions" "$L/check-package-deps.sh" "$T/service-api/mentions"
 
 # Licence gate (P0-06): every planted violation is rejected, the clean tree is accepted.
 LG="$L/check-licences.sh"
@@ -123,6 +150,12 @@ expect_caught licence-mpl-former-spdx "$T/licences/mpl-former-path" 'SPDX identi
 expect_caught licence-unknown-spdx "$T/licences/unknown-spdx" 'LicenseRef-Proprietary. is not on the allowlist' "$LG" "$T/licences/unknown-spdx"
 expect_caught licence-file "$T/licences/bad-licence-file" 'LICENSE: licence file is not a recognised' "$LG" "$T/licences/bad-licence-file"
 expect_clean licence-pass "$T/licences/pass" "$LG" "$T/licences/pass"
+# Empty and blank licence files carry no licence; made here, so that the tree holds no empty files.
+mkdir -p "$OUT/nolicence"
+: >"$OUT/nolicence/LICENSE"
+printf '\n\n' >"$OUT/nolicence/COPYING.txt"
+expect_caught licence-file-empty "$OUT/nolicence/LICENSE" 'LICENSE: licence file is not a recognised' "$LG" "$OUT/nolicence/LICENSE"
+expect_caught licence-file-blank "$OUT/nolicence/COPYING.txt" 'COPYING.txt: licence file is not a recognised' "$LG" "$OUT/nolicence/COPYING.txt"
 
 # Secret scanner exclusions (P0-19): the same key-shaped string is allowed under
 # Tests/Fixtures, Tools/testpeer/testdata, Vendor, Engine/go/vendor and
@@ -203,7 +236,8 @@ PY
 fixture_keys
 
 if bash "$T/govulncheck/run.sh" >"$OUT/govulncheck.log" 2>&1; then
-  printf 'ok    %-22s seven offline fallback and failure-propagation cases\n' govulncheck
+  printf 'ok    %-22s %d offline fallback and failure-propagation cases\n' govulncheck \
+    "$(grep -c '^govulncheck regression: .* passed$' "$OUT/govulncheck.log")"
   pass=$((pass + 1))
 else
   printf 'FAIL  %-22s fallback regression\n' govulncheck
@@ -278,6 +312,18 @@ expect_caught notices-package-version-drift "$OUT/resolved-drift.json" "pinned a
 grep -v '^### Sparkle$' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-sparkle.md"
 expect_caught notices-missing-sparkle "$OUT/notices-no-sparkle.md" 'Swift package notices stale' \
   python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-sparkle.md"
+# Each linked Go module needs its table row and its licence text; the intact file is notices-packages-pass below.
+awk '/^#### /{skip = ($0 == "#### golang.zx2c4.com/wireguard")} !skip' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-go-text.md"
+expect_caught notices-missing-go-text "$OUT/notices-no-go-text.md" 'licence section missing or stale: golang.zx2c4.com/wireguard' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-go-text.md"
+awk '/^## /{table = ($0 == "## Go modules (distributed)")} !(table && /^\| `golang.zx2c4.com\/wireguard` /)' \
+  "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-go-row.md"
+expect_caught notices-missing-go-row "$OUT/notices-no-go-row.md" 'sections do not match the rows of their table' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-go-row.md"
+# A row the check cannot read (here a trailing space) must not hide the missing text of its module.
+sed '/^| .golang.zx2c4.com\/wireguard. /s/$/ /' "$OUT/notices-no-go-text.md" >"$OUT/notices-odd-go-row.md"
+expect_caught notices-odd-go-row "$OUT/notices-odd-go-row.md" 'has a line that is not a module row' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-odd-go-row.md"
 expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
 # The Go modules linked into the engine: an allowed licence, and the vendored version of every one of them.
 go_notices="$LINT_ROOT/THIRD_PARTY_NOTICES.md"

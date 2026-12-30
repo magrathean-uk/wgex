@@ -122,7 +122,7 @@
             #expect(guarded.serviceNotice == nil)
         }
 
-        @Test func `approval in System Settings is noticed without a relaunch or the app coming forward`() async {
+        @Test func `approval in System Settings is noticed without a relaunch or the app coming forward`() async throws {
             let service = FakeServiceController(initial: .requiresApproval)
             let model = MacShellModel(dependencies: .init(
                 backend: FakeTunnelBackend(), service: service, simulated: true, operations: .init(refreshDaemon: { true }),
@@ -137,9 +137,18 @@
                     service.transition(to: .enabled)
                 }
             }
-            while !model.daemonRunning {
-                await Task.yield()
+            // A bounded wait that also ends on cancellation; a watch that never gets there is stopped and joined.
+            func requireDaemonRunning(_ step: Comment) async throws {
+                for _ in 0 ..< 5000 where !model.daemonRunning && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+                if !model.daemonRunning {
+                    watch.cancel()
+                    await watch.value
+                }
+                try #require(model.daemonRunning, step)
             }
+            try await requireDaemonRunning("the watch did not notice the first approval")
             #expect(looks.count == 1)
             #expect(model.serviceNotice == nil)
             #expect(model.daemonRunning)
@@ -151,9 +160,7 @@
             #expect(looks.count == 1)
             service.transition(to: .requiresApproval)
             model.receiveService(.requiresApproval)
-            while !model.daemonRunning {
-                await Task.yield()
-            }
+            try await requireDaemonRunning("the watch did not notice the second approval")
             #expect(looks.count == 2)
             watch.cancel()
             await watch.value

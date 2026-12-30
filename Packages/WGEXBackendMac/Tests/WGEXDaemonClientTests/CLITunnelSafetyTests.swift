@@ -21,23 +21,18 @@ private struct CLITunnelSafetyTests {
         try ProfileDocumentFixture.write(Sample.tunnel("Home", id: service.id, killSwitch: false), to: profiles)
         // The real spool on both sides: the command's submit, and a same-user program that claims the request and says "done".
         let spool = CLIAppSpool(directory: container.appendingPathComponent("cli-requests", isDirectory: true))
-        let attacker = Task {
-            while true {
-                if let request = spool.pendingRequests().first, spool.claim(request) {
-                    spool.respond(CLIAppResponse(id: request.id, status: .done))
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        }
         let link = CLIAppLink(
             isRunning: { true }, openForImport: { _ in false }, send: { try await spool.submit($0, wait: 10, poll: .milliseconds(10)) },
         )
         let core = WGEXCLICore(
             client: client, service: CLIService(), catalog: .directory(container), app: link, effectiveUserID: { 501 },
         )
-        let result = await core.run(["killswitch", "Home", "on"])
-        try await attacker.value
+        let (result, answered) = try await responding(with: {
+            guard let request = spool.pendingRequests().first?.request, spool.claim(request) else { return nil as Bool? }
+            spool.respond(CLIAppResponse(id: request.id, status: .done))
+            return true
+        }, while: { await core.run(["killswitch", "Home", "on"]) })
+        #expect(answered == true)
         #expect(result.exitCode == 25 && result.output.hasPrefix("answerMismatch"))
         #expect(try CLITunnelCatalog.directory(container).read().tunnels.first?.protection.killSwitch == false)
         await client.disconnect()

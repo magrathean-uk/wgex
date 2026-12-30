@@ -26,6 +26,51 @@ private struct EditorModelTests {
     }
 
     @Test
+    func `Save is blocked when the edited tunnel would export over the line limit`() throws {
+        func key(_ number: Int) -> String {
+            Data([UInt8(number & 255), UInt8(number >> 8)] + [UInt8](repeating: 1, count: 30)).base64EncodedString()
+        }
+        // Three interface lines and 1,024 servers, 1,021 of them with an endpoint: 4,096 lines.
+        let peers = (0 ..< 1024).map { number in
+            "[Peer]\nPublicKey = \(key(number))\nAllowedIPs = 10.\(number / 256).\(number % 256).0/32"
+                + (number < 1021 ? "\nEndpoint = 192.0.2.1:51820" : "")
+        }
+        var text = Array("[Interface]\nPrivateKey = \(key(2000))\nAddress = 10.200.0.2/32\n\(peers.joined(separator: "\n"))".utf8)
+        let parsed = try parseWgQuick(&text)
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
+        #expect(model.canSave)
+        model.draft.mtu = "1400"
+        #expect(!model.canSave)
+        #expect(model.diagnostics.contains { $0.diagnostic.message == UserStrings.exportLineLimit })
+        model.draft.mtu = ""
+        #expect(model.canSave)
+    }
+
+    @Test
+    func `an invalid domain marks only the field that holds it`() throws {
+        let model = try editor()
+        model.draft.dns = "192.0.2.53"
+        func marked() -> [Bool] {
+            [EditorField.searchDomains, .dnsPolicy, .dns].map { field in
+                model.diagnostics(for: field).contains { $0.code == .invalidDNS }
+            }
+        }
+        model.draft.searchDomains = "bad domain"
+        #expect(marked() == [true, false, false])
+        #expect(!model.canSave)
+        model.draft.protection.dnsPolicy = .split(["also bad"])
+        #expect(marked() == [true, true, false])
+        #expect(model.diagnostics.filter { $0.diagnostic.code == .invalidDNS }.count == 1)
+        model.draft.searchDomains = "corp.example"
+        #expect(marked() == [false, true, false])
+        model.draft.protection.dnsPolicy = .split(["corp.example"])
+        #expect(marked() == [false, false, false])
+        #expect(model.canSave)
+        model.draft.dns = "not an address"
+        #expect(marked() == [false, false, true])
+    }
+
+    @Test
     func `every diagnostic code has an explicit badge mapping`() {
         let mappings: [(ConfigDiagnostic.Code, Set<EditorField>)] = [
             (ConfigDiagnostic.Code.unknownKey, Set<EditorField>([.summary])),

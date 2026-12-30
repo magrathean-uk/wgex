@@ -8,8 +8,9 @@ import WGEXUI
 /// owner carries out after saving (the administrator prompt and the daemon's consent pin live there).
 @MainActor
 private struct HookReviewTests {
+    /// The DNS line names a server the fixture does not have, so that only Convert can have added it.
     private static let hookLines = """
-    PostUp = resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i
+    PostUp = resolvectl dns %i 10.77.0.53; ip route add 10.88.0.0/16 dev %i
     PostUp = iptables -A FORWARD -i %i -j ACCEPT
     PreDown = /usr/local/bin/notify --down
 
@@ -25,13 +26,14 @@ private struct HookReviewTests {
     @Test func `the import review shows the exact hook lines and converts only what a setting replaces`() throws {
         let review = try ImportReviewModel(parsed: parsed())
         #expect(review.hooks.map(\.text) == [
-            "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -i %i -j ACCEPT",
+            "resolvectl dns %i 10.77.0.53; ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -i %i -j ACCEPT",
             "/usr/local/bin/notify --down",
         ])
         #expect(review.hooks[1].classification.tool == "iptables")
+        #expect(review.profile.interface.dns.map(\.stringRepresentation) == ["10.77.0.1", "fd77:77::1"])
         review.convertHooks()
         #expect(review.hooks.map(\.text) == ["iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down"])
-        #expect(review.profile.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
+        #expect(review.profile.interface.dns.map(\.stringRepresentation) == ["10.77.0.1", "fd77:77::1", "10.77.0.53"])
         #expect(review.profile.peers[0].allowedIPs.map(\.stringRepresentation).contains("10.88.0.0/16"))
         #expect(review.hookChoice == .off && review.didConvertHooks)
     }
@@ -47,13 +49,15 @@ private struct HookReviewTests {
         let source = try parsed()
         let model = try ProfileEditorModel(profile: source.profile, secrets: source.secrets, allowsIncomplete: true)
         #expect(!model.isDirty && model.draft.hooks.count == 3)
+        #expect(model.draft.dns == "10.77.0.1, fd77:77::1")
         model.convertHooks()
         #expect(model.isDirty)
-        #expect(model.draft.dns.contains("10.77.0.1"))
+        #expect(model.draft.dns == "10.77.0.1, fd77:77::1, 10.77.0.53")
         #expect(model.draft.peers[0].allowedIPs.texts.contains("10.88.0.0/16"))
         #expect(model.draft.hooks.map(\.text) == ["iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down"])
         let saved = try model.validatedProfile()
-        #expect(saved.hooks.count == 2 && saved.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
+        #expect(saved.hooks.count == 2)
+        #expect(saved.interface.dns.map(\.stringRepresentation) == ["10.77.0.1", "fd77:77::1", "10.77.0.53"])
     }
 
     @Test func `turning hooks off or asking to run them is a change until a save carries it out`() throws {

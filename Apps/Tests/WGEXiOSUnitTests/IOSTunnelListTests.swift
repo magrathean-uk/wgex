@@ -187,11 +187,19 @@
             let rig = try await rig(["Home"])
             let model = rig.model
             let home = try #require(model.profiles.first)
+            let gate = InstallGate(fake: rig.fake)
+            model.installProfile = { try await gate.install($0) }
             await model.openEditor(home)
             let editor = try #require(model.editor)
             var renamed = try editor.validatedProfile()
             renamed.name = "Home renamed"
-            await model.commitEdit(renamed, model: editor)
+            let edit = Task { await model.commitEdit(renamed, model: editor) }
+            try await TunnelListSupport.eventually { await gate.waiting == 1 }
+            // Checked while the install is held: progress shown and cleared again would pass after the edit.
+            #expect(model.applyingProfileID == nil)
+            #expect(model.isBusy)
+            await gate.open()
+            _ = await edit.value
             #expect(model.applyingProfileID == nil)
             #expect(model.profiles.first?.name == "Home renamed")
             #expect(starts(rig.fake).isEmpty)
@@ -271,7 +279,9 @@
             #expect(statisticsCalls(rig.fake) == sampled)
             await rig.finish()
         }
+    }
 
+    private extension IOSTunnelListTests {
         @Test
         func `a failed sample shows nothing rather than stale counters`() async throws {
             let rig = try await rig(["Home"])
@@ -308,6 +318,31 @@
                 publicKey: PublicKey(rawValue: Data(repeating: 1, count: 32)), endpoint: nil, lastHandshake: Date(),
                 rxBytes: rx, txBytes: 0, persistentKeepalive: nil,
             )])
+        }
+
+        @Test
+        func `two watchers share one read, and the sample stays until the last of them leaves`() async throws {
+            let (model, _, runner) = try await rig(["Home"])
+            let home = model.profiles[0].id
+            let gate = try SampleGate(Self.sample(1500))
+            model.readStatistics = { await gate.read() }
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            await gate.hold()
+            let page = Task { await model.watchStatistics() }
+            let setup = Task { await model.watchStatistics() }
+            try await TunnelListSupport.eventually { await gate.isHeld }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(await gate.reads == 1)
+            try await gate.release(Self.sample(1500), keepHolding: false)
+            try await TunnelListSupport.until { model.statisticsProfileID == home }
+            setup.cancel()
+            await setup.value
+            #expect(model.statistics?.peers.first?.rxBytes == 1500)
+            page.cancel()
+            await page.value
+            #expect(model.statistics == nil)
+            await finish(model, runner)
         }
 
         @Test
@@ -408,31 +443,31 @@
     }
 
     /// Holds statistics reads on demand, so a reply can arrive after the tunnel changed.
-    private actor SampleGate {
+    internal actor SampleGate {
         private var held: CheckedContinuation<TunnelStatistics, Never>?
         private var holding = false
         private var next: TunnelStatistics
-        private(set) var reads = 0
+        internal private(set) var reads = 0
 
-        init(_ sample: TunnelStatistics) {
+        internal init(_ sample: TunnelStatistics) {
             next = sample
         }
 
-        var isHeld: Bool {
+        internal var isHeld: Bool {
             held != nil
         }
 
-        func read() async -> TunnelStatistics {
+        internal func read() async -> TunnelStatistics {
             reads += 1
             guard holding else { return next }
             return await withCheckedContinuation { held = $0 }
         }
 
-        func hold() {
+        internal func hold() {
             holding = true
         }
 
-        func release(_ sample: TunnelStatistics, keepHolding: Bool) {
+        internal func release(_ sample: TunnelStatistics, keepHolding: Bool) {
             holding = keepHolding
             next = sample
             held?.resume(returning: sample)
@@ -497,6 +532,55 @@
             Endpoint = vpn.example.invalid:51820
             AllowedIPs = 0.0.0.0/0
             """
+        }
+    }
+
+    /// #198: the list and the tunnel page ask before a switch; another tunnel can come up while the question is open.
+    @MainActor
+    private extension IOSTunnelListTests {
+        @Test
+        func `agreeing to turn one tunnel off does not turn off another that came up since`() async throws {
+            let rig = try await rig(["Home", "Office", "Work"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id, work = model.profiles[2].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            let asked = try #require(model.switchQuestion(for: office))
+            var external = TunnelStatus.idle
+            external.phase = .active(Generation(rawValue: 7))
+            external.protection = .protected
+            external.activeProfileID = work
+            rig.fake.publish(external)
+            try await TunnelListSupport.until { model.isTunnelOn(work) }
+            var proceeded = false
+            let again = try #require(await model.switchTunnel(to: office, approved: asked) { proceeded = true })
+            #expect(again.runningName == "Work" && again.incomingName == "Office" && !again.savesIncoming)
+            #expect(!proceeded && model.isTunnelOn(work))
+            #expect(starts(rig.fake) == [.start(home, transport: nil)])
+            // The answer to the new question names the tunnel that is on, and switches once.
+            #expect(await model.switchTunnel(to: office, approved: again) { proceeded = true } == nil)
+            #expect(proceeded)
+            #expect(starts(rig.fake) == [.start(home, transport: nil), .stop(work), .start(office, transport: nil)])
+            await rig.finish()
+        }
+
+        @Test
+        func `agreeing to a switch that has already happened does nothing`() async throws {
+            let rig = try await rig(["Home", "Office"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            let asked = try #require(model.switchQuestion(for: office))
+            var external = TunnelStatus.idle
+            external.phase = .active(Generation(rawValue: 7))
+            external.protection = .protected
+            external.activeProfileID = office
+            rig.fake.publish(external)
+            try await TunnelListSupport.until { model.isTunnelOn(office) }
+            #expect(await model.switchTunnel(to: office, approved: asked) == nil)
+            #expect(starts(rig.fake) == [.start(home, transport: nil)])
+            await rig.finish()
         }
     }
 #endif

@@ -136,13 +136,13 @@
             #expect(try await fresh.exports() == source.exports())
         }
 
+        /// Only the writer and the text of each tunnel are compared: Mac Export All sorts by name, while the iPhone and iPad app
+        /// keeps the order of its list, which its own hosted test covers.
         @Test
-        func `the Mac and iOS exports of the same tunnels are the same archive`() async throws {
+        func `Mac Export All and single tunnel exports in the same order give the same archive`() async throws {
             let source = try await populated()
             defer { try? FileManager.default.removeItem(at: source.root) }
             let profiles = source.app.shell.profiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            let text: @Sendable (Int) async throws -> SecretText = { _ in try RoundTripKit.secret("x") }
-            _ = text
             let mac = source.root.appendingPathComponent("mac.zip")
             let ios = source.root.appendingPathComponent("ios.zip")
             #expect(await source.app.exportAll(to: mac))

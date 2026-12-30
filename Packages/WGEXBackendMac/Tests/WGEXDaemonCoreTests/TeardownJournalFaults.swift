@@ -2,6 +2,7 @@
 // swiftformat:disable redundantInternal
 import Foundation
 import Synchronization
+import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
@@ -35,15 +36,16 @@ internal final class TeardownJournalFault: DaemonJournalling {
     }
 
     internal func mutate(generation: Generation?, _ body: (inout DaemonJournalDocument) throws -> Void) throws {
-        if fault.on.withLock({ $0 }) {
-            let before = base.snapshot()
-            var probe = before
-            try body(&probe)
-            if fails(before, probe) {
+        // One mutation inside the journal's transaction: the fault judges exactly what would be committed, and a refused
+        // or stale write never runs the body a second time.
+        try base.mutate(generation: generation) { document in
+            let armed = fault.on.withLock { $0 }
+            let before = armed ? document : nil
+            try body(&document)
+            if let before, fails(before, document) {
                 throw HostTestError.injected
             }
         }
-        try base.mutate(generation: generation, body)
     }
 
     internal func purgeStateFiles() throws {
@@ -91,5 +93,29 @@ internal final class TeardownNATRecordFault: PFTokenJournalling {
             throw DaemonFailure.pfJournal
         }
         try base.writeNATRecovery(sources: sources, interfaces: interfaces, emptyPending: emptyPending)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct TeardownJournalFaultTests {
+    @Test
+    func `an armed fault runs each mutation once and keeps a refused one off disk`() throws {
+        let harness = try ControllerHarness(), fault = TeardownFaultSwitch()
+        let kept = UUID(), refused = UUID()
+        let journal = TeardownJournalFault(harness.journal, fault) { _, after in after.pendingSecretDeletions.contains(refused) }
+        fault.on.withLock { $0 = true }
+        var runs = 0
+        func insert(_ id: UUID, generation: Generation?) throws {
+            try journal.mutate(generation: generation) { runs += 1; $0.pendingSecretDeletions.insert(id) }
+        }
+        try insert(kept, generation: nil)
+        #expect(runs == 1)
+        #expect(throws: HostTestError.self) { try insert(refused, generation: nil) }
+        #expect(runs == 2)
+        let stale = Generation(rawValue: journal.snapshot().generation.rawValue + 1)
+        #expect(throws: DaemonFailure.journalStaleGeneration) { try insert(kept, generation: stale) }
+        #expect(runs == 2, "the journal refuses a stale generation before the body")
+        let reopened = try DaemonJournal(directory: StateDirectory(root: harness.root))
+        #expect(reopened.snapshot().pendingSecretDeletions == [kept])
     }
 }

@@ -6,6 +6,7 @@ package profile
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"sort"
 	"strconv"
 	"strings"
@@ -305,11 +306,46 @@ func ExportOriginal(o OriginalText, s Secrets) (SecretBuffer, error) {
 }
 
 // SerialisePublic is the normalised public export; secret references stay as placeholders.
+// Blank lines, then the optional spaces, are left out when the text with its keys restored
+// would not import again.
 func SerialisePublic(p Profile) string {
+	var out string
+	for _, layout := range []exportLayout{{"\n", " = ", ", "}, {"", " = ", ", "}, {"", "=", ","}} {
+		out = layout.serialise(p)
+		if fitsImport(out, restoredGrowth(p)) {
+			break
+		}
+	}
+	return out
+}
+
+// exportLayout holds the optional characters of the normalised export.
+type exportLayout struct{ gap, equals, comma string }
+
+// restoredGrowth is how many bytes longer the export is once its keys replace the placeholders.
+func restoredGrowth(p Profile) int {
+	encoded := base64.StdEncoding.EncodedLen(keySize)
+	growth := encoded - len(p.Secrets.PrivateKey.Placeholder())
+	for _, peer := range p.Peers {
+		if r, ok := p.Secrets.PresharedKeys[peer.PublicKey]; ok {
+			growth += encoded - len(r.Placeholder())
+		}
+	}
+	return growth
+}
+
+// fitsImport reports that text, after growing by growth bytes, is within the import limits.
+func fitsImport(text string, growth int) bool {
+	return len(text)+growth <= DefaultLimits.MaximumBytes && strings.Count(text, "\n") <= DefaultLimits.MaximumLines
+}
+
+func (l exportLayout) serialise(p Profile) string {
 	var o strings.Builder
-	o.WriteString("[Interface]\nPrivateKey = " + p.Secrets.PrivateKey.Placeholder() + "\n")
+	line := func(key, value string) { o.WriteString(key + l.equals + value + "\n") }
+	o.WriteString("[Interface]\n")
+	line("PrivateKey", p.Secrets.PrivateKey.Placeholder())
 	if len(p.Interface.Addresses) > 0 {
-		o.WriteString("Address = " + joinRanges(p.Interface.Addresses) + "\n")
+		line("Address", l.join(p.Interface.Addresses))
 	}
 	var dns []string
 	for _, d := range p.Interface.DNS {
@@ -317,21 +353,21 @@ func SerialisePublic(p Profile) string {
 	}
 	dns = append(dns, p.Interface.SearchDomains...)
 	if len(dns) > 0 {
-		o.WriteString("DNS = " + strings.Join(dns, ", ") + "\n")
+		line("DNS", strings.Join(dns, l.comma))
 	}
 	if p.Interface.ListenPort != nil {
-		o.WriteString("ListenPort = " + strconv.Itoa(int(*p.Interface.ListenPort)) + "\n")
+		line("ListenPort", strconv.Itoa(int(*p.Interface.ListenPort)))
 	}
 	if p.Interface.MTU != nil {
-		o.WriteString("MTU = " + strconv.Itoa(int(*p.Interface.MTU)) + "\n")
+		line("MTU", strconv.Itoa(int(*p.Interface.MTU)))
 	}
 	if p.Interface.InstallsNoRoutes {
-		o.WriteString("Table = off\n")
+		line("Table", "off")
 	}
 	for _, phase := range hookPhaseOrder {
 		for _, h := range p.Hooks {
 			if h.Phase == phase && h.Retained && h.Text != "" {
-				o.WriteString(hookDirective(phase) + " = " + h.Text + "\n")
+				line(hookDirective(phase), h.Text)
 			}
 		}
 	}
@@ -340,35 +376,45 @@ func SerialisePublic(p Profile) string {
 		for _, x := range p.Exclusions.Entries() {
 			e = append(e, x.Text())
 		}
-		o.WriteString("# " + ExclusionKey + " = " + strings.Join(e, ", ") + "\n")
+		line("# "+ExclusionKey, strings.Join(e, l.comma))
 	}
 	for _, peer := range p.Peers {
-		o.WriteString("\n[Peer]\nPublicKey = " + peer.PublicKey.Base64() + "\n")
+		o.WriteString(l.gap + "[Peer]\n")
+		line("PublicKey", peer.PublicKey.Base64())
 		if r, ok := p.Secrets.PresharedKeys[peer.PublicKey]; ok {
-			o.WriteString("PresharedKey = " + r.Placeholder() + "\n")
+			line("PresharedKey", r.Placeholder())
 		}
 		if len(peer.AllowedIPs) > 0 {
-			o.WriteString("AllowedIPs = " + joinRanges(peer.AllowedIPs) + "\n")
+			line("AllowedIPs", l.join(peer.AllowedIPs))
 		}
 		if peer.Endpoint != nil {
-			o.WriteString("Endpoint = " + peer.Endpoint.String() + "\n")
+			line("Endpoint", peer.Endpoint.String())
 		}
 		if peer.PersistentKeepalive != nil {
-			o.WriteString("PersistentKeepalive = " + strconv.Itoa(int(*peer.PersistentKeepalive)) + "\n")
+			line("PersistentKeepalive", strconv.Itoa(int(*peer.PersistentKeepalive)))
 		}
 	}
 	return o.String()
 }
 
 // Serialise is the normalised export with keys restored; a missing key fails and no partial output escapes.
+// It also fails when even the compact layout is beyond the import limits.
 func Serialise(p Profile, s Secrets) (SecretBuffer, error) {
-	return restoreText(SerialisePublic(p), s, false)
+	out, err := restoreText(SerialisePublic(p), s, false)
+	if err != nil {
+		return SecretBuffer{}, err
+	}
+	if data := out.Bytes(); len(data) > DefaultLimits.MaximumBytes || bytes.Count(data, []byte("\n")) > DefaultLimits.MaximumLines {
+		out.Release()
+		return SecretBuffer{}, failure(CodeLimitExceeded, 0)
+	}
+	return out, nil
 }
 
-func joinRanges(r []IPRange) string {
+func (l exportLayout) join(r []IPRange) string {
 	s := make([]string, len(r))
 	for i, x := range r {
 		s[i] = x.String()
 	}
-	return strings.Join(s, ", ")
+	return strings.Join(s, l.comma)
 }

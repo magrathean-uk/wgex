@@ -47,7 +47,7 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 
 ## Features
 
-- Import tunnels from a `.conf` file, a ZIP of them, a folder of them (Mac) or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text. A file that still lacks an address or a server is added as a tunnel to finish.
+- Import tunnels from a `.conf` file, a ZIP of them, a folder of them (Mac) or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text. On the Mac, a file that still lacks an address or a server is added as a tunnel to finish; iPhone and iPad refuse it.
 - Guided migration from the official WireGuard app on the Mac: bring your tunnels over, turn the official app off (WGEX checks), then make the first connection.
 - Per-tunnel kill switch (off by default) and, as an advanced option, lockdown. On the Mac, lockdown holds after a restart and a timed sign-in window reaches Wi-Fi captive pages.
 - Connect on demand, and on the Mac connect automatically at login or start-up.

@@ -31,6 +31,11 @@ package struct RoundTripSerialisationTests {
         return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
     }
 
+    package static func export(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) throws -> String {
+        let text = try serialiseWgQuick(profile, secrets: secrets)
+        return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+    }
+
     /// The settings a round trip must keep: everything but the identity, timestamps and the retained original.
     fileprivate struct Settings: Equatable {
         fileprivate var interface: InterfaceConfiguration
@@ -63,7 +68,11 @@ package struct RoundTripSerialisationTests {
         #expect(first.profile.hooksConsentHash == second.profile.hooksConsentHash)
         // Warnings about what WGEX recognised and kept come back; warnings about dropped settings do not invent errors.
         let kept = Set(second.diagnostics.map(\.code))
-        #expect(!second.diagnostics.contains { $0.severity == .error && $0.code != .ipv6PolicyRequired })
+        #expect(!first.diagnostics.contains { $0.severity == .error })
+        #expect(!second.diagnostics.contains { $0.severity == .error })
+        // The parser itself blocks IPv6 for a full IPv4-only tunnel, and says so; no other fixture is touched.
+        let blocked = first.diagnostics.contains { $0.code == .ipv6BlockedIPv4Only }
+        #expect(blocked == (first.profile.protection.ipv6Policy == .blockOutside))
         for diagnostic in first.diagnostics where diagnostic.code == .ignoredHook && diagnostic.hookRetained {
             #expect(kept.contains(.ignoredHook))
         }
@@ -77,15 +86,16 @@ package struct RoundTripSerialisationTests {
         let exported = try Self.export(first)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-rt-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        var profile = first.profile.importedCopy(id: first.profile.id, macOptions: first.profile.macOptions)
-        // A v4-only full tunnel needs the person's IPv6 choice before it can be saved; the review sheet asks for it.
-        profile.protection.ipv6Policy = .blockOutside
+        let profile = first.profile.importedCopy(id: first.profile.id, macOptions: first.profile.macOptions)
         try await ProfileStore(container: root, admitsIncomplete: true).save(profile)
         let loaded = try await ProfileStore(container: root, admitsIncomplete: true).list()
         #expect(loaded == [profile])
-        let reread = try Self.parse(Self.export(first))
-        #expect(try Settings(#require(loaded.first)) == Settings(reread.profile))
-        #expect(try Self.export(reread) == exported)
+        // What is exported is the document the fresh store read, not the first parse again.
+        let stored = try #require(loaded.first)
+        let reexported = try Self.export(stored, secrets: first.secrets)
+        #expect(reexported == exported)
+        let reread = try Self.parse(reexported)
+        #expect(Settings(stored) == Settings(reread.profile))
     }
 
     @Test(arguments: fixtureNames)
@@ -94,8 +104,7 @@ package struct RoundTripSerialisationTests {
         let parsed = try Self.parse(source)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-rt-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        var profile = parsed.profile
-        profile.protection.ipv6Policy = .blockOutside
+        let profile = parsed.profile
         try await ProfileStore(container: root, admitsIncomplete: true).save(profile)
         let loaded = try #require(try await ProfileStore(container: root, admitsIncomplete: true).list().first)
         let original = try #require(loaded.original)

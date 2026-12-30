@@ -4,7 +4,7 @@
 in rows.json with whether it runs on the clean guest after `just lab clean ssh`, what it still needs and its command line.
 
   pending-rows.py            the pending list: ROW | kind | reason (rows.json gaps, rows that need the owner, the on-demand
-                             rows that need hardware or a product seam)
+                             rows that need hardware or a fixture)
   pending-rows.py --table    every rows.json row: runnable on the clean guest, needs, command
   pending-rows.py --row ROW  the one reason for one pending row (exit 1 when it is not pending)
 
@@ -35,6 +35,8 @@ NEEDS = {
     "LOGIN-SILENT": ("the owner at the guest console for the login that must start the app silently", "owner"),
     "BOOT-SECRETS": ("the owner at the guest console for the login after the boot-before-login check", "owner"),
     "M5.3-07": ("a second bundle (the update build, made by the row) and the Finish update approval: `just lab admin-grant` first", "fixture"),
+    "UNINSTALL": ("the console driver (`WGEX_LAB_VNC_FILE` set to an absolute path), which types the four administrator approvals; an approval typed by "
+                  "hand does not pass: see UNINSTALL in Tools/lab/tart/README.md", "fixture"),
     "RT-17": ("Rosetta in the guest (the row installs it; needs the guest's route to Apple during the install)", "fixture"),
     "IPERF3": ("`just lab iperf3 fetch` once on the host", "fixture"),
     "DNS-TUNNEL": ("the dns profile (`just lab profile dns`)", "fixture"),
@@ -46,17 +48,17 @@ NEEDS = {
     "OD-OFFLINE-BOOT": ("the profile's Ethernet rule saved once through the app; a reboot of the guest", "fixture"),
     "OD-SIGNIN-LINKLOSS": ("the profile's Ethernet rule saved once through the app; the lab relay on the host", "fixture"),
     "OD-MANUAL-STOP-CYCLE": ("the profile's Ethernet rule saved once through the app; a Lab daemon with the power injection", "fixture"),
-    "OD-SIGNIN-EXTEND": ("a product seam to request the extension (see rows.json)", "gap"),
+    "OD-SIGNIN-EXTEND": ("a lab driver that asks for the extension and compares the close times (see rows.json)", "gap"),
     "AUTH-REAL": ("a macOS 27 guest restored from macos27-base and the real system administrator dialog; the lab admin grant would void it", "os"),
 }
 SIMPLE = ("M5.1-01", "M5.1-04", "M5.1-05", "M5.1-06", "M5.1-07", "M5.1-08", "M5.1-09", "M5.2-04", "M5.3-01", "M5.3-02", "M5.3-03", "M5.3-10", "M5.4-01",
           "M5.4-02", "M5.4-03", "M5.4-04", "M5.4-07", "RT-16", "RT-21", "RT-22", "CRASH-TERM", "CRASH-TOKEN", "CRASH-PF-DISABLE",
-          "REBOOT-INTENT", "REBOOT-LOCKDOWN", "POWER-WAKE", "CRASH-KILL-APP", "CRASH-KILL-NO-APP", "EN0-LOSS", "ONDEMAND-ETH", "UNINSTALL")
+          "REBOOT-INTENT", "REBOOT-LOCKDOWN", "POWER-WAKE", "CRASH-KILL-APP", "CRASH-KILL-NO-APP", "EN0-LOSS", "ONDEMAND-ETH")
 for _row in SIMPLE:
     NEEDS[_row] = ("nothing beyond the common setup", "ready")
 # Rows with their own entry in rows.json that do not run through `just lab verdict ROW`.
 COMMANDS = {row: f"just lab ondemand run {row} --out DIR" for row in ("OD-SLOW-STOP-START", "OD-DUP-EVENTS", "OD-OFFLINE-BOOT", "OD-SIGNIN-LINKLOSS", "OD-MANUAL-STOP-CYCLE")}
-COMMANDS["OD-SIGNIN-EXTEND"] = "pending: no product surface"
+COMMANDS["OD-SIGNIN-EXTEND"] = "pending: no lab driver"
 COMMANDS.update({"AUTH-REAL": "WGEX_LAB_VM=macos27-wgex WGEX_LAB_USER=admin WGEX_LAB_SNAPSHOT_PREFIX=macos27- just lab verdict AUTH-REAL --report-root DIR"})
 
 

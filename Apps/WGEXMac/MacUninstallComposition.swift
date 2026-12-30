@@ -26,6 +26,7 @@
             removePreferences: @escaping () -> Void,
             quit: @escaping () -> Void,
             memory: MacUninstallMemory = MacUninstallMemory(),
+            resumeRequests: @escaping () -> Void = { MacCLIRequestServer.running?.resume() },
             removalWait: MacIdleWait = MacIdleWait(attempts: 20) { try await Task.sleep(for: .milliseconds(250)) },
         ) -> MacUninstallSteps {
             MacUninstallSteps(
@@ -50,7 +51,8 @@
                 },
                 unregisterLoginItem: { try await loginItem.unregisterIfRegistered() },
                 removeAppData: {
-                    // No preference write may land after the container is gone: refuse new ones, wait out the active one.
+                    // No preference write may land after the container is gone: refuse new ones, wait out the active one. The
+                    // server of the command line's requests, whose folder is in there too, stops with them.
                     await persistence.suspendWrites()
                     try await repository.removeAll()
                     try await removeKeychainItems()
@@ -64,7 +66,10 @@
                 },
                 quit: quit,
                 memory: memory,
-                allowPreferenceWrites: { persistence.resumeWrites() },
+                allowPreferenceWrites: {
+                    persistence.resumeWrites()
+                    resumeRequests()
+                },
             )
         }
 

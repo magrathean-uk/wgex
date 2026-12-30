@@ -25,3 +25,10 @@ package final class BlockingGate: Sendable {
         semaphore.signal()
     }
 }
+
+package extension StepGate {
+    /// `release()` for a `defer`, which cannot await: a test that leaves early, cancelled or not, parks nothing for good.
+    nonisolated func releaseOnExit() {
+        parking.release()
+    }
+}

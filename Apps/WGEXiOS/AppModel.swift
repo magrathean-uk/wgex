@@ -47,6 +47,7 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var statisticsEpoch = 0
     /// The running tunnel the current epoch belongs to.
     @ObservationIgnored internal var statisticsOwnerSeen = StatisticsOwner(profileID: nil, generation: nil)
+    @ObservationIgnored internal var statisticsSampling = StatisticsSampling()
     @ObservationIgnored internal var apply = ApplyProgress()
     /// The save the open editor is waiting on; the deadline or a switch ends the wait without ending the save.
     @ObservationIgnored internal var editGate: EditGate?
@@ -68,6 +69,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var applyDeadline: Duration = .seconds(45)
     /// Hands a saved profile to the backend; tests substitute a delayed installer.
     @ObservationIgnored internal var installProfile: @Sendable (TunnelProfile) async throws -> Void
+    /// Runs after a preference save has read the selected tunnel; tests move the selection or the list here.
+    @ObservationIgnored internal var didReadForPreferences: @MainActor () async -> Void = {}
     internal var activeProfileID: UUID? {
         if let id = status.activeProfileID {
             return id
@@ -121,9 +124,8 @@ internal final class AppModel: IOSAppState {
     internal var editor: ProfileEditorModel?
     /// Add and Activate while another tunnel runs: named for confirmation before anything is saved or stopped.
     internal var switchRequest: IOSSwitchRequest?
-    @ObservationIgnored internal var stagedSwitch: ProfileEditorModel?
-    /// The review the staged switch was prepared from, so its save is reported on that review.
-    @ObservationIgnored internal var stagedSwitchReview: ImportReviewModel?
+    /// What `switchRequest` asks about, and the tunnel it names (AppModel+ImportCommit.swift).
+    @ObservationIgnored internal var stagedSwitch: StagedSwitch?
     /// The saved and started results of the last Add and Activate, shown until dismissed.
     internal var importOutcome: IOSImportOutcome?
     /// Files that arrived while an import was being saved (AppModel+ImportCommit.swift).
@@ -523,8 +525,9 @@ internal extension AppModel {
     private func saveSelectedProfilePreferences() async throws {
         guard let id = selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
         let policy = protection
-        guard let stored = try await storedProfile(id), stored.protection != policy, selectedProfileID == id,
-              protection == policy else { return }
+        let read = try await storedProfile(id)
+        await didReadForPreferences()
+        guard let stored = read, stored.protection != policy, selectedProfileID == id, protection == policy else { return }
         // What the person sees must be what is saved: a change that is refused is shown undone.
         let saved = isBusy ? false : await saveProtection(policy, for: id)
         if !saved, selectedProfileID == id, protection == policy {

@@ -52,8 +52,8 @@ public enum ZipArchiveReader {
             spans.append(entry.span)
             let (visited, skipped) = try process(entry, in: reader, accounting: accounting, visit: visit)
             found += visited; other += skipped
-            if entry.other {
-                other.append(entry.displayName) // already clean: see `displayText`
+            if let label = entry.skippedLabel {
+                other.append(label) // already clean: see `displayText`
             }
             cursor = entry.next
         }
@@ -100,8 +100,8 @@ public enum ZipArchiveReader {
     ) throws {
         let leaf = name.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
         accounting?.acquire(bytes.count)
+        defer { accounting?.release(&bytes) }
         try visit(String(leaf.dropLast(5)), &bytes)
-        accounting?.release(&bytes)
     }
 
     /// Deterministic measurement of what a `scan` holds, for tests. `live` is the decoded payload bytes the reader still
@@ -159,10 +159,8 @@ public enum ZipArchiveReader {
         let payload: Range<Int>
         let span: Range<Int>
         let next: Int
-        /// A file that is not a configuration, a directory or Finder metadata.
-        let other: Bool
-        /// The entry's path made safe to show or log (`displayText`); the raw name is never otherwise used.
-        let displayName: String
+        /// For a file that is not a configuration, a directory or Finder metadata: its path made safe to show or log.
+        let skippedLabel: String?
         /// Named like Finder metadata (`__MACOSX/…`, `._name`): only the payload's magic bytes say whether it is.
         let appleDoubleName: String?
     }
@@ -259,8 +257,7 @@ public enum ZipArchiveReader {
                 payload: payload,
                 span: local ..< spanEnd,
                 next: next,
-                other: kind == .other,
-                displayName: ZipArchiveReader.displayText(String(decoding: ZipArchiveReader.shortened(nameBytes), as: UTF8.self)),
+                skippedLabel: kind == .other ? ZipArchiveReader.skippedLabel(nameBytes) : nil,
                 appleDoubleName: candidate,
             )
         }
@@ -352,6 +349,10 @@ public extension ZipArchiveReader {
     /// the archive, so one that is not UTF-8 is read as code page 437, where every byte has a character.
     fileprivate static func label(_ name: Data) -> String {
         if let text = String(bytes: name, encoding: .utf8) { return text }
+        return codePage437Text(name)
+    }
+
+    private static func codePage437Text(_ name: Data) -> String {
         var scalars = String.UnicodeScalarView()
         for byte in name {
             scalars.append(byte < 0x80 ? Unicode.Scalar(byte) : codePage437[Int(byte) - 0x80])
@@ -362,9 +363,21 @@ public extension ZipArchiveReader {
     /// The longest cleaned name, in characters. A longer one keeps its start and its leaf and elides the middle.
     static let maximumDisplayCharacters = 80
 
-    /// A name is up to 64 KiB and an archive may hold a thousand: only its first and last bytes are looked at, the leaf among them.
-    fileprivate static func shortened(_ name: Data) -> Data {
-        name.count > 2048 ? name.prefix(1024) + Data("…".utf8) + name.suffix(1024) : name
+    /// A skipped file's path, read as `label` reads it and cleaned. A name is up to 64 KiB and an archive may hold a thousand:
+    /// only the first and last bytes of a long one are looked at, the leaf among them, and neither cut splits a UTF-8 character.
+    fileprivate static func skippedLabel(_ name: Data) -> String {
+        guard name.count > 2048 else { return displayText(label(name)) }
+        var head = name.startIndex + 1024, tail = name.endIndex - 1024
+        for _ in 0 ..< 3 where name[head] & 0xC0 == 0x80 {
+            head -= 1
+        }
+        for _ in 0 ..< 3 where name[tail] & 0xC0 == 0x80 {
+            tail += 1
+        }
+        let parts = [name[..<head], name[tail...]]
+        let utf8 = parts.compactMap { String(bytes: $0, encoding: .utf8) }
+        let texts = utf8.count == parts.count ? utf8 : parts.map { codePage437Text($0) }
+        return displayText(texts.joined(separator: "…"))
     }
 
     /// The one way an archive entry's name is shown or logged. Control characters, line and paragraph separators and format

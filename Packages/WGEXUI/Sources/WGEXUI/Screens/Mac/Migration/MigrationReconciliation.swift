@@ -67,11 +67,13 @@
             name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
 
-        /// An import that met a name already taken is saved as "name 2", "name 3", …
+        /// An import that met a name already taken is saved as "name 2", "name 3", … No other ending is its number: "name 1"
+        /// or "name 02" is another tunnel's own name.
         private static func isRenumbered(_ imported: String, of name: String) -> Bool {
             guard imported.hasPrefix(name + " ") else { return false }
             let tail = imported.dropFirst(name.count + 1)
-            return !tail.isEmpty && tail.allSatisfy(\.isNumber)
+            guard let first = tail.first, first != "0", tail != "1" else { return false }
+            return tail.allSatisfy { $0.isASCII && $0.isNumber }
         }
 
         private static func stateWord(_ service: NCService) -> String {

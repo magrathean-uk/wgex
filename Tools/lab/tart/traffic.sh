@@ -30,7 +30,7 @@ while (($#)); do
   esac
   shift 2 || measure_die "$usage"
 done
-[[ "$profile" =~ ^(split|full|nodns|nodns-split|failstart)$ && "$port" =~ ^[1-9][0-9]{3,4}$ ]] || measure_die "$usage"
+[[ "$profile" =~ ^(split|full|nodns|nodns-split|failstart)$ && "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -le 65535 ]] || measure_die "$usage"
 [[ -n "$out" ]] || measure_die 'say where the evidence goes: --out DIR (outside the repository) or WGEX_LAB_EVIDENCE_DIR'
 variant="$(python3 -I -B "$judge" variant "$profile")"
 name="wgex-lab-$variant"
@@ -88,7 +88,7 @@ if [[ "$profile" == failstart ]]; then
   record guest snapshot
   step connect
   record guest connect "$name" 45
-  guest disconnect >>"$raw" 2>&1 || true
+  record guest disconnect
   step after
   record guest snapshot
 else
@@ -97,7 +97,7 @@ else
   step killswitch
   record guest killswitch "$name"
   record peer_run echo-start "$port"
-  guest disconnect >>"$raw" 2>&1 || true
+  record guest disconnect
   step before
   record guest snapshot
   step down

@@ -147,6 +147,21 @@
             #expect(rig.log.stops == 1)
         }
 
+        @Test func `the menu's armed row is disabled while the service is disconnected`() throws {
+            let rig = try rig(.armedUp)
+            func rowEnabled() -> Bool? {
+                MacMenuPresentation(model: rig.model).rows.first { $0.id == rig.a.id.uuidString }?.enabled
+            }
+            #expect(rowEnabled() == true)
+            rig.model.receiveConnection(.disconnected(lastError: nil))
+            #expect(rig.model.tunnelEffect(rig.a) == .disableOnDemandAndDeactivate)
+            #expect(!rig.model.canRunTunnelEffect(rig.a))
+            #expect(rowEnabled() == false)
+            rig.model.receiveConnection(.connected(daemonBuild: 10))
+            #expect(rowEnabled() == rig.model.canRunTunnelEffect(rig.a))
+            #expect(rowEnabled() == true)
+        }
+
         @Test(arguments: [MacPendingAction.disconnecting, .arming(UUID()), .disarming(UUID())])
         func `Cancel is not offered while a command that cannot be cancelled is running`(_ pending: MacPendingAction) throws {
             let rig = try rig(.armedUp)
@@ -156,6 +171,25 @@
             #expect(!command.enabled)
             #expect(!command.title.hasPrefix("Cancel"))
             #expect(!rig.model.canCancelOperation)
+        }
+
+        @Test(arguments: [true, false])
+        func `arming or disarming names its own tunnel, not the running or selected one`(arming: Bool) async throws {
+            let rig = try rig(.armedUp)
+            rig.model.pendingAction = arming ? .arming(rig.b.id) : .disarming(rig.b.id)
+            for selected in [rig.a.id, rig.b.id] {
+                rig.model.selectedProfileID = selected
+                let command = rig.model.tunnelMenuCommand
+                #expect(command.target == rig.b.id)
+                #expect(command.title.contains("Bravo"))
+                #expect(command.operation == .none)
+                #expect(!command.enabled)
+            }
+            await rig.model.toggleActiveConnection()
+            #expect(rig.log.arms.isEmpty && rig.log.disarms.isEmpty && rig.log.stops == 0)
+            rig.model.pendingAction = arming ? .arming(UUID()) : .disarming(UUID())
+            #expect(rig.model.tunnelMenuCommand.target == nil)
+            #expect(!rig.model.tunnelMenuCommand.title.contains("Alpha"))
         }
 
         @Test func `the cancel shortcut on a start the service reports stops it without disarming`() async throws {
@@ -206,7 +240,9 @@
             #expect(source.contains(".keyboardShortcut(\"i\", modifiers: [.command, .shift])"))
             #expect(!source.contains(".keyboardShortcut(\"i\")"))
         }
+    }
 
+    private extension MacCommandTargetTests {
         // MARK: #34 one owner in the menu
 
         private func menuShell(active: Bool = true, refuses: Bool = false) throws -> (MacShellModel, TunnelProfile, TunnelProfile) {
@@ -224,15 +260,18 @@
             )
             model.receiveService(.enabled)
             model.refusesIncompleteTunnels = refuses
-            let sample = try TunnelStatistics(
+            try model.receiveStatistics(sample(of: a))
+            return (model, a, b)
+        }
+
+        private func sample(of profile: TunnelProfile) throws -> TunnelStatistics {
+            try TunnelStatistics(
                 generation: 1, sampledAt: date, interfaceName: "utun7", listenPort: nil,
                 peers: [.init(
-                    publicKey: a.interface.publicKey, endpoint: Endpoint("203.0.113.7:51820"), lastHandshake: date.addingTimeInterval(-18),
-                    rxBytes: 3000, txBytes: 300, persistentKeepalive: nil,
+                    publicKey: profile.interface.publicKey, endpoint: Endpoint("203.0.113.7:51820"),
+                    lastHandshake: date.addingTimeInterval(-18), rxBytes: 3000, txBytes: 300, persistentKeepalive: nil,
                 )],
             )
-            model.receiveStatistics(sample)
-            return (model, a, b)
         }
 
         @Test func `during A to B only A is ticked and owns details, B has its own switching line`() throws {
@@ -251,12 +290,24 @@
         }
 
         @Test func `a delayed stop leaves nobody ticked and B never inherits A's counters`() throws {
-            let (model, _, b) = try menuShell(active: false)
+            let (model, a, b) = try menuShell()
+            let before = MacMenuPresentation(model: model).rows
+            try #require(before.contains { $0.title.hasPrefix("Download") })
+            try #require(before.contains { $0.title.hasPrefix("Handshake") })
             model.pendingAction = .connecting(b.id)
-            let rows = MacMenuPresentation(model: model).rows
-            #expect(rows.filter(\.checked).isEmpty)
-            #expect(rows.filter { $0.indentation == 1 }.map(\.title) == ["Activating \u{201C}Bravo\u{201D}…"])
-            #expect(!rows.contains { $0.title.hasPrefix("Download") || $0.title.hasPrefix("Handshake") })
+            var stopped = TunnelStatus.idle
+            stopped.measuredAt = date
+            model.receive(stopped, at: date)
+            func expectOnlyBravoStarting() {
+                let rows = MacMenuPresentation(model: model).rows
+                #expect(rows.filter(\.checked).isEmpty)
+                #expect(rows.filter { $0.indentation == 1 }.map(\.title) == ["Activating \u{201C}Bravo\u{201D}…"])
+                #expect(!rows.contains { $0.title.hasPrefix("Download") || $0.title.hasPrefix("Handshake") })
+            }
+            expectOnlyBravoStarting()
+            // A sample of the stopped tunnel that arrives late.
+            try model.receiveStatistics(sample(of: a))
+            expectOnlyBravoStarting()
         }
 
         @Test func `a cancelled change leaves A as the one selection`() throws {
@@ -267,9 +318,7 @@
             #expect(rows.filter(\.checked).map(\.id) == [a.id.uuidString])
             #expect(!rows.contains { $0.title.hasPrefix("Switching") })
         }
-    }
 
-    private extension MacCommandTargetTests {
         @Test func `row identifiers are unique and owner specific in every situation`() throws {
             for pending in [false, true] {
                 for active in [false, true] {

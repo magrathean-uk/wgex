@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import Synchronization
+import Testing
 import WGEXCore
 import WGEXDaemonClient
 import WGEXDaemonProtocol
@@ -231,7 +232,7 @@ package actor RecordingClientTransport: XPCTransport {
             return try WireCodec.encode(replyOverride)
         }
         let reply = try await base.send(envelope, secrets: secrets)
-        if case .installProfileCAS = try Envelope.decode(envelope).body, let failure = lostCASReply {
+        if case .installProfileCAS = request, let failure = lostCASReply {
             lostCASReply = nil
             throw failure
         }
@@ -305,4 +306,32 @@ package func clientFixture(clock: XPCClock = .continuous) -> (ClientService, Dae
     let transport = RecordingClientTransport(dispatcher)
     let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10, clock: clock, jitter: { 1 })
     return (service, dispatcher, transport, client)
+}
+
+/// Yields until `condition` holds. Throws once the test is cancelled, or after ten seconds, so that a state that never
+/// arrives fails its test instead of spinning past the time limit.
+package func pollUntil(_ expected: String, within limit: Duration = .seconds(10), _ condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + limit
+    while await !condition() {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw PollTimedOut(expected: expected) }
+        await Task.yield()
+    }
+}
+
+package struct PollTimedOut: Error, CustomStringConvertible {
+    package let expected: String
+    package var description: String {
+        "Gave up waiting until \(expected)"
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct PollUntilTests {
+    @Test func `a wait for a state that never arrives ends at its limit or with its test`() async {
+        await #expect(throws: PollTimedOut.self) { try await pollUntil("never", within: .zero) { false } }
+        let wait = Task { try await pollUntil("never") { false } }
+        wait.cancel()
+        await #expect(throws: CancellationError.self) { try await wait.value }
+    }
 }

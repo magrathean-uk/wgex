@@ -44,13 +44,13 @@ expect_fail() { # <label> <docs-dir> <expected text>
 N=0
 NAME=a.md   # file the fixture body goes into
 EXTRA=      # optional extra file next to it
-fixture() { # <label> <markdown body> <expected text>; body starts on line 3
+fixture() { # <label> <markdown body> <expected text>; body starts on line 3; checked at the end
   N=$((N + 1))
   mkdir -p "$WORK/neg$N/docs"
   printf '# Fixture\n\n%s\n' "$2" >"$WORK/neg$N/docs/$NAME"
   printf '# Present\n' >"$WORK/neg$N/docs/b.md"
   if [[ -n $EXTRA ]]; then printf 'x\n' >"$WORK/neg$N/docs/$EXTRA"; fi
-  expect_fail "$1" "$WORK/neg$N/docs" "$3"
+  printf '%s\0%s\0%s\0' "$1" "$WORK/neg$N/docs" "$3" >>"$WORK/cases"
 }
 quote() { printf '> %s\n' "${1//$'\n'/$'\n'> }"; }  # blockquote
 item() { sed '1s/^/- /; 2,$s/^/  /' <<<"$1"; }      # list item, continuation indented
@@ -91,6 +91,7 @@ Cites `Tools/docs/check.py`, `./Tools/docs/check.py`, `Tools/docs/check.py:12`,
 ![image](img.png "t") [angle](<b c.md>) [angle titled](<b c.md> 't')
 [fragment](b.md#section) [query](b.md?x=1) [encoded](b%20c.md)
 [[nested] text](b.md) [![badge](img.png)](b.md) [`code`](b.md)
+[titled](b.md "Use [x](missing.md) and [x][missing] here")
 [url](https://example.org/x) [mail](mailto:someone@example.org)
 [proto](//example.org/x) [frag](#local) [up](../sibling.md)
 [escaped](c\(\).md) [escaped hash](b.md\#x) and a literal \` backtick,
@@ -99,7 +100,7 @@ Cites `Tools/docs/check.py`, `./Tools/docs/check.py`, `Tools/docs/check.py:12`,
 `WGEX.app/Contents/Helpers/` and `Tools/docs/` as a directory; [multi][line
 label] spans lines.
 
-[full][one] [collapsed][] [Shortcut] [Two]
+[full][one] [collapsed][] [Shortcut] [Two] [next line][]
 [^note] and [plain brackets] and [ ] stay text.
 
 [one]: b.md
@@ -107,6 +108,9 @@ label] spans lines.
 [shortcut]: b.md 't'
 [two]: sub/../b.md (t)
 [line label]: b.md
+[next line]:
+  b.md
+  "t"
 [^note]: a footnote, not a link target
 
 ```text
@@ -154,6 +158,11 @@ FORMS="$(sed -n '3,/^\[\^note\]: /p' "$WORK/good/docs/a.md")"
 
 > lazy [continuation](b.md)
 of a quoted paragraph [ok](b.md)
+
+[lazy definition][]
+
+> [lazy definition]:
+b.md
 
 1. first
 2. sibling [item](b.md)
@@ -204,6 +213,8 @@ negative "broken fragment file part" '[gone](missing.md#section)' \
   "relative link does not resolve: missing.md"
 negative "broken link inside nested image link" '[![badge](missing.png)](b.md)' \
   "relative link does not resolve: missing.png"
+negative "broken destination before a title with link syntax" '[x](missing.md "Use [x](b.md) here")' \
+  "relative link does not resolve: missing.md"
 negative "absolute link target" '[gone](/b.md)' "absolute link target: /b.md"
 negative "empty link target" '[gone]()' "empty link target"
 negative "malformed inline link" '[gone](missing.md "unterminated)' \
@@ -226,6 +237,12 @@ negative "broken shortcut reference definition" $'[x]\n\n[x]: missing.md' \
   "relative link does not resolve: missing.md"
 negative "broken multi-line definition" $'[x]\n\n[x]:\n  missing.md\n  "t"' \
   "relative link does not resolve: missing.md"
+negative "definition destination in a new blockquote" $'[x][a]\n\n[a]:\n> b.md' \
+  "a.md:5: unsupported style: unparsed reference definition"
+negative "definition destination in a new list item" $'[x][a]\n\n[a]:\n- b.md' \
+  "a.md:5: unsupported style: unparsed reference definition"
+negative "definition destination in a heading" $'[x][a]\n\n[a]:\n# "t"' \
+  "a.md:5: unsupported style: unparsed reference definition"
 negative "undefined full reference label" '[gone][nowhere]' \
   "undefined reference label: nowhere"
 negative "undefined collapsed reference label" '[nowhere][]' \
@@ -257,6 +274,16 @@ negative "class 3 escaped backslash before a code span" '\\`Tools/missing`' \
   "cited path does not exist: Tools/missing"
 negative "class 4 ordered marker cannot interrupt a paragraph" $'p\n2.     [x](missing.md)' \
   "relative link does not resolve: missing.md"
+# Only ASCII digits make an ordered marker. The body starts on line 1, so no heading comes before it.
+mkdir -p "$WORK/digits" "$WORK/digits-quote" "$WORK/digits-ascii"
+printf '%s\n' '١.     [x](missing.md)' >"$WORK/digits/a.md"
+expect_fail "class 4 Arabic-Indic numeral is no list marker" "$WORK/digits" \
+  "a.md:1: relative link does not resolve: missing.md"
+printf '%s\n' '> ١.     [x](missing.md)' >"$WORK/digits-quote/a.md"
+expect_fail "class 4 Arabic-Indic numeral is no list marker, blockquote" "$WORK/digits-quote" \
+  "a.md:1: relative link does not resolve: missing.md"
+printf '%s\n' '1.     [x](missing.md)' >"$WORK/digits-ascii/a.md"
+expect_ok "class 4 ASCII ordered marker keeps its indented code" "$WORK/digits-ascii"
 negative "class 4 vertical tab is no line end" $'p\v\v    [x](missing.md)' \
   "relative link does not resolve: missing.md"
 negative "class 4 no-break space line is not blank" $'p\n\xc2\xa0\n    [x](missing.md)' \
@@ -267,6 +294,8 @@ negative "class 5 inline title cannot cross a blank line" $'[a](b.md "\n\n[x](mi
   "malformed inline link or image"
 negative "class 6 definition inside a paragraph" $'p\n[a]: b.md\n\n[x][a]' \
   "reference definition continues a paragraph"
+negative "class 6 definition inside a paragraph, destination in a new blockquote" $'p\n[a]:\n> b.md\n\n[x][a]' \
+  "a.md:4: unsupported style: reference definition continues a paragraph"
 negative "class 7 label over two lines" $'[x][a\nb]' "undefined reference label: a b"
 negative "class 7 collapsed label over two lines" $'[a\nb][]' "undefined reference label: a b"
 negative "class 7 definition label over two lines" $'[a b]\n\n[a\nb]: missing.md' \
@@ -306,5 +335,31 @@ negative "class 12 quoted path with a space" 'Run `cat "Tools/docs absent.md"`.'
   "punctuation inside the backticks"
 NAME=a.MD negative "class 13 upper-case extension" '[x](missing.md)' \
   "relative link does not resolve: missing.md"
+
+# Keep the CLI smoke cases above. Run the independent negative directories in one interpreter.
+python3 -I - "$ROOT/Tools/docs/check.py" "$WORK/cases" "$N" <<'PYTEST'
+import contextlib
+import io
+from pathlib import Path
+import runpy
+import sys
+
+_, checker, cases, count = sys.argv
+main = runpy.run_path(checker)["main"]
+fields = Path(cases).read_bytes().decode().split("\0")
+if not int(count) or fields.pop() != "" or len(fields) != int(count) * 3:
+    sys.exit("FAIL: incomplete docs fixtures")
+for label, folder, expected in zip(*[iter(fields)] * 3, strict=True):
+    sys.argv = [checker, "--docs", folder]
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        try:
+            rc = main()
+        except SystemExit as stop:  # must not end the remaining fixtures
+            rc = stop.code
+    if rc != 1 or "skipped" in out.getvalue().lower() or expected not in out.getvalue():
+        sys.exit(f"FAIL: {label}: expected failure with {expected!r}, got {rc}: {out.getvalue()}")
+    print(f"ok: {label} (exit {rc})")
+PYTEST
 
 echo "docs tests: ok"

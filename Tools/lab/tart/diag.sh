@@ -86,36 +86,62 @@ step() {
   }
   printf '%s\n' "$text" >>"$record"
 }
+# What this run has asked the guest for, noted before each request: an answer that got lost does not mean that nothing was done.
+# The guest puts the token on what it sets up and removes only what carries it, so a request that was refused leaves alone what
+# was there before, and a second clean-up what came after.
+token="$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
+opened=0 rules_asked=0 dest_asked=0
+release() {
+  local text
+  text="$(g "$@" "$token" 2>&1)" || {
+    log "FAIL clean-up: $* did not complete: ${text:0:200}"
+    return 1
+  }
+}
 cleanup() {
-  press wgex.settings.closeDiagnosticsSheet >/dev/null 2>&1 || true
-  if has oversize; then g oversize off >/dev/null 2>&1 || true; fi
-  g dest release >/dev/null 2>&1 || true
+  local failed=0
+  if ((opened)); then press wgex.settings.closeDiagnosticsSheet >/dev/null 2>&1 || true; fi
+  if ((rules_asked)); then release oversize off || failed=1; fi
+  if ((dest_asked)); then release dest release || failed=1; fi
+  opened=0 rules_asked=0 dest_asked=0
+  return "$failed"
+}
+finish() {
+  local code=$?
+  cleanup || code=1
+  exit "$code"
 }
 
 mkdir -p "$dir"
 evidence_begin "$file" diag.py tart/diag.sh tart/guest/diag.sh tart/guest/save-panel.applescript tart/guest/menu-item.applescript
 : >"$record"
-trap cleanup EXIT
+trap finish EXIT
 stage_gui_helpers ax-action.applescript ax-dump.applescript save-panel.applescript menu-item.applescript
 name=wgex-lab-default
 step g preflight "$name" || exit 1
 rec "case: $case_name"
 rec "case-start-epoch: $(g now)"
+opened=1
 asu open -a /Applications/WGEX.app >/dev/null 2>&1 || log 'FAIL the app could not be opened'
 sleep 5
 
+# First, because it can be refused: a churn before it takes up to an hour.
+dest_asked=1
+step g dest prepare "$dest_kind" "$token" || exit 1
 # Setup that shapes the logs or the system sections.
 for s in $steps; do
   case "$s" in
     failconnect) step g failconnect "$failing" 90 || exit 1 ;;
     restart) step g restart || exit 1 ;;
     churn) step g churn "$name" "$wrap" "$max_seconds" || exit 1 ;;
-    oversize) step g oversize on || exit 1 ;;
+    oversize)
+      rules_asked=1
+      step g oversize on "$token" || exit 1
+      ;;
   esac
 done
 rec "export-setup-done-epoch: $(g now)"
 
-step g dest prepare "$dest_kind" || exit 1
 dest="$(awk -F': ' '$1 == "dest-path" {print $2}' "$record" | tail -n 1)"
 [[ "$dest" == /Users/*/lab/diag/* ]] || {
   log 'FAIL the guest did not report a destination'
@@ -123,23 +149,53 @@ dest="$(awk -F': ' '$1 == "dest-path" {print $2}' "$record" | tail -n 1)"
 }
 old=wgex-diagnostics-old.zip
 
-# Reads the sheet state: saved (the Reveal button exists), error (with the message), or idle.
+# Reads the main window into `dump`. It succeeds only when the helper ran and walked the whole window (and, for an identifier,
+# did not find it): a failed, empty or cut-short read cannot show that a message is absent.
+read_window() {
+  dump="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 "$@" 2>&1)" || return 1
+  grep -Eq '^ax-walk: elements=[1-9][0-9]* truncated=0 errors=0( target=missing)?[[:space:]]*$' <<<"$dump"
+}
+# Reads the sheet state: saved (the Reveal button exists), error (with the message), idle, or unreadable. A message can come
+# late, so idle needs a complete round after the first five; three more rounds are for reads that failed.
 sheet_state() {
-  local n text
-  for ((n = 0; n < 6; n++)); do
-    text="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 wgex.settings.revealDiagnostics 2>&1 || true)"
-    if [[ "$text" == *'target=found'* ]]; then
+  local n complete dump
+  for ((n = 1; n <= 9; n++)); do
+    complete=1
+    read_window wgex.settings.revealDiagnostics || complete=0
+    if [[ "$dump" == *'target=found'* ]]; then
       echo saved
       return
     fi
-    text="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 wgex.settings.diagnosticsError 2>&1 || true)"
-    if [[ "$text" == *'target=found'* ]]; then
-      echo "error: $(printf '%s\n' "$text" | awk -F' [|] ' 'NR == 2 {sub(/^name=/, "", $2); print $2}')"
+    read_window wgex.settings.diagnosticsError || complete=0
+    if [[ "$dump" == *'target=found'* ]]; then
+      echo "error: $(printf '%s\n' "$dump" | awk -F' [|] ' 'NR == 2 {sub(/^name=/, "", $2); print $2}')"
+      return
+    fi
+    if ((n > 5 && complete)); then
+      echo idle
       return
     fi
     sleep 2
   done
-  echo idle
+  echo unreadable
+}
+# The same for the Log page: error, idle, or unreadable after three reads that were not complete.
+log_state() {
+  local n complete dump
+  for ((n = 1; n <= 3; n++)); do
+    sleep 2
+    complete=1
+    read_window || complete=0
+    if [[ "$dump" == *'The log could not be saved.'* ]]; then
+      echo error
+      return
+    fi
+    if ((complete)); then
+      echo idle
+      return
+    fi
+  done
+  echo unreadable
 }
 wait_panel() {
   local deadline=$((SECONDS + 40))
@@ -210,12 +266,9 @@ if ((do_log)); then
   else
     rec 'log-panel: none'
   fi
-  sleep 2
-  dump="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 2>&1 || true)"
-  if [[ "$dump" == *'The log could not be saved.'* ]]; then
-    rec 'log-ui: error'
-    rec 'log-message: The log could not be saved.'
-  else rec 'log-ui: idle'; fi
+  ui="$(log_state)"
+  rec "log-ui: $ui"
+  [[ "$ui" != error ]] || rec 'log-message: The log could not be saved.'
   state_of log "$target" || exit 1
 fi
 
@@ -234,6 +287,7 @@ cp "$record" "$file.record"
 log "== $case_name"
 status=0
 python3 -I -B "$judge" judge --case "$case_name" --record "$record" ${archive_arg[@]+"${archive_arg[@]}"} | tee -a "$file" || status=1
+cleanup || status=1
 if ((status)); then
   log "FAIL diag $case_name"
   exit 1

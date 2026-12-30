@@ -162,11 +162,13 @@ private struct ImportOddFilesTests {
         #expect(changed.text.contains("Endpoint = vpn_gate.example.test:51820\nPersistentKeepalive = 25\n\n[Interface]"))
     }
 
-    @Test
-    func `an empty DNS line is no DNS and says so`() throws {
-        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "DNS =").utf8))
-        #expect(parsed.profile.interface.dns.isEmpty && parsed.profile.interface.searchDomains.isEmpty)
-        #expect(parsed.diagnostics.contains { $0.code == .missingDNS && $0.severity == .warning })
+    @Test(arguments: ["DNS =", "DNS = , ,", "DNS = corp.example", "DNS = corp.example\nDNS = ,"])
+    func `DNS lines without a resolver address warn once`(lines: String) throws {
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: lines).utf8))
+        #expect(parsed.profile.interface.dns.isEmpty)
+        #expect(parsed.diagnostics.filter { $0.code == .missingDNS }.map(\.severity) == [.warning])
+        let served = try parseWgQuick(Array(CodecFixtures.minimal(interface: lines + "\nDNS = 10.77.0.1").utf8))
+        #expect(!served.diagnostics.contains { $0.code == .missingDNS })
     }
 
     // MARK: Wording

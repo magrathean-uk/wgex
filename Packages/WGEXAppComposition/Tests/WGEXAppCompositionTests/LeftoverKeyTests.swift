@@ -57,7 +57,9 @@ private struct LeftoverKeyTests {
         let (locked, lockedWipes) = await clean(repository(), protectedData: false)
         #expect(locked == .undecided && lockedWipes == 0)
         // An intention journalled before the document exists: nothing is stored yet, but the items are about to be live.
-        _ = try? await save(via: repository(crash: { if $0 == .intentWritten { throw MobileProfileRepository.SimulatedTermination() } }))
+        await #expect(throws: MobileProfileRepository.SimulatedTermination.self) {
+            try await save(via: repository(crash: { if $0 == .intentWritten { throw MobileProfileRepository.SimulatedTermination() } }))
+        }
         let (pending, pendingWipes) = await clean(repository())
         #expect(pending == .notEmpty && pendingWipes == 0)
         _ = await repository().restore(manager: manager)
@@ -83,6 +85,27 @@ private struct LeftoverKeyTests {
         let (later, laterWipes) = await clean(repository())
         #expect(later == .notEmpty && laterWipes == 0 && keychain.count == items)
         #expect(saved.name == "Leftover")
+    }
+
+    @Test
+    func `a container that cannot be looked up restores as unavailable, not as empty, and nothing is cleaned up`() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await save(via: repository())
+        let items = keychain.count
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        let denied = await repository().restore(manager: manager, protectedDataAvailable: true)
+        guard case .unavailable = denied else {
+            Issue.record("expected unavailable, got \(denied)"); return
+        }
+        let (result, wipes) = await clean(repository())
+        #expect(result == .undecided && wipes == 0 && keychain.count == items)
+        // Looked up again: the tunnel and its items are as they were.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        guard case let .ready(profiles, unreadable, _, _) = await repository().restore(manager: manager) else {
+            Issue.record("expected ready"); return
+        }
+        #expect(profiles == [saved] && unreadable.isEmpty && keychain.count == items)
     }
 
     @Test

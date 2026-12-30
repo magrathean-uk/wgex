@@ -197,6 +197,53 @@ private struct ImportReviewTests {
     }
 
     @Test
+    func `a changed list keeps what was entered and ends Replace only when its tunnel changed`() throws {
+        let model = try ImportReviewModel(parsed: EditorFixtures.parsed())
+        let home = TunnelProfile(name: "Home")
+        let other = TunnelProfile(name: "Other")
+        model.name = "home"
+        model.refreshExisting([home])
+        #expect(model.name == "home" && model.duplicates.map(\.id) == [home.id])
+        model.setReplacing(true)
+        var protected = home
+        protected.protection.killSwitch.toggle()
+        model.refreshExisting([protected, other])
+        #expect(model.replacementTarget == home.id, "the same tunnel with another setting")
+        model.refreshExisting([other])
+        #expect(model.name == "home" && !model.isReplacing)
+        model.refreshExisting([home, other])
+        #expect(model.replacementCandidate == home.id && !model.isReplacing, "Replace is chosen again")
+        model.setReplacing(true)
+        let successor = TunnelProfile(name: "Home")
+        model.refreshExisting([successor])
+        #expect(model.replacementCandidate == successor.id && !model.isReplacing)
+        model.setReplacing(true)
+        var renamed = successor
+        renamed.name = "HOME"
+        model.refreshExisting([renamed])
+        #expect(!model.isReplacing, "the person agreed to another name")
+    }
+
+    @Test
+    func `a Replace choice set aside by another name does not come back for a tunnel with a new key`() throws {
+        let model = try ImportReviewModel(parsed: EditorFixtures.parsed())
+        let home = TunnelProfile(name: "Home")
+        model.refreshExisting([home])
+        model.setReplacing(true)
+        model.name = "Travel"
+        #expect(!model.isReplacing)
+        model.refreshExisting([home, TunnelProfile(name: "Other")])
+        model.name = "Home"
+        #expect(model.replacementTarget == home.id, "the same tunnel is still the one that was chosen")
+        model.name = "Travel"
+        var rekeyed = home
+        rekeyed.interface.publicKey = try PublicKey(rawValue: Data(repeating: 75, count: 32))
+        model.refreshExisting([rekeyed])
+        model.name = "Home"
+        #expect(model.replacementCandidate == home.id && !model.isReplacing, "Replace is chosen again")
+    }
+
+    @Test
     func `ignored hooks remain warnings in import review`() throws {
         let model = try ImportReviewModel(parsed: EditorFixtures.parsed("with-hooks-rejected"))
         #expect(model.errors.isEmpty)
@@ -222,5 +269,22 @@ private struct ImportReviewTests {
         let leaked = try EditorFixtures.containsSecret(String(describing: model) + String(reflecting: model))
         #expect(!leaked)
         #expect(Mirror(reflecting: model).children.isEmpty)
+    }
+}
+
+private extension ImportReviewTests {
+    @Test(arguments: [
+        ("192.0.2.53, team.example, corp.example", "192.0.2.53 · Search domains: team.example, corp.example"),
+        ("192.0.2.53", "192.0.2.53"),
+        ("team.example", "None · Search domains (not used without a DNS server): team.example"),
+        (", ,", "None"),
+    ])
+    func `the review shows the search domains a file imports`(line: String, shown: String) throws {
+        var text = try String(decoding: EditorFixtures.bytes(), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("DNS") }.joined(separator: "\n")
+        text = text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nDNS = \(line)\n")
+        let model = try ImportReviewModel(parsed: parseWgQuick(Array(text.utf8), name: "Home"))
+        #expect(model.summary.dns == shown)
+        #expect(model.listNotes.filter { $0.hasPrefix("Search domains") }.count == (shown.contains("Search domains") ? 1 : 0))
     }
 }

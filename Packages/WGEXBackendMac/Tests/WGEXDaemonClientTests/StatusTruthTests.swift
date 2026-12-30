@@ -71,15 +71,17 @@ private struct StatusTruthTests {
         await transport.pauseHello()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         let start = Task { try await client.start(UUID(), transport: nil) }
-        while await !transport.helloPending {
-            await Task.yield()
+        // Also on failure: nothing may stay parked at the hello.
+        defer {
+            start.cancel()
+            Task { await transport.releaseHello() }
         }
+        try await pollUntil("the hello is held") { await transport.helloPending }
         let originalIntent = await client.pendingIntent
         let stop = Task { try await client.stopCurrent() }
+        defer { stop.cancel() }
         // Wait for admission, not elapsed wall time, before the transport releases hello.
-        while await client.pendingIntent == originalIntent {
-            await Task.yield()
-        }
+        try await pollUntil("the stop is admitted") { await client.pendingIntent != originalIntent }
         await transport.releaseHello()
         try await stop.value
         do {
@@ -90,19 +92,34 @@ private struct StatusTruthTests {
         await client.disconnect()
     }
 
+    /// #351: connecting read the status a first time, so one refresh cost two measurements.
+    @Test
+    func `a refresh that has to connect asks for one measurement, and a plain connection still reads the status`() async throws {
+        let transport = ScriptedStatusTransport()
+        let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+        try await client.refreshStatus()
+        #expect(await transport.requests.filter { $0 == .status }.count == 1)
+        var stream = client.statusUpdates().makeAsyncIterator()
+        #expect(await stream.next()?.measuredAt == transport.measurementDate)
+        await client.disconnect()
+        _ = try await client.connect()
+        #expect(await transport.requests.filter { $0 == .status }.count == 2)
+        await client.disconnect()
+    }
+
     @Test
     func `subscription loss resubscribes before requesting measured status`() async throws {
         let transport = ScriptedStatusTransport()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         _ = try await client.connect()
+        // Connecting already subscribes and reads the status: only what is sent after the loss counts.
+        let setup = await transport.requests.count
         await transport.emit(.subscriptionLost)
-        for _ in 0 ..< 1000 {
-            if await transport.requests.count >= 5 {
-                break
-            }
-            await Task.yield()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await transport.requests.count < setup + 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await transport.requests.suffix(2) == [.subscribeEvents(includeLogs: false), .status])
+        #expect(await Array(transport.requests.dropFirst(setup)) == [.subscribeEvents(includeLogs: false), .status])
         await client.disconnect()
     }
 
@@ -151,9 +168,7 @@ private struct StatusTruthTests {
         status.sequence = 2; status.measuredAt = Date(); status.measuredAtContinuous = 0
         status.onDemand = OnDemandStatus(armedProfileID: UUID(), network: .wifi, ssid: needsName ? .settling : .notRequired)
         await transport.emit(.status(status))
-        while await client.sequenceFloor < 2 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         await transport.dropNextStatus()
         await #expect(throws: DaemonError.disconnected) { try await client.refreshStatus() }
         for _ in 0 ..< 1000 {
@@ -201,7 +216,6 @@ package actor ScriptedStatusTransport: XPCTransport {
     }
 
     package var dropStatus = false
-    package var statusDelay: Duration = .zero
 
     package init(daemonBuild: Int = 10, measuredAtContinuous: TimeInterval = XPCClock.continuousSeconds) {
         self.daemonBuild = daemonBuild
@@ -255,9 +269,6 @@ package actor ScriptedStatusTransport: XPCTransport {
                 return try await RequestDeadline(clock: .init(now: { 0 }, sleep: { _ in })).wait(
                     for: .status, begin: { _ in }, interrupted: { [callbacks] in await callbacks?.invalidated() },
                 )
-            }
-            if statusDelay != .zero {
-                try await ContinuousClock().sleep(for: statusDelay)
             }
             var status = TunnelStatus.idle
             status.sequence = 1

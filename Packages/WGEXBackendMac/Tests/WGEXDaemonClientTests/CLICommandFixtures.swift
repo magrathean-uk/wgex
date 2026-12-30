@@ -16,6 +16,12 @@ internal struct CLIService: ServiceControlling {
     internal func openApproval() {}
 }
 
+internal extension CLITunnelCatalog {
+    /// For a command that needs no saved tunnel. The default catalog is the app's own store, so it would read the profiles of
+    /// whoever runs the tests.
+    static let empty = CLITunnelCatalog { CLITunnelReading(tunnels: []) }
+}
+
 /// Synthetic keys only: patterned bytes, never a real key.
 internal enum Sample {
     internal static func key(_ seed: Int) -> String {
@@ -86,6 +92,30 @@ internal func cli(
         client: client, service: CLIService(), catalog: catalog ?? CLITunnelCatalog { CLITunnelReading(tunnels: tunnels) },
         app: app.link, effectiveUserID: { user },
     )
+}
+
+/// Runs `send` beside a responder that polls `respond` until it has something. However `send` ends, the responder is
+/// cancelled and joined before this returns, so it neither waits forever nor touches a directory after its removal.
+internal func responding<Seen: Sendable, Value>(
+    with respond: @escaping @Sendable () throws -> Seen?, while send: () async throws -> Value,
+) async throws -> (value: Value, seen: Seen?) {
+    let responder = Task<Seen?, any Error> {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !Task.isCancelled, ContinuousClock.now < deadline {
+            if let seen = try respond() { return seen }
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
+        }
+        return nil
+    }
+    do {
+        let value = try await send()
+        responder.cancel()
+        return try await (value, responder.value)
+    } catch {
+        responder.cancel()
+        _ = await responder.result
+        throw error
+    }
 }
 
 internal func scratch() throws -> URL {

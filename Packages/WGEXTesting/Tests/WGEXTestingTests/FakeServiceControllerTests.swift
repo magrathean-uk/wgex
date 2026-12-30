@@ -24,4 +24,33 @@ private struct FakeServiceControllerTests {
         controller.faults.arm("register", error: ServiceError.hostGuard)
         await #expect(throws: ServiceError.hostGuard) { try await controller.register() }
     }
+
+    @Test
+    func `racing transitions reach a reader in the order they were stored`() async {
+        for _ in 0 ..< 200 {
+            let controller = FakeServiceController()
+            var states = controller.state.makeAsyncIterator()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { controller.transition(to: .enabled) }
+                group.addTask { controller.transition(to: .requiresApproval) }
+            }
+            var last: ServiceState?
+            for _ in 0 ..< 3 {
+                last = await states.next()
+            }
+            var current = controller.state.makeAsyncIterator()
+            #expect(await current.next() == last)
+        }
+    }
+
+    @Test
+    func `a reader is counted until it ends`() async {
+        let controller = FakeServiceController()
+        #expect(controller.subscriberCount == 0)
+        let reader = Task { for await _ in controller.state {} }
+        while controller.subscriberCount == 0 { await Task.yield() }
+        reader.cancel()
+        await reader.value
+        #expect(controller.subscriberCount == 0)
+    }
 }

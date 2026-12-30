@@ -63,18 +63,38 @@ public struct DirectoryProfileRepository: ProfileRepository {
     public func damagedRegistrations() throws -> [DamagedRegistration] {
         try registeredIDs().filter { id in
             do { _ = try load(id); return false } catch { return true }
-        }.map { id in
-            if let copy = try? repairRecord(id) {
-                return DamagedRegistration(
-                    profileID: id, ownerUID: copy.ownerUID, startsBeforeLogin: copy.startBeforeLoginOverride == true, hasRepairCopy: true,
-                )
+        }.map { damagedRegistration($0, copy: try? repairRecord($0)) }
+    }
+
+    public func registrations() throws -> (readable: [RegisteredProfile], damaged: [DamagedRegistration]) {
+        var readable: [RegisteredProfile] = [], damaged: [DamagedRegistration] = []
+        for id in try registeredIDs() {
+            do {
+                if let record = try load(id) {
+                    readable.append(record)
+                }
+            } catch {
+                let copy = try? repairRecord(id)
+                if let copy {
+                    readable.append(copy)
+                }
+                damaged.append(damagedRegistration(id, copy: copy))
             }
-            // A document of a later build may not decode here and still say whose it is and whether it starts before login.
-            let left = [".json", ".repair"].compactMap { try? identity(id, suffix: $0) }.first
+        }
+        return (readable, damaged)
+    }
+
+    private func damagedRegistration(_ id: UUID, copy: RegisteredProfile?) -> DamagedRegistration {
+        if let copy {
             return DamagedRegistration(
-                profileID: id, ownerUID: left?.ownerUID, startsBeforeLogin: left?.startBeforeLoginOverride == true, hasRepairCopy: false,
+                profileID: id, ownerUID: copy.ownerUID, startsBeforeLogin: copy.startBeforeLoginOverride == true, hasRepairCopy: true,
             )
         }
+        // A document of a later build may not decode here and still say whose it is and whether it starts before login.
+        let left = [".json", ".repair"].compactMap { try? identity(id, suffix: $0) }.first
+        return DamagedRegistration(
+            profileID: id, ownerUID: left?.ownerUID, startsBeforeLogin: left?.startBeforeLoginOverride == true, hasRepairCopy: false,
+        )
     }
 
     private func registeredIDs() throws -> [UUID] {

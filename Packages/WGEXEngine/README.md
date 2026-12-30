@@ -30,8 +30,12 @@ A plain `swift test` exercises the production provenance (no stub; `FakeEngine` 
 
 The log and event streams keep their newest 1024 elements. If a consumer falls
 behind, `callbackDrops` reports cumulative log/event drops in a separate stream
-that keeps its latest sample. The fixed `EngineEvent` contract has no diagnostic
-or internal engine-notification cases; internal Go notifications are ignored.
+that keeps its latest sample. It counts only what these Swift streams drop: the Go
+dispatcher behind them discards an event or log line that finds its own queue full
+without counting it (see `Engine/README.md`), so zero drops does not mean that
+everything arrived. Of the engine's lifecycle notifications, `deviceClosed`,
+`configRestored` and `socketsBumped` arrive as `EngineEvent.engine`;
+`transportChanged` is ignored. A closed device is fatal to its engine.
 Callbacks copy their borrowed payloads synchronously and never wait for consumers.
 
 Tests use gVisor netstack tuns and packet socketpairs. They create no host tunnel

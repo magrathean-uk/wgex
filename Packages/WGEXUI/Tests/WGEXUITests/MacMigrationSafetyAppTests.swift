@@ -197,24 +197,35 @@
             )
             app.editor = stale
             app.protectionSavesInFlight = 1 // a save is writing
+            func endProtectionSave() {
+                app.protectionSavesInFlight = 0
+                let waiting = app.protectionSaveWaiters
+                app.protectionSaveWaiters = []
+                for waiter in waiting { waiter.resume() }
+            }
+            // Also when a step below fails, so that no editor save is left suspended.
+            defer { endProtectionSave() }
             var finished = false
             let saving = Task { @MainActor in
                 stale.draft.name = "Renamed"
                 try await stale.save(using: app.saveEditor)
                 finished = true
             }
-            for _ in 0 ..< 50 { await Task.yield() }
-            #expect(!finished, "the editor's save does not run ahead of the protection save")
+            for _ in 0 ..< 500 where app.protectionSaveWaiters.isEmpty && !finished {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(app.protectionSaveWaiters.count == 1, "the editor's save waits for the protection save")
+            #expect(!finished)
             var updated = migrated
             updated.protection.killSwitch = true
             try await app.profileStore.save(updated)
             app.shell.profiles = app.shell.profiles.map { $0.id == migrated.id ? updated : $0 }
-            app.protectionSavesInFlight = 0
-            for waiter in app.protectionSaveWaiters { waiter.resume() }
-            app.protectionSaveWaiters = []
+            endProtectionSave()
             try await saving.value
             #expect(finished)
-            #expect(try await app.profileStore.load(migrated.id).protection.killSwitch, "the editor's save took the stored value")
+            let stored = try await app.profileStore.load(migrated.id)
+            #expect(stored.name == "Renamed")
+            #expect(stored.protection.killSwitch, "the editor's save took the stored value")
         }
 
         @Test func `an editor that opened on the saved value and turned blocking off on purpose keeps its choice`() async throws {
@@ -310,18 +321,24 @@
 
         // MARK: N5
 
-        @Test func `the watch task does not keep the app model alive`() async {
+        @Test func `the watch task does not keep the app model alive`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             weak var weakApp: MacAppModel?
+            // Kept past the model, which never cancels it: the check is made while the task still observes.
+            var watcher: Task<Void, Never>?
             do {
                 let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
                 weakApp = app
                 app.startMigrationWatching()
+                watcher = app.migrationTask
                 await Task.yield()
             }
             for _ in 0 ..< 200 where weakApp != nil { await Task.yield() }
             #expect(weakApp == nil)
+            let observing = try #require(watcher)
+            observing.cancel()
+            await observing.value
         }
     }
 #endif

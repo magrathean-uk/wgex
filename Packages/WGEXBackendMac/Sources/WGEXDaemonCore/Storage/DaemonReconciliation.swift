@@ -28,8 +28,9 @@ public enum DaemonReconciliation {
         // The utun is ours only while this process holds its descriptor; a record without one (before M1-18) never is.
         if let identity = expected.identity, identity.descriptor != nil, observed.identity == identity {
             owned.identity = identity; owned.addresses = expected.addresses
+            let journalled = Set(expected.routes)
             owned.routes = observed.routes.filter {
-                $0.hasProtocol2Flag && $0.identity == identity && $0.generation == expected.generation && expected.routes.contains($0.route)
+                $0.hasProtocol2Flag && $0.identity == identity && $0.generation == expected.generation && journalled.contains($0.route)
             }.map(\.route)
         }
         if let canary = expected.canaryRoute {

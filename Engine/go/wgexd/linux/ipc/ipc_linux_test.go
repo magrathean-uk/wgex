@@ -146,6 +146,10 @@ func TestSecondUID(t *testing.T) {
 	if err = os.WriteFile(executable, binary, 0755); err != nil {
 		t.Fatal(err)
 	}
+	// The second UID must be able to run it under any creation mask.
+	if err = os.Chmod(executable, 0755); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(executable, "-test.run=^TestSecondUID$")
 	cmd.Env = append(os.Environ(), "WGEX_IPC_CHILD=1", "WGEX_IPC_PATH="+filepath.Join(dir, "sock"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}

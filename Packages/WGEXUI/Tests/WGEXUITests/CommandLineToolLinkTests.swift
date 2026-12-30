@@ -15,16 +15,23 @@
             "/tmp/$(touch pwned)/`touch pwned`/a;b&c|d\"e\\f/wgex",
         ])
         func `the tool path stays one word in the shell`(_ path: String) throws {
+            let scratch = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wgex-word-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "printf %s " + CommandLineToolLink.shellWord(path)]
+            process.currentDirectoryURL = scratch
+            // `printf %s` alone repeats its format, so a path split into several words would print the same: count them first.
+            let script = "set -- " + CommandLineToolLink.shellWord(path) + "; [ \"$#\" -eq 1 ] || exit 64; printf %s \"$1\""
+            process.arguments = ["-c", script]
             let pipe = Pipe()
             process.standardOutput = pipe
             try process.run()
             let output = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            #expect(process.terminationReason == .exit && process.terminationStatus == 0)
             #expect(String(decoding: output, as: UTF8.self) == path)
-            #expect(!FileManager.default.fileExists(atPath: "pwned"))
+            #expect(!FileManager.default.fileExists(atPath: scratch.appendingPathComponent("pwned").path))
         }
 
         @Test

@@ -129,7 +129,7 @@ t_preflight_refuses_each_unsafe_state() {
   preflight_fails "calendar format" "$sed_local 's/^MARKETING_VERSION = .*/MARKETING_VERSION = 2026.1.1/' Config/Base.xcconfig && git commit -qam b" version || return 1
   preflight_fails "stale green marker" "git commit -q --allow-empty -m later && git tag -f v2026.01.1" green || return 1
   preflight_fails "engine out of date" "printf 'import sys\nsys.exit(1)\n' > Engine/scripts/source-digest.py && git commit -qam e && git tag -f v2026.01.1" engine-current || return 1
-  preflight_fails "engine built from uncommitted sources" "printf '{\"source_engine_dirty\": true}' > Packages/WGEXEngine/Binary/provenance.json && git commit -qam e && git tag -f v2026.01.1" engine-current || return 1
+  preflight_fails "engine built from uncommitted sources" "printf '{\"source_engine_dirty\": true}' > Packages/WGEXEngine/Binary/provenance.json" engine-current || return 1
   preflight_fails "placeholder team" "$sed_local 's/^WGEX_TEAM = .*/WGEX_TEAM = ABCDE12345/' Config/Local.xcconfig" team || return 1
   preflight_fails "identity missing from the keychain" "$sed_local 's/Fixture Person/Someone Else/' Config/Local.xcconfig" identity || return 1
   preflight_fails "placeholder identity" "$sed_local 's/Fixture Person/Example Developer/' Config/Local.xcconfig" identity || return 1
@@ -195,7 +195,11 @@ t_dry_run_of_every_stage_runs_nothing_and_keeps_order() {
   assert_has "$output" "xcrun stapler staple" || return 1
   assert_has "$output" "generate_appcast --account wgex-release" || return 1
   assert_has "$output" "gh release create v2026.01.1" || return 1
-  assert_lacks "$output" "--ed-key-file"
+  assert_lacks "$output" "--ed-key-file" || return 1
+  # The signing settings are copied into the snapshot only where there are any, in a dry run as in a real one.
+  assert_has "$output" "dry-run: cp $fx/Config/Local.xcconfig" || return 1
+  rm "$fx/Config/Local.xcconfig"
+  assert_lacks "$(fixture_run "$fx" mac build --dry-run 2>&1)" "dry-run: cp $fx/Config/Local.xcconfig"
 }
 
 V=2026.01.1
@@ -326,6 +330,8 @@ t_a_failed_staple_resumes_without_another_upload() {
   assert_eq "$(marker_value "$v/NOTARISED" dmg)" "$(sha_of "$v/WGEX-$V.dmg")" || return 1
   (cd "$v" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) || fail_now "SHA256SUMS does not describe the stapled files" || return 1
   # A run that stopped just before NOTARISED left the stapled image in place; it is known as well.
+  [[ "$(marker_value "$v/NOTARY-ACCEPTED" dmg)" != "$(marker_value "$v/NOTARY-ACCEPTED" stapled)" ]] ||
+    fail_now "the fixture's stapled image is the submitted one" || return 1
   rm -f "$v/NOTARISED"
   WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise >/dev/null 2>&1 || fail_now "the stapled image must be recognised" || return 1
   assert_eq "$(calls | grep -c "notarytool submit")" 1 || return 1
@@ -406,7 +412,12 @@ t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigne
 
 t_a_publish_flag_on_another_stage_is_refused() {
   fresh || return 1
-  fixture_run "$fx" mac build --publish >/dev/null 2>&1 && fail_now "--publish on build must be refused"
+  local output
+  if output="$(fixture_run "$fx" mac build --publish 2>&1)"; then
+    fail_now "--publish on build must be refused"
+    return 1
+  fi
+  assert_has "$output" "--publish applies to the publish stage only" || return 1
   assert_eq "$(acting_calls)" ""
 }
 
@@ -498,6 +509,49 @@ t_build_binds_to_the_commit_hides_hashes_and_spares_the_environment() {
   assert_eq "$(stat -f %Lp "$v")" 700 "the release folder stays private"
 }
 
+# shellcheck disable=SC2016 # the edits are snippets that the stand-in compiler runs
+t_an_edit_in_the_checkout_during_the_build_does_not_reach_the_product() {
+  preflighted || return 1
+  local output v="$fx.out/$V" built settings engine
+  settings="$(cat "$fx/Config/Local.xcconfig")"
+  engine="$(cat "$fx/Packages/WGEXEngine/Binary/provenance.json")"
+  output="$(STUB_DURING_BUILD="cd '$fx' && echo edited >>Apps/Source.swift && echo edited >>Config/Local.xcconfig && echo edited >>Packages/WGEXEngine/Binary/provenance.json && cd \"\$OLDPWD\"" \
+    fixture_run "$fx" mac build 2>&1)" || fail_now "build failed: $output" || return 1
+  built="$v/WGEX.app/Contents/Resources"
+  assert_has "$(cat "$fx/Apps/Source.swift")" "edited" "the test made no edit" || return 1
+  assert_eq "$(cat "$built/compiled-source")" "$(git -C "$fx" show "$(cat "$v/BUILD-COMMIT"):Apps/Source.swift")" || return 1
+  assert_eq "$(cat "$built/compiled-settings")" "$settings" || return 1
+  assert_eq "$(cat "$built/compiled-engine")" "$engine" || return 1
+  assert_eq "$(stat -f %Lp "$built/compiled-source")" 644 "a resource must be readable by other accounts" || return 1
+  [[ ! -e "$v/source" ]] || fail_now "the snapshot, with its copy of the signing settings, was left behind"
+}
+
+# shellcheck disable=SC2016 # the edits are snippets that the stand-in compiler runs
+t_a_snapshot_that_is_not_the_checked_commit_is_not_recorded() {
+  local edit output
+  for edit in 'echo edited >>Apps/Source.swift' 'echo new >Apps/New.swift' 'git -c user.name=f -c user.email=f@fixture.test commit -q --allow-empty -m later'; do
+    preflighted || return 1
+    if output="$(STUB_DURING_BUILD="$edit" fixture_run "$fx" mac build 2>&1)"; then
+      fail_now "[$edit] a build whose own source changed must fail"
+      return 1
+    fi
+    assert_has "$output" "source snapshot" "[$edit]" || return 1
+    [[ ! -e "$fx.out/$V/BUILD-COMMIT" ]] || fail_now "[$edit] build recorded as finished" || return 1
+  done
+}
+
+t_build_refuses_an_engine_replaced_after_preflight() {
+  preflighted || return 1
+  local output
+  printf '{"source_engine_dirty": true}\n' >"$fx/Packages/WGEXEngine/Binary/provenance.json"
+  if output="$(fixture_run "$fx" mac build 2>&1)"; then
+    fail_now "an engine built from uncommitted sources must stop the build"
+    return 1
+  fi
+  assert_has "$output" "the engine was built from uncommitted sources" || return 1
+  assert_eq "$(acting_calls)" ""
+}
+
 t_a_failed_product_check_stops_the_build() {
   local case assign expected output
   for case in "STUB_DAEMON_CONTENT=NO-CONSTRAINT|lost its parent launch constraint" \
@@ -559,6 +613,8 @@ t_publish_is_owner_only_and_runs_once_with_both_flags() {
   assert_has "$output" "gh release create v$V" || return 1
   assert_has "$output" "--draft" || return 1
   assert_has "$output" "not run. Add --publish" || return 1
+  # Installed copies read the feed: it may name this release only once its archive can be downloaded.
+  assert_has "$output" "until then keep the previous feed at the feed URL (https://feed.fixture.test/wgex/appcast.xml). Publish the draft, check that the archive downloads, and only then serve the new feed there: the unedited appcast.xml, or after a stolen key its re-signed copy" || return 1
   assert_lacks "$(calls)" "gh " || return 1
   output="$(fixture_run "$fx" mac publish --publish 2>&1)" || status=$?
   assert_eq "$status" 3 "--publish without the owner's variable" || return 1
@@ -614,6 +670,8 @@ for t in t_version_validity t_version_order_is_numeric t_next_version_and_future
   t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigned_feed t_a_publish_flag_on_another_stage_is_refused \
   t_all_stops_at_notarise_without_the_owners_flag t_all_stops_at_the_first_failing_command_of_any_stage \
   t_build_refuses_a_forbidden_environment_and_an_unchecked_commit t_build_binds_to_the_commit_hides_hashes_and_spares_the_environment \
+  t_an_edit_in_the_checkout_during_the_build_does_not_reach_the_product \
+  t_a_snapshot_that_is_not_the_checked_commit_is_not_recorded t_build_refuses_an_engine_replaced_after_preflight \
   t_a_failed_product_check_stops_the_build t_package_refuses_a_bundle_other_accounts_cannot_read \
   t_launch_constraint_check_reads_the_signature_slot t_publish_is_owner_only_and_runs_once_with_both_flags \
   t_publish_refuses_stale_or_mismatched_artefacts; do

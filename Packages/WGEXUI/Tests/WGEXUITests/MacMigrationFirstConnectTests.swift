@@ -23,14 +23,35 @@
         /// A self-test that waits until the test lets it finish: the minutes a real one takes.
         private actor GatedSelfTest: FirstConnectSelfTesting {
             private(set) var started = false
+            private var opened = false
             private var gate: CheckedContinuation<Void, Never>?
             func run(profileID _: UUID) async -> FirstConnectSelfTestOutcome {
+                guard gate == nil else {
+                    Issue.record("A second self-test started while one was waiting")
+                    return .notRun
+                }
                 started = true
-                await withCheckedContinuation { gate = $0 }
+                if !opened { await withCheckedContinuation { gate = $0 } }
                 return .passed
             }
 
-            func open() { gate?.resume(); gate = nil }
+            /// Also keeps a run that has not reached the gate yet from waiting there.
+            func open() { opened = true; gate?.resume(); gate = nil }
+        }
+
+        /// A bounded wait that also ends on cancellation; a self-test that never starts is released and its caller joined.
+        private func requireStarted(_ gate: GatedSelfTest, by running: Task<Void, Never>) async throws {
+            var waits = 0
+            while await !gate.started, waits < 5000, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1))
+                waits += 1
+            }
+            let started = await gate.started
+            if !started {
+                await gate.open()
+                await running.value
+            }
+            try #require(started, "the self-test never started")
         }
 
         private func finished(killSwitch: Bool, ids: [UUID]) -> MacShellModel {
@@ -269,7 +290,7 @@
 
         // MARK: The world moved during the self-test (S3)
 
-        @Test func `nothing is applied when a connect, a restart or a stop happened during the self-test`() async {
+        @Test func `nothing is applied when a connect, a restart or a stop happened during the self-test`() async throws {
             for change in ["connect", "pending", "busy", "stopped", "other tunnel"] {
                 let id = UUID()
                 let shell = finished(killSwitch: true, ids: [id])
@@ -278,7 +299,7 @@
                 receiveActive(shell, id)
                 var applied = 0
                 let running = Task { await shell.firstConnectReached(id) { _ in applied += 1; return .saved } }
-                while await !gate.started { await Task.yield() }
+                try await requireStarted(gate, by: running)
                 switch change {
                 case "connect": shell.connectionRequestInFlight = true
                 case "pending": shell.pendingAction = .connecting(id)
@@ -296,7 +317,7 @@
 
         // MARK: A quit or a failed save (S5)
 
-        @Test func `a self-test that is still running keeps the choice stored and refuses a second run`() async {
+        @Test func `a self-test that is still running keeps the choice stored and refuses a second run`() async throws {
             let id = UUID()
             let shell = finished(killSwitch: true, ids: [id])
             let gate = GatedSelfTest()
@@ -305,7 +326,7 @@
             let save: (UUID) async -> MigrationKillSwitchSave = { _ in applied += 1; return .saved }
             receiveActive(shell, id)
             let running = Task { await shell.firstConnectReached(id, applyKillSwitch: save) }
-            while await !gate.started { await Task.yield() }
+            try await requireStarted(gate, by: running)
             // A quit here loses nothing: the tunnel and its pending save are both still on the record.
             #expect(shell.preferences.migration.firstConnectIDs == [id] && shell.preferences.migration.killSwitchPending == [id])
             #expect(shell.migration.workInProgress)

@@ -47,9 +47,11 @@ fixture_make() {
 # with a green marker for HEAD; DIR.bin holds the stand-in tools; DIR.profiles holds the provisioning profile.
 fixture_build() {
   local dir="$1" bin="$1.bin"
-  mkdir -p "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Packages/WGEXEngine/Binary" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
+  mkdir -p "$dir/Apps" "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Packages/WGEXEngine/Binary" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
   : >"$dir.profiles/$FIXTURE_PROFILE.provisionprofile"
-  printf 'Config/Local.xcconfig\n' >"$dir/.gitignore"
+  printf 'Config/Local.xcconfig\nPackages/WGEXEngine/Binary\n' >"$dir/.gitignore"
+  printf 'committed source\n' >"$dir/Apps/Source.swift"
+  printf '// fixture\n' >"$dir/Packages/WGEXEngine/Package.swift"
   printf 'import sys\nsys.exit(0)\n' >"$dir/Engine/scripts/source-digest.py"
   printf '{"source_engine_dirty": false}\n' >"$dir/Packages/WGEXEngine/Binary/provenance.json"
   # Stand-ins for the repository's own build helpers: the real ones need Xcode. The constraint check fails on a marker word.
@@ -114,6 +116,9 @@ fixture_tools() {
   fixture_stub "$bin" xcrun 'if [[ "$1 $2" == "notarytool submit" ]]; then
   [[ -z "${STUB_NOTARY_STDERR-}" ]] || echo "Waiting for the notary service (progress on stderr)" >&2
   if [[ -n "${STUB_NOTARY_RAW-}" ]]; then echo "$STUB_NOTARY_RAW"; else echo "{\"id\":\"fixture-id\",\"status\":\"${STUB_NOTARY_STATUS:-Accepted}\"}"; fi
+elif [[ "$1 $2" == "stapler staple" && "$3" == *.dmg ]]; then
+  # A ticket changes the disk image, so the submitted and the stapled image have different hashes.
+  grep -qx "stapled ticket" "$3" || echo "stapled ticket" >>"$3"
 fi'
   fixture_stub "$bin" codesign "if [[ \"\$1\" == -dv ]]; then
   {
@@ -135,6 +140,8 @@ esac"
   fixture_stub "$bin" "$FIXTURE_XCB" 'dd=""
 while (($#)); do [[ "$1" == -derivedDataPath ]] && dd="$2"; shift; done
 [[ -z "${FIXTURE_LEAK-}" ]] || echo "ENV-LEAK" >>"${STUB_LOG:-/dev/null}"
+# What someone does in another window while the build runs; then the "compiler" reads its source, signing settings and engine.
+eval "${STUB_DURING_BUILD-}"
 c="$dd/Build/Products/Release/WGEX.app/Contents"
 f="$c/Frameworks/Sparkle.framework/Versions/B"
 mkdir -p "$c/MacOS" "$c/Helpers" "$f/XPCServices/Installer.xpc" "$f/Updater.app" "$dd/Logs/Build"
@@ -145,6 +152,10 @@ echo updater >"$f/Autoupdate"
 chmod 755 "$c/MacOS/WGEX" "$c/MacOS/WGEXDaemon" "$c/Helpers/wgex" "$f/Autoupdate"
 echo plist >"$c/Info.plist"
 echo profile >"$c/embedded.provisionprofile"
+mkdir -p "$c/Resources"
+cp -p Apps/Source.swift "$c/Resources/compiled-source"
+cat Config/Local.xcconfig >"$c/Resources/compiled-settings"
+cat Packages/WGEXEngine/Binary/provenance.json >"$c/Resources/compiled-engine"
 echo "CodeSign identity 0123456789abcdef0123456789abcdef01234567"'
   fixture_stub "$bin" security "if [[ \"\$1\" == cms ]]; then
   echo '<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>UUID</key><string>'\"\${STUB_PROFILE_UUID:-$FIXTURE_PROFILE}\"'</string></dict></plist>'

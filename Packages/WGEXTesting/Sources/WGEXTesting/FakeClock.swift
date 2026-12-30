@@ -32,6 +32,14 @@ public final class FakeClock: Clock, Sendable {
         }
     }
 
+    /// The tasks a test waited for did not start sleeping in time.
+    public struct MissingSleepers: Error, Equatable {
+        /// How many sleepers were waited for.
+        public let expected: Int
+        /// How many there were when the wait gave up.
+        public let found: Int
+    }
+
     private struct Sleeper {
         let id: UUID
         let deadline: Instant
@@ -107,9 +115,15 @@ public final class FakeClock: Clock, Sendable {
         }
     }
 
-    /// Waits (by yielding) until at least `count` tasks are sleeping.
-    public func waitForSleepers(_ count: Int) async {
+    /// Waits (by yielding) until at least `count` tasks are sleeping. Throws on cancellation, and after `timeout` of real
+    /// time: advancing this clock cannot produce a sleeper that never registered.
+    public func waitForSleepers(_ count: Int, timeout: Swift.Duration = .seconds(10)) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while sleeperCount < count {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                throw MissingSleepers(expected: count, found: sleeperCount)
+            }
             await Task.yield()
         }
     }

@@ -109,15 +109,21 @@ package enum Oracles {
             switch target {
             case "endpoint":
                 let value = try Endpoint(String(decoding: bytes, as: UTF8.self))
-                return try Endpoint(value.stringRepresentation) == value ? "accepted" : "roundtrip-endpoint-mismatch"
+                return afterDecoding {
+                    try Endpoint(value.stringRepresentation) == value ? "accepted" : "roundtrip-endpoint-mismatch"
+                }
             case "cidr":
                 let value = try IPAddressRange(String(decoding: bytes, as: UTF8.self))
-                return try IPAddressRange(value.stringRepresentation) == value ? "accepted" : "roundtrip-cidr-mismatch"
+                return afterDecoding {
+                    try IPAddressRange(value.stringRepresentation) == value ? "accepted" : "roundtrip-cidr-mismatch"
+                }
             case "original": return original(bytes)
             case "profile":
                 let value = try JSONDecoder().decode(ProfileDocument.self, from: Data(bytes))
-                return try JSONDecoder().decode(ProfileDocument.self, from: value.encoded(
-                )) == value ? "accepted" : "roundtrip-profile-mismatch"
+                return afterDecoding {
+                    try JSONDecoder().decode(ProfileDocument.self, from: value.encoded()) == value
+                        ? "accepted" : "roundtrip-profile-mismatch"
+                }
             case "pairing": return try pairing(bytes)
             case "qr": return try qr(bytes)
             case "redactor": return redactor(bytes, registered: registered)
@@ -127,18 +133,27 @@ package enum Oracles {
         } catch { return "rejected" }
     }
 
+    /// Once a decoder has accepted an input, a throw is a finding and not a rejection.
+    private static func afterDecoding(_ roundTrip: () throws -> String) -> String {
+        do { return try roundTrip() } catch { return "roundtrip-failed" }
+    }
+
     /// The v2 encoding is canonical: an accepted message re-encodes to exactly its input bytes.
     private static func pairing(_ bytes: [UInt8]) throws -> String {
         let value = try PairingMessage.decode(Data(bytes))
-        guard try value.encoded() == Data(bytes) else { return "roundtrip-pairing-noncanonical" }
-        return try PairingMessage.decode(value.encoded()) == value ? "accepted" : "roundtrip-pairing-mismatch"
+        return afterDecoding {
+            guard try value.encoded() == Data(bytes) else { return "roundtrip-pairing-noncanonical" }
+            return try PairingMessage.decode(value.encoded()) == value ? "accepted" : "roundtrip-pairing-mismatch"
+        }
     }
 
     /// An accepted QR re-encodes to exactly the scanned bytes.
     private static func qr(_ bytes: [UInt8]) throws -> String {
         let value = try PairingQRCodec.decode(String(decoding: bytes, as: UTF8.self))
-        guard Array(PairingQRCodec.encode(value).utf8) == bytes else { return "roundtrip-qr-noncanonical" }
-        return try PairingQRCodec.decode(PairingQRCodec.encode(value)) == value ? "accepted" : "roundtrip-qr-mismatch"
+        return afterDecoding {
+            guard Array(PairingQRCodec.encode(value).utf8) == bytes else { return "roundtrip-qr-noncanonical" }
+            return try PairingQRCodec.decode(PairingQRCodec.encode(value)) == value ? "accepted" : "roundtrip-qr-mismatch"
+        }
     }
 
     /// Exact registration is an independent oracle even if key-shape recognition misses the input.

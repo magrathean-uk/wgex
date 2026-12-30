@@ -57,7 +57,8 @@ public final class MobileProfileRepository {
         case unavailable(Unavailable)
     }
 
-    /// Test seam: a point at which a test simulates sudden termination.
+    /// Test seam: a point at which a test simulates sudden termination. A save passes them in this order, `retired` once for each
+    /// replaced item, so not for a new tunnel; a deletion passes `deletionIntentWritten`, then `retired` once all its items are gone.
     public enum SavePoint: Equatable, Sendable {
         case intentWritten, keysStored, documentSaved, installed, committed, retired, deletionIntentWritten
     }
@@ -99,6 +100,9 @@ public final class MobileProfileRepository {
         var rollingBack = false
         /// The manager may still hold the failed revision; the next undo reinstalls the previous one (or removes it).
         var managerPending = false
+        /// True when the save failed because someone else had changed or deleted the system's configuration: no undo touches the
+        /// manager then, in this process or a later one. Optional, so that a journal written before this field existed still decodes.
+        var leavesManager: Bool?
     }
 
     private let store: ProfileStore
@@ -191,7 +195,7 @@ public final class MobileProfileRepository {
     ) async throws -> Never {
         if error is SimulatedTermination { throw error }
         // Cancellation must not cut the undo short; a part that fails stays journalled for `restore()`.
-        await Task { await self.rollBack(intent, previous: previous, manager: manager) }.value
+        await Task { await self.rollBack(intent, previous: previous, manager: manager, after: error) }.value
         throw error
     }
 
@@ -205,9 +209,9 @@ public final class MobileProfileRepository {
             await retireDirectly(intent.retired)
             return
         }
-        guard !journal.retiring.isEmpty else { return }
         do {
             try crashPoint?(.committed)
+            guard !journal.retiring.isEmpty else { return }
             try await retire(&journal)
             try writeJournal(journal)
         } catch { /* The journal keeps what remains for `restore()`. */ }
@@ -240,7 +244,7 @@ public final class MobileProfileRepository {
             try writeJournal(journal)
         }
         try crashPoint?(.deletionIntentWritten)
-        try await finishDeletion(profile, in: &journal, manager: manager)
+        try await finishDeletion(profile, in: &journal, manager: manager) { try self.crashPoint?(.retired) }
         try writeJournal(journal)
     }
 
@@ -302,8 +306,10 @@ public final class MobileProfileRepository {
 extension MobileProfileRepository {
     /// Everything of the tunnel goes, the document last: its manager, the items of the document the caller holds and of the
     /// stored one, and those an unfinished save wrote or was to replace. On success the journal holds nothing about it; the
-    /// caller writes it.
-    private func finishDeletion(_ profile: TunnelProfile, in journal: inout Journal, manager: Manager) async throws {
+    /// caller writes it. `itemsDeleted` runs before the document goes.
+    private func finishDeletion(
+        _ profile: TunnelProfile, in journal: inout Journal, manager: Manager, itemsDeleted: () throws -> Void = {},
+    ) async throws {
         try await removeManager(profile.id, manager)
         let saves = journal.pendingSaves.filter { $0.profileID == profile.id }
         let stored = try? await storedDocument(profile.id)
@@ -315,6 +321,7 @@ extension MobileProfileRepository {
             do { try await keychain.delete(id) }
             catch SecretStoreError.notFound { /* Already gone. */ }
         }
+        try itemsDeleted()
         do { try await store.delete(profile.id) }
         catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
         journal.pendingSaves.removeAll { $0.profileID == profile.id }
@@ -407,7 +414,9 @@ extension MobileProfileRepository {
 
     /// The common undo. The document is written only when the stored one is exactly what this save wrote. The manager goes
     /// back before the new items are deleted, so it never points at an item that is gone. Throws when a part must be retried.
-    private func undo(_ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager) async throws {
+    private func undo(
+        _ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager,
+    ) async throws {
         intent.rollingBack = true
         let target = restoring ?? intent.previous
         let wrote = try await Self.wrote(intent, storedDocument(intent.profileID))
@@ -418,7 +427,7 @@ extension MobileProfileRepository {
                 do { try await store.delete(intent.profileID) }
                 catch ProfileStoreError.notFound { /* Already gone. */ }
             }
-            intent.managerPending = true
+            intent.managerPending = intent.leavesManager != true
         }
         let now = try await storedDocument(intent.profileID)
         if intent.managerPending {
@@ -442,12 +451,24 @@ extension MobileProfileRepository {
         if let failure { throw failure }
     }
 
-    private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager) async {
+    /// Whether an install saved nothing because the system's configuration was changed or deleted by someone else meanwhile, the
+    /// only case in which the client's `install` throws these. The undo then leaves the manager as it is: the previous revision
+    /// would replace that change, or create what was deleted.
+    private static func leftToOthers(_ error: any Error) -> Bool {
+        switch error as? TunnelError {
+        case .revisionConflict?, .profileNotFound?: true
+        default: false
+        }
+    }
+
+    private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager, after error: any Error) async {
         var intent = intent
         intent.rollingBack = true
         // The failed save may already have changed the manager, so the undo must put the previous state back; this is
         // journalled before the first write so a crash in between still repairs the manager.
-        intent.managerPending = intent.saved != nil
+        let leavesManager = Self.leftToOthers(error)
+        intent.leavesManager = leavesManager ? true : nil
+        intent.managerPending = intent.saved != nil && !leavesManager
         if var journal = try? readJournal() {
             journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
             journal.pendingSaves.append(intent)
@@ -533,9 +554,10 @@ extension MobileProfileRepository {
     }
 
     private func readJournal() throws -> Journal {
-        guard FileManager.default.fileExists(atPath: journalURL.path) else { return Journal() }
-        do { return try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL)) }
-        catch { throw Failure.journalUnreadable }
+        do {
+            guard let data = try ProfileStore.ifPresent({ try Data(contentsOf: journalURL) }) else { return Journal() }
+            return try JSONDecoder().decode(Journal.self, from: data)
+        } catch { throw Failure.journalUnreadable }
     }
 
     private func writeJournal(_ journal: Journal) throws {

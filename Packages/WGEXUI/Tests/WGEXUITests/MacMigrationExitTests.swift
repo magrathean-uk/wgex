@@ -53,15 +53,23 @@
             #expect(shell.preferences.migration.setupStep == "killSwitch")
         }
 
-        @Test func `Continue Anyway is not asked while a look is running or on another step`() {
+        @Test func `Continue Anyway is not asked while a look is running or on another step`() async {
             let other = running(on: .bringTunnels)
             other.askToContinueAnyway()
             #expect(!other.migration.confirmingContinueAnyway)
             let looking = running(on: .turnOffWireGuard)
-            looking.migration.confirmingContinueAnyway = false
-            looking.goBackFromTurnOff()
+            looking.migration.scan = { [weak looking] in
+                // Asked from inside the look, so that the step is right and only the running look stands in the way.
+                if let looking {
+                    #expect(looking.onboardingStep == .turnOffWireGuard && looking.migration.turnOffState == .checking)
+                    looking.askToContinueAnyway()
+                    #expect(!looking.migration.confirmingContinueAnyway)
+                }
+                return MigrationTestScan.scan(.tunnelActive, active: ["home"])
+            }
+            await looking.migration.checkWireGuard()
             looking.askToContinueAnyway()
-            #expect(!looking.migration.confirmingContinueAnyway)
+            #expect(looking.migration.confirmingContinueAnyway, "the finished look permits the question")
         }
 
         // MARK: Stop Migration and Finish Later
@@ -90,6 +98,46 @@
             #expect(empty.migrationRunActive)
             empty.finishSetupLater()
             #expect(!empty.showsOnboarding && !empty.migrationRunActive, "later imports are not held back by an empty run")
+        }
+
+        /// The first look is held until the test lets it go; every later one answers at once with what is on by then.
+        @MainActor private final class HeldLook {
+            private var looks = 0
+            private var gate: CheckedContinuation<MigrationScanResult, Never>?
+
+            var isHeld: Bool { gate != nil }
+
+            func look() async -> MigrationScanResult {
+                looks += 1
+                guard looks == 1 else { return MigrationTestScan.scan(.tunnelActive, active: ["home"]) }
+                return await withCheckedContinuation { gate = $0 }
+            }
+
+            func release() { gate?.resume(returning: MigrationTestScan.scan(.clear)); gate = nil }
+        }
+
+        @Test(arguments: [true, false], [true, false])
+        func `a setup look that returns after setup was left does not erase a newer warning`(stopped: Bool, late: Bool) async {
+            let shell = running(on: .turnOffWireGuard)
+            shell.migration.tunnelWanted = { true }
+            let held = HeldLook()
+            shell.migration.scan = { await held.look() }
+            let check = Task { await shell.migration.checkWireGuard() }
+            while !held.isHeld { await Task.yield() }
+            if stopped { shell.stopMigration() } else { shell.finishSetupLater() }
+            if !late {
+                held.release()
+                await check.value
+            }
+            await shell.menuOpened()
+            held.release()
+            await check.value
+            #expect(shell.migration.returnWarning?.names == ["home"])
+            #expect(shell.migration.turnOffState == .notChecked)
+            if !stopped {
+                #expect(shell.resumeMigrationSetup())
+                #expect(shell.migration.turnOffState == .notChecked && !shell.canAdvance, "a resume looks again")
+            }
         }
 
         // MARK: A resume looks again (S7)
@@ -157,6 +205,16 @@
             }
             let onboarding = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView.swift")
             #expect(onboarding.contains("model.finishSetupLater()"), "the window's close button is Finish Later too")
+        }
+
+        /// Read from the source: nothing here presses the view's button.
+        @Test func `the Open WireGuard button's source asks whether the app is installed and calls the opener`() throws {
+            let view = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView+Migration.swift")
+            #expect(view.contains(
+                "var openWireGuardButton: some View {\n"
+                    + "            if model.migration.wireGuardInstalled() {\n"
+                    + "                Button(MigrationCopy.openWireGuard) { model.migration.openWireGuard() }\n",
+            ))
         }
 
         @Test func `the banner and the menu row use the setup route, and the status item handles the row`() throws {

@@ -397,6 +397,8 @@ extension TunnelController: DaemonService {
                 tunnelLog(id, "hooks consent record could not be removed after the tunnel was removed")
                 operationLog("hooks consent revoke failed")
             }
+            // After the last line about the tunnel: a retired log takes no more.
+            diagnostics.retire(id)
             dropFinishedCutoverOutcome(of: id)
             await forgetUnusedEndpointAddresses()
             await refreshArmedSelection()

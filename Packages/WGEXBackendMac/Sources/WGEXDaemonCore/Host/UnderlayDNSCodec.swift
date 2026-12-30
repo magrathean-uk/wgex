@@ -66,11 +66,16 @@ package enum UnderlayDNSCodec {
 
     private static func allowedNames(_ records: [Record], question: String) -> (Set<String>, UInt32) {
         var allowed = Set([question]); var ttl = UInt32.max
+        // At most 16 links of an alias chain; a pass that finds no new name ends the search.
         for _ in 0 ..< 16 {
+            let known = allowed.count
             for record in records where allowed.contains(record.owner) {
                 if let alias = record.alias {
                     allowed.insert(alias); ttl = min(ttl, record.ttl)
                 }
+            }
+            if allowed.count == known {
+                break
             }
         }
         return (allowed, ttl)

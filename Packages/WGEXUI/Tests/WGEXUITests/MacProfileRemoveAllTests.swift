@@ -173,6 +173,20 @@
             try await rig.repository().removeAll()
         }
 
+        @Test func `a container that cannot be looked up is not taken for one that is already gone`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.parent) }
+            let ids = try await rig.accounts(rig.saveComplete())
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: rig.parent.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.parent.path) }
+            await #expect(throws: (any Error).self) { try await rig.repository().removeAll() }
+            #expect(try await rig.exist(ids).allSatisfy(\.self))
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.parent.path)
+            try await rig.repository().removeAll()
+            #expect(try await rig.exist(ids).allSatisfy { !$0 })
+            #expect(!FileManager.default.fileExists(atPath: rig.container.path))
+        }
+
         @Test func `a file outside the container is left untouched`() async throws {
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.parent) }

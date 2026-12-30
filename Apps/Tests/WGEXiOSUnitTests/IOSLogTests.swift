@@ -3,6 +3,7 @@
 // swiftformat:disable redundantInternal
 #if DEBUG || WGEX_LAB_BUILD
     import Foundation
+    import Observation
     import Testing
     @testable import WGEX
     import WGEXCore
@@ -160,6 +161,62 @@
             try await until { model.logText.contains("Recovered") }
             watcher.cancel()
             await watcher.value
+        }
+
+        @Test
+        func `raw text matches the export after a late line evicts an older one`() throws {
+            let (log, directory) = try cappedLog()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let first = String(repeating: "A ", count: 550)
+            let late = String(repeating: "B ", count: 300)
+            let last = String(repeating: "C ", count: 300)
+            log.file.append(first, process: .app, date: Date(timeIntervalSince1970: 1))
+            log.file.append(last, process: .app, date: Date(timeIntervalSince1970: 3))
+            #expect(log.update(log.file.read()))
+            #expect(log.text == "1970-01-01T00:00:01.000Z [app] \(first)\n1970-01-01T00:00:03.000Z [app] \(last)")
+            // Written last but dated between the two: it evicts the first line, and the count and the last entry stay the same.
+            log.file.append(late, process: .app, date: Date(timeIntervalSince1970: 2))
+            #expect(log.update(log.file.read()))
+            #expect(log.entries.map(\.message) == [late, last])
+            #expect(log.text == "1970-01-01T00:00:02.000Z [app] \(late)\n1970-01-01T00:00:03.000Z [app] \(last)")
+            let exported = String(decoding: log.file.export(), as: UTF8.self)
+            #expect(exported.split(separator: "\n", maxSplits: 1).last.map(String.init) == log.text + "\n")
+        }
+
+        @Test
+        func `raw text is built only when asked for and kept while the entries are equal`() async throws {
+            let (log, directory) = try cappedLog()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            log.file.append("First", process: .app, date: Date(timeIntervalSince1970: 1))
+            let entries = log.file.read()
+            #expect(log.update(entries))
+            #expect(log.renderedText == nil)
+            // Formatting again would give an equal text in new storage, so the storage is compared while `text` holds the first.
+            let text = log.text
+            #expect(text == "1970-01-01T00:00:01.000Z [app] First")
+            #expect(storage(of: log.text) == storage(of: text))
+            #expect(!log.update(log.file.read()))
+            #expect(storage(of: log.text) == storage(of: text))
+            // A reader served from the stored text still hears of the next change.
+            await confirmation { changed in
+                withObservationTracking { _ = log.text } onChange: { changed() }
+                log.update([])
+            }
+            #expect(log.renderedText == nil)
+            #expect(log.text.isEmpty)
+        }
+
+        /// Where the bytes of a text too long to be stored inline are; copies of one text share them.
+        private func storage(of text: String) -> UInt {
+            var text = text
+            return text.withUTF8 { UInt(bitPattern: $0.baseAddress) }
+        }
+
+        /// A log in a new directory with the smallest cap the file accepts.
+        private func cappedLog() throws -> (log: IOSLogState, directory: URL) {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "ios-log-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return (IOSLogState(file: SharedLogFile(directory: directory, capBytes: 2112)), directory)
         }
 
         private func keyShapes() -> [String] {

@@ -19,13 +19,25 @@ private struct IOSNativeButtonContractTests {
         try String(contentsOf: ui.appending(path: path), encoding: .utf8)
     }
 
-    private func swiftFiles(under directory: URL) -> [URL] {
-        let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)
-        return (walker?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+    /// Throws when the directory cannot be walked or holds no Swift file, so a moved source root is never skipped in silence.
+    private func swiftFiles(under directory: URL) throws -> [URL] {
+        let name: Comment = "\(directory.pathComponents.suffix(2).joined(separator: "/"))"
+        var failures: [any Error] = []
+        let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) { _, error in
+            failures.append(error)
+            return false
+        }
+        let walker = try #require(enumerator, name)
+        let files = (walker.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        if let failure = failures.first {
+            throw failure
+        }
+        try #require(!files.isEmpty, name)
+        return files
     }
 
     @Test func `iOS sheet parts declare no custom button style`() throws {
-        let parts = swiftFiles(under: ui.appending(path: "Components")).filter { $0.lastPathComponent.hasPrefix("IOSSheetParts") }
+        let parts = try swiftFiles(under: ui.appending(path: "Components")).filter { $0.lastPathComponent.hasPrefix("IOSSheetParts") }
         #expect(parts.count >= 3)
         for file in parts {
             let text = try String(contentsOf: file, encoding: .utf8)
@@ -39,9 +51,8 @@ private struct IOSNativeButtonContractTests {
             ".iosPrimary", ".iosSecondary", ".iosDestructive", ".iosRowAction", ".iosRowLink", ".iosIcon", ".iosGlyph",
             "IOSSheetButtonStyle", "IOSRowButtonStyle", "IOSIconButtonStyle", "IOSGlyphButtonStyle",
         ]
-        let files = swiftFiles(under: ui) + swiftFiles(under: root.appending(path: "Packages/WGEXUITesting/Sources"))
-            + swiftFiles(under: root.appending(path: "Apps"))
-        #expect(files.count > 50)
+        let roots = [ui, root.appending(path: "Packages/WGEXUITesting/Sources"), root.appending(path: "Apps")]
+        let files = try roots.flatMap { try swiftFiles(under: $0) }
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for name in old {

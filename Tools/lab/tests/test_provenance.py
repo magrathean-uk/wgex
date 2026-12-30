@@ -86,11 +86,15 @@ class ReaderTests(unittest.TestCase):
                 return HEAD
             raise ValueError("missing ref")
         if args[0] == "log":
+            if isinstance(self.history, Exception):
+                raise self.history
             return self.history
-        if args[0] == "diff":
-            return self.diff
-        if args[0] == "ls-files":
-            return self.untracked
+        if args[0] in ("diff", "ls-files"):
+            # Like Git, report only what lies at or under one of the paths after "--".
+            selected = args[args.index("--") + 1:]
+            changed = self.diff if args[0] == "diff" else self.untracked
+            return "\n".join(path for path in changed.splitlines()
+                             if any(path == root or path.startswith(root + "/") for root in selected))
         raise AssertionError(args)
 
     def read(self, path, *args, **kwargs):
@@ -207,6 +211,32 @@ class ReaderTests(unittest.TestCase):
         self.row("--after-task", "M01-T03", expected=1, mentions=["precedes --after-task"])
         self.history = A + "\tM01-T030"
         self.row("--after-task", "M01-T03", expected=1, mentions=["missing Plan-Task"])
+
+    def test_task_bounds_share_one_history_read(self):
+        def log_calls():
+            return sum(call[0] == "log" for call in self.git_calls)
+
+        self.row()
+        self.assertEqual(log_calls(), 0)
+        both = ("--after-task", "M01-T02", "--after-task", "M01-T01")
+        self.row(*both)
+        self.assertEqual(log_calls(), 1)
+        # Each task keeps its own verdict, in the order asked for.
+        self.history = A + "\tM01-T010"
+        output = self.row(*both, expected=1)
+        self.assertEqual([line.split("Plan-Task: ")[1] for line in output.splitlines()], ["M01-T02", "M01-T01"])
+        # One commit can close both tasks, and every commit of a task counts, not only the first or the last.
+        self.history = A + "\tM01-T01,M01-T02"
+        self.row(*both)
+        for commits in ((HEAD, A), (A, HEAD)):
+            self.history = commits[0] + "\tM01-T01\n" + B + "\tM01-T02\n" + commits[1] + "\tM01-T01"
+            output = self.row(*both, expected=1, mentions=["precedes --after-task M01-T01"])
+            self.assertNotIn("M01-T02", output)
+
+    def test_failed_history_read_rejects_the_row(self):
+        for failure in (ValueError("git failed"), OSError("no git"), subprocess.TimeoutExpired("git", 1)):
+            self.history = failure
+            self.row("--after-task", "M01-T01", "--after-task", "M01-T02", expected=1, mentions=["verification failed"])
 
     def test_product_paths_and_effective_inputs(self):
         for path in ("Apps/WGEXMac/file.swift", "justfile", "Tools/lab/tart/build.sh", "Config/Scripts/lib.sh"):
@@ -398,14 +428,14 @@ class ProducerTests(unittest.TestCase):
         self.assertNotIn("WGEX_UNRELATED_SECRET", value["targets"]["WGEXMac"])
 
     def test_effective_inputs_are_portable_between_hosts_and_worktrees(self):
-        def capture(home, root, derived):
+        def capture(home, root, derived, extra=""):
             settings = inputs()["targets"]["WGEXMac"]
             settings.update(CODE_SIGN_IDENTITY="-", HOME=home, SRCROOT=root, PROJECT_DIR=root,
                             BUILD_DIR=derived + "/Build/Products", OBJROOT=derived + "/Build/Intermediates.noindex",
                             DEVELOPER_DIR=home + "/Xcode.app/Contents/Developer",
                             SDKROOT=home + "/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
                             OTHER_LDFLAGS=f'-L"{derived}/Build/Products/Lab" -L"{derived}/Build/Intermediates.noindex/cache"',
-                            OTHER_SWIFT_FLAGS=f'-I"{root}/Packages" -I"{home}/Library/include" -I"{derived}/SDKStatCaches.noindex"')
+                            OTHER_SWIFT_FLAGS=f'-I"{root}/Packages" -I"{home}/Library/include" -I"{derived}/SDKStatCaches.noindex"' + extra)
             payload = json.dumps([dict(target=target, buildSettings=settings) for target in C.BUILD_TARGETS])
             with patch.object(C, "command", return_value=payload), patch.dict(os.environ, WGEX_LAB_BUNDLE_VERSION=""):
                 return C.effective_inputs(Path(root))
@@ -415,8 +445,8 @@ class ProducerTests(unittest.TestCase):
         flags = first["targets"]["WGEXMac"]
         self.assertEqual(flags["OTHER_LDFLAGS"], '-L"<build>/Lab" -L"<intermediates>/cache"')
         self.assertEqual(flags["OTHER_SWIFT_FLAGS"], '-I"<source>/Packages" -I"<home>/Library/include" -I"<derived-data>/SDKStatCaches.noindex"')
-        changed = capture("/Users/two", "/Volumes/External/work/second", "/build/custom-derived-data")
-        changed["targets"]["WGEXMac"]["OTHER_SWIFT_FLAGS"] += " -D EXTRA"
+        changed = capture("/Users/two", "/Volumes/External/work/second", "/build/custom-derived-data", " -D EXTRA")
+        self.assertEqual(changed["targets"]["WGEXMac"]["OTHER_SWIFT_FLAGS"], flags["OTHER_SWIFT_FLAGS"] + " -D EXTRA")
         self.assertNotEqual(first, changed)
 
     def test_inspect_build_uses_receipt_override_without_callers_environment(self):

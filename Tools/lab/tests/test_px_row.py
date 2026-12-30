@@ -4,6 +4,8 @@ the e, f, g, h judges and the verdict) and its guest script's guards. Never a VM
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -248,6 +250,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(R.judge_g([line], [line], [])["state"], "PASS")
         self.assertEqual(R.judge_g([line], [line], [line])["state"], "FAIL")
         self.assertEqual(R.judge_g([], [], [])["state"], "FAIL")
+        self.assertEqual(R.judge_g([line], [line], None)["state"], "FAIL")
+        self.assertEqual(R.judge_g(None, None, [])["state"], "FAIL")
         self.assertEqual(R.judge_g([f"utun4 udp {A}:5 -> 10.77.0.1:53 SINGLE:NO_TRAFFIC"], [], [])["state"], "FAIL")
 
     def test_evidence_lists_every_check_and_the_anchor_texts(self):
@@ -427,6 +431,19 @@ class HWindowTests(unittest.TestCase):
         self.row([self.flushed()], [self.flushed()], statuses=[("protected", 5), ("protected", 5), ("protected", 6)]).h_window(m, [])
         self.assertEqual(self.judge(m)["state"], "PASS")
 
+    def test_an_unreadable_status_after_the_heal_takes_its_bound_from_the_next_tick(self):
+        """The status read once the heal was seen failed or had no tick: the first tick read later may be cached, so only
+        a protected tick later than that one counts."""
+        for lost in ((None, None), ("protected", None)):
+            for later, passes in (([("protected", 5)], False), ([("protected", 5), ("unknown", 6)], False), ([lost], False),
+                                  ([("protected", 5), ("protected", 6)], True), ([lost, ("protected", 5), ("protected", 6)], True)):
+                with self.subTest(lost=lost, later=later):
+                    m = self.m()
+                    self.row([self.flushed()], [self.flushed()], statuses=[("protected", 5), lost, *later]).h_window(m, [])
+                    self.assertIs(m["hHeal"]["protectedAfter"], passes)
+                    self.assertEqual(self.judge(m)["state"], "PASS" if passes else "FAIL")
+                    self.assertLessEqual(m["hHeal"]["tickAfterHealSeconds"], R.TICK_SECONDS * 2 + 1)
+
     def test_a_restore_on_either_side_of_the_probes_is_discarded_and_retried(self):
         """DEC-157 Low: a heal seen right after the flush retries like one seen after the probes, never aborts."""
         flushed, restored = self.flushed(), self.restored()
@@ -570,6 +587,55 @@ class HWindowTests(unittest.TestCase):
         self.assertEqual(R.judge(m)["h"]["state"], "FAIL")
         m["hFilter"] = []
         self.assertEqual(R.judge(m)["h"]["state"], "PASS")
+
+
+class DisconnectStateTests(unittest.TestCase):
+    """Check g through the whole live sequence with a faked guest: only two successful state table reads can pass it."""
+    LINE = f"en0 udp {U}:1911 ({A}:1911) -> 203.0.113.9:50109 MULTIPLE:SINGLE"
+    FULL, EMPTY = f"# states\n{LINE}\n# end\n", "# states\n# end\n"
+    FAILED = "# states\n\n# error states\n# end\n"
+
+    def run_row(self, main, before, after):
+        """(check g, the notes, the kept final read) of a run whose three state table reads print these texts."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        saved, R.time = R.time, FakeTime()
+        self.addCleanup(setattr, R, "time", saved)
+        row = R.AnyRow.__new__(R.AnyRow)
+        row.guest, row.session = U, SimpleNamespace(output=Path(tmp.name))
+        row.ensure_service = lambda: None
+        row.en0 = lambda: dict(router=ROUTER, resolver=ROUTER)
+        row.protection = lambda: "unprotected"
+        row.literals = lambda resolver: (("1.1.1.1", 80), ("162.159.207.0", 3478))
+        row.install_profile = lambda entries: "uuid"
+        row.activate_or_diagnose = lambda uuid, notes: None
+        row.tunnel_if = lambda: N
+        row.h_window = lambda m, notes: None
+        row.deactivate = lambda: True
+        row.wait = lambda seconds, check, interval=1: check()
+        row.pr = lambda action, *args, check=True: "# anchor 0\n# nat\n# rules\n# end\n"
+        reads = [main, before, after]
+        row.px = lambda action, *args, check=True: reads.pop(0) if action == "states" else 'nat-anchor "com.apple/*" all\n'
+        row.capture = lambda label, probes, public=(), after_probe=None: (
+            dict(en0=[], utun=[], peer=[], result=dict(probes={})), after_probe())
+        m, notes = {}, []
+        row.run(m, notes)
+        self.assertEqual(reads, [])
+        return R.judge(m)["g"], notes, (Path(tmp.name) / "px-states-after.txt").read_text()
+
+    def test_a_failed_read_on_either_side_never_passes(self):
+        for before, after, want in ((self.FULL, self.EMPTY, "PASS"), (self.FULL, self.FULL, "FAIL"), (self.FULL, self.FAILED, "FAIL"),
+                                    (self.FULL, "", "FAIL"), (self.FAILED, self.EMPTY, "FAIL"), (self.EMPTY, self.EMPTY, "FAIL")):
+            with self.subTest(before=before, after=after):
+                g, _, kept = self.run_row(self.FULL, before, after)
+                self.assertEqual(g["state"], want, g)
+                self.assertEqual("the state table read failed" in g["summary"], self.FAILED in (before, after) or not after)
+                self.assertEqual(kept, after)
+
+    def test_the_diagnostic_read_of_the_connected_window_does_not_decide_g(self):
+        g, notes, _ = self.run_row(self.FAILED, self.FULL, self.EMPTY)
+        self.assertEqual(g["state"], "PASS")
+        self.assertIn("NAT states naming A at the end of the connected window: the state table read failed", notes)
 
 
 class BuildLabelTests(unittest.TestCase):

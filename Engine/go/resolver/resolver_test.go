@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,6 +29,8 @@ type stub struct {
 	addr    netip.AddrPort
 	udpHits atomic.Int32
 	tcpHits atomic.Int32
+	// cut marks every reply, over TCP too, as truncated.
+	cut atomic.Bool
 }
 
 func newStub(t *testing.T) *stub {
@@ -101,6 +106,14 @@ func answer(req []byte, tcp bool) []byte {
 	return out
 }
 
+func (s *stub) reply(req []byte, tcp bool) []byte {
+	resp := answer(req, tcp)
+	if resp != nil && s.cut.Load() {
+		resp[2] |= 0x02 // the TC bit
+	}
+	return resp
+}
+
 func (s *stub) serveUDP() {
 	buf := make([]byte, 512)
 	for {
@@ -109,7 +122,7 @@ func (s *stub) serveUDP() {
 			return
 		}
 		s.udpHits.Add(1)
-		if resp := answer(buf[:n], false); resp != nil {
+		if resp := s.reply(buf[:n], false); resp != nil {
 			_, _ = s.udp.WriteToUDPAddrPort(resp, from)
 		}
 	}
@@ -133,7 +146,7 @@ func (s *stub) serveTCP() {
 				return
 			}
 			s.tcpHits.Add(1)
-			resp := answer(req, true)
+			resp := s.reply(req, true)
 			out := binary.BigEndian.AppendUint16(nil, uint16(len(resp)))
 			_, _ = c.Write(append(out, resp...))
 		}()
@@ -285,4 +298,62 @@ func FuzzParseResponse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_, _ = parseResponse(b, 7, q)
 	})
+}
+
+func TestParseServersTrailingData(t *testing.T) {
+	const doc = `{"servers":["192.0.2.1"]}`
+	for _, bad := range []string{doc + "}", doc + " ]", doc + " {}", doc + "x", `["192.0.2.1"] {}`} {
+		if _, _, err := ParseServers([]byte(bad)); err == nil {
+			t.Errorf("ParseServers(%q) accepted", bad)
+		}
+	}
+	for _, ok := range []string{" " + doc + " \n", ` ["192.0.2.1"] `} {
+		if _, _, err := ParseServers([]byte(ok)); err != nil {
+			t.Errorf("ParseServers(%q) = %v", ok, err)
+		}
+	}
+}
+
+func TestParseServersTimeoutClamp(t *testing.T) {
+	over := []int64{10001}
+	if strconv.IntSize == 64 {
+		over = append(over, 9223372036855, math.MaxInt64)
+	}
+	want := map[int64]time.Duration{0: 0, 1: time.Millisecond, 9999: 9999 * time.Millisecond, 10000: 10 * time.Second}
+	for _, ms := range over {
+		want[ms] = 10 * time.Second
+	}
+	parse := func(ms int64) (time.Duration, error) {
+		_, d, err := ParseServers(fmt.Appendf(nil, `{"servers":["192.0.2.1"],"timeout_ms":%d}`, ms))
+		return d, err
+	}
+	for ms, expected := range want {
+		if d, err := parse(ms); err != nil || d != expected {
+			t.Errorf("timeout_ms %d = %v, %v", ms, d, err)
+		}
+	}
+	if _, err := parse(-1); err == nil {
+		t.Error("negative timeout accepted")
+	}
+}
+
+func TestResolveSkipsAServerTruncatedOverTCP(t *testing.T) {
+	cut, whole := newStub(t), newStub(t)
+	cut.cut.Store(true)
+	resolve := func(host string, servers ...netip.AddrPort) Result {
+		return Resolve(context.Background(), host, Options{Servers: servers, AttemptTimeout: time.Second})
+	}
+	if res := resolve("relay.example", cut.addr, whole.addr); res.Error != "" || len(res.A) != 2 || res.TTL != 60 {
+		t.Fatalf("second server not used: %+v", res)
+	}
+	if res := resolve("relay.example", cut.addr); res.Error != ErrFailed {
+		t.Fatalf("incomplete replies: %+v", res)
+	}
+	if res := resolve("nodata.example", whole.addr); res.Error != ErrNoData {
+		t.Fatalf("complete empty reply: %+v", res)
+	}
+	hits := cut.udpHits.Load()
+	if res := resolve("big.example", whole.addr, cut.addr); len(res.A) != 3 || cut.udpHits.Load() != hits {
+		t.Fatalf("a complete TCP reply did not end the search: %+v", res)
+	}
 }

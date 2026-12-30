@@ -69,6 +69,14 @@ if [[ "$platform" == ios-store ]]; then
   fi
 fi
 
+if [[ "$platform" == all ]]; then
+  # Builds nothing itself: each platform's own run prepares, and the first failure stops the rest with its status.
+  "$0" mac "$configuration"
+  "$0" ios "$configuration"
+  "$0" tv "$configuration"
+  exit 0
+fi
+
 require_current_engine
 configure_caches
 
@@ -196,17 +204,7 @@ case "$platform" in
       WGEX_RESTRICTED_ENTITLEMENTS=YES
     ;;
   ios-store) archive_store ;;
-  tv)
-    if ! grep -q 'tvOS' < <(xcrun simctl list runtimes); then
-      echo "build: no tvOS simulator runtime installed (P0-11); building for the generic tvOS Simulator destination"
-    fi
-    build_one WGEX-TV 'generic/platform=tvOS Simulator' "$configuration-appletvsimulator"
-    ;;
-  all)
-    "$0" mac "$configuration"
-    "$0" ios "$configuration"
-    "$0" tv "$configuration"
-    ;;
+  tv) build_one WGEX-TV 'generic/platform=tvOS Simulator' "$configuration-appletvsimulator" ;;
   *)
     echo "build: unknown platform $platform (expected mac, ios, ios-device, ios-store, tv or all)" >&2
     exit 2

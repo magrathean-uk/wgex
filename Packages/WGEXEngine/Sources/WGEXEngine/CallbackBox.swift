@@ -54,7 +54,7 @@ package final class CallbackBox: Sendable {
         }
     }
 
-    private func event(_ bytes: [UInt8]) {
+    private func event(_ bytes: Data) {
         guard state.withLock({ $0.alive }), let event = Self.decode(bytes) else { return }
         if case .dropped = eventContinuation.yield(event) {
             recordDrop(log: false)
@@ -89,7 +89,8 @@ package final class CallbackBox: Sendable {
         guard let rawContext = unsafe context, let rawMessage = unsafe message, length >= 0 else { return }
         // Same registration and buffer lifetime guarantees as logTrampoline.
         let box = unsafe Unmanaged<CallbackBox>.fromOpaque(rawContext).takeUnretainedValue()
-        let bytes = unsafe Array(UnsafeRawBufferPointer(start: rawMessage, count: length))
+        // Copies exactly `length` bytes, once, into what the decoder reads.
+        let bytes = unsafe Data(bytes: rawMessage, count: length)
         box.event(bytes)
     }
 
@@ -127,8 +128,8 @@ package final class CallbackBox: Sendable {
         return try? Date(value, strategy: .iso8601)
     }
 
-    private static func decode(_ bytes: [UInt8]) -> EngineEvent? {
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: Data(bytes)) else { return nil }
+    private static func decode(_ bytes: Data) -> EngineEvent? {
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: bytes) else { return nil }
         switch payload.kind {
         case "handshakeCompleted":
             guard let key = payload.peer.flatMap({ try? PublicKey(base64: $0) }), let at = date(payload.at) else { return nil }

@@ -172,7 +172,7 @@ class ReducerTests(unittest.TestCase):
     def test_routes_drop_link_layer_entries_and_the_ipv6_section(self):
         baseline = U.routes(ROUTES_BASELINE)
         self.assertIn("default 192.168.64.1 UGScg en0", baseline)
-        self.assertFalse(any("62:3e:5f" in line or "ff:ff:ff" in line or "1:0:5e" in line for line in baseline), "flag L lines are left out")
+        self.assertFalse(any("L" in line.split()[2] for line in baseline), "flag L lines are left out")
         self.assertFalse(any("fe80" in line for line in baseline), "Internet6 is not read")
         protected = U.routes(ROUTES_PROTECTED)
         self.assertEqual(sorted(set(protected) - set(baseline)), ["0/1 link#12 US2cg utun4", "10.77.0.2 10.77.0.2 UH utun4",
@@ -239,6 +239,19 @@ class ReducerTests(unittest.TestCase):
         self.assertFalse(U.status_uninstalled(status(False), "none", False), "the text form must carry the line too")
         self.assertFalse(U.status_uninstalled(dict(phase="idle", uninstallState="uninstalled"), keep_line, False), "only the real field")
         self.assertFalse(U.status_uninstalled(None, None, False))
+
+    def test_the_pending_step_must_be_present_and_null_for_each_variant(self):
+        for variant in U.VARIANTS:
+            path = ["uninstall", "variants", variant, "after", "status", "status", "uninstall"]
+            with self.subTest(variant=variant, pendingStep="null"):
+                value = edit(observation(), [*path, "pendingStep"], None)
+                self.assertTrue(checks(value)[variant + ":statusReportsUninstalled"]["met"])
+            with self.subTest(variant=variant, pendingStep="removeRoutes"):
+                value = edit(observation(), [*path, "pendingStep"], "removeRoutes")
+                self.assertEqual(failed(value), [variant + ":statusReportsUninstalled"])
+            with self.subTest(variant=variant, pendingStep="omitted"):
+                value = edit(observation(), path, dict(completed=True, purgeState=variant == "purge"))
+                self.assertEqual(failed(value), [variant + ":statusReportsUninstalled"])
 
 
 class CheckTests(unittest.TestCase):
@@ -473,6 +486,9 @@ class GuestActionTests(unittest.TestCase):
         empty = 'sudo() { case "$*" in "-n pfctl -a com.apple -s Anchors") printf "  com.apple/200.AirDrop\\n" ;; *) printf "No pf starter references held\\n" ;; esac; }\n'
         result = self.run_action("pf", stub=empty.replace('*) printf "No pf starter references held\\n"', '"-n pfctl -s References") printf "No pf starter references held\\n" ;; *) '))
         self.assertEqual(result.stdout, "anchorListed=false\nanchorRules=0\nanchorTables=0\nanchorNested=0\nreferences=0\n", result.stderr)
+        held = ('sudo() { case "$*" in "-n pfctl -s References") printf "TOKENS:\\nPID      Process Name                 TOKEN'
+                '                    TIMESTAMP\\n282      WGEXDaemon                   1234567890               0 days 00:00:12\\n" ;; esac; }\n')
+        self.assertIn("\nreferences=1\n", self.run_action("pf", stub=held).stdout, "one reference row is counted")
 
     def test_pf_reads_that_fail_are_unknown_not_zero(self):
         # REV-M03-T15 item 3: a failing pfctl is never a confirmed empty anchor or no reference.
@@ -583,6 +599,27 @@ class GuestActionTests(unittest.TestCase):
                 self.assertEqual(failed(edit(observation(), ["uninstall", "variants", "purge", "after", "stateRoot", key], fields[key])),
                                  ["purge:stateRootMarkerOnly"])
 
+    def test_only_a_purged_journal_whose_version_is_the_number_two_passes_through_the_real_replay(self):
+        # Issue 803: the replay rewrote "2" and true as 2 before the reduction saw them. Here the replay is not stubbed.
+        document = dict(generation=7, journalSequence=3, pendingSecretDeletions=[], entries=[], resources=[], lastGoodAddresses={},
+                        settings=dict(lockdown=False, allowLAN=True, captiveWindowSeconds=300, notifications=True),
+                        pfPolicy=dict(disconnected={}), uninstall=dict(completed=True, purgeState=True, finished=["admission"]))
+        live = LIVE.Session("fixture", {}, runner=replay.RecordedRunner())
+        for version, passes in ((2, True), ("2", False), (True, False), (None, False), (0, False), (4, False), ("absent", False)):
+            with self.subTest(schemaVersion=version), tempfile.TemporaryDirectory() as directory:
+                checkpoint = document if version == "absent" else dict(document, schemaVersion=version)
+                Path(directory, "journal.json").write_text(json.dumps(checkpoint))
+                Path(directory, "journal.log").write_bytes(b"")
+                result = self.run_action("state-root", stub=f'root={shlex.quote(directory)}\nsudo() {{ shift; "$@"; }}\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with patch.object(live, "uninstall_action", lambda *a, **k: result.stdout.encode()):
+                    fields = live.uninstall_fields("state-root")
+                self.assertEqual(fields["files"], ["journal.json", "journal.log"])
+                if not passes:
+                    self.assertEqual(fields["journal"], "unreadable")
+                value = edit(observation(), ["uninstall", "variants", "purge", "after", "stateRoot"], fields)
+                self.assertEqual(failed(value), [] if passes else ["purge:stateRootMarkerOnly"])
+
     def test_services_read_launchd_the_daemon_and_both_btm_items(self):
         btm = ("                 UUID: A\\n                 Name: WGEX\\n                 Type: app (0x2)\\n"
                "          Disposition: [enabled, allowed, not notified] (0x3)\\n           Identifier: 2.com.magrathean.WGEXApp.dev\\n"
@@ -633,11 +670,22 @@ class Guest:
         self.login_item, self.offer, self.final = False, False, False
         self.cli = None
         self.cli_polls = 0
+        self.approval_pending = False
         self.quit_works, self.unregister_hangs, self.offer_shown = True, False, True
         self.tunnel_after_install = True
         self.restarted = False
         self.purge = False
         self.calls = []
+
+    def approve(self, deadline):
+        self.calls.append(("approve",))
+        self.approval_pending = True
+        return True
+
+    def finish_approval(self):
+        """The console step's result, only for an approval that was asked for, and only once."""
+        pending, self.approval_pending = self.approval_pending, False
+        return dict(result="typed", startedAt="2026-11-12T01:11:37Z") if pending else None
 
     def services(self):
         enabled = "[enabled, allowed, not notified]"
@@ -648,7 +696,7 @@ class Guest:
     def action(self, action, *args, **kw):
         self.calls.append((action,) + args)
         if action == "cli-start":
-            self.cli, self.purge = "running", args[0] == "purge"
+            self.cli, self.purge, self.cli_polls = "running", args[0] == "purge", 0
             return b"startedAt=1794445891.512\n"
         if action == "cli-result":
             self.cli_polls += 1
@@ -765,8 +813,7 @@ def driven(guest, **overrides):
                    generate=generate, observe=observe, quit_app=lambda: guest.calls.append(("quit",)) or setattr(guest, "app", False),
                    read_dump=guest.dump, click_id=guest.click, lab=guest.lab, open_settings=lambda: "1",
                    select_settings_tab=lambda *a: guest.calls.append(("tab",) + a[1:]), close_settings=lambda *a: None,
-                   console_approval=lambda deadline: guest.calls.append(("approve",)) or True,
-                   console_finish=lambda: dict(result="typed", startedAt="2026-11-12T01:11:37Z"), guest_action=guest_action,
+                   console_approval=guest.approve, console_finish=guest.finish_approval, guest_action=guest_action,
                    status=lambda *a, **kw: dict(phase="active", protection="protected") if guest.connected else dict(phase="failed", protection="blocked"),
                    pause=lambda seconds: setattr(live.runner, "clock", live.runner.clock + seconds))
     patches.update(overrides)
@@ -791,6 +838,9 @@ class DriverTests(unittest.TestCase):
                                  LIVE.REGISTER_SERVICE, LIVE.SECURE_INSTALL_ACTION, "connect",
                                  "state-root", "quit", "purge", "refuse", "state-root", LIVE.UNINSTALL_CONFIRM, LIVE.UNINSTALL_QUIT,
                                  LIVE.REGISTER_SERVICE, LIVE.SECURE_INSTALL_ACTION, "connect"])
+        kinds = [call[0] for call in guest.calls]
+        for start in (i for i, kind in enumerate(kinds) if kind == "cli-start"):
+            self.assertEqual(kinds[start:kinds.index("cleanup", start)].count("approve"), 1, "each uninstall asks for its own approval")
         self.assertEqual([(r["state"], r["role"]) for r in records],
                          [("protected", "beforeUninstall:keep"), ("unprotected", "afterUninstall:keep"), ("protected", "afterFreshInstall:keep"),
                           ("protected", "beforeUninstall:purge"), ("unprotected", "afterUninstall:purge"), ("protected", "afterFreshInstall:purge")])

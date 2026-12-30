@@ -14,6 +14,28 @@ def status(phase="active", protection="protected", profile=PROFILE, cutover=None
     return dict(phase=phase, protection=protection, activeProfileID=profile, cutover=cutover if cutover is not None else dict(state="none"))
 
 
+class LateRestoreRunner(run8.Run8Runner):
+    """The intended profile stays blocked for the whole restoration wait and is active and protected on the first read after the
+    deadline (the driver reads the daemon's log tail once, when the wait has expired)."""
+
+    def __init__(self):
+        super().__init__()
+        self.boot_restores_protected = False
+        self.boot_statuses = []
+
+    def status(self):
+        value = super().status()
+        if self.boot_status_count is not None:
+            self.boot_statuses.append((value["phase"], value["protection"]))
+        return value
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        if self.boot_status_count is not None and any("diagnostics-tail" in part for part in argv):
+            self.boot_statuses.append("deadline")
+            self.blocked = False
+        return super().run(argv, data, timeout, env)
+
+
 class IntentSnapshotTests(unittest.TestCase):
     def test_the_snapshot_keeps_phase_protection_profile_and_cutover_state(self):
         snap = V.intent_snapshot(status(cutover=dict(state="rolledBack", reason="aborted")))
@@ -70,6 +92,17 @@ class IntentRestoredCheckTests(unittest.TestCase):
         self.assertFalse(lost["met"], "no intended profile before the reboot is never a pass")
         self.assertIn("no intended profile", lost["gap"])
 
+    def test_an_expired_wait_is_never_met_whatever_the_final_status_says(self):
+        before = V.intent_snapshot(status())
+        late = V.intent_restored_check(before, V.intent_snapshot(status()), missed_deadline_seconds=120)
+        self.assertFalse(late["met"])
+        self.assertTrue(late["gap"].startswith("intentRestoredLate:"), late["gap"])
+        self.assertIn("120 s", late["gap"])
+        self.assertEqual(late["statusAfterBoot"], dict(phase="active", protection="protected", activeProfileID=PROFILE), "kept for diagnosis")
+        never = V.intent_restored_check(before, V.intent_snapshot(status(phase="failed", protection="blocked")), missed_deadline_seconds=120)
+        self.assertFalse(never["met"])
+        self.assertTrue(never["gap"].startswith("intentNotRestored:"), never["gap"])
+
 
 class DriverTests(unittest.TestCase):
     def test_the_row_records_the_cutover_state_before_the_reboot_and_the_restored_intent(self):
@@ -80,6 +113,7 @@ class DriverTests(unittest.TestCase):
         restored = run8.check(result, "intentRestoredAfterBoot")
         self.assertTrue(restored["met"])
         self.assertEqual(restored["statusAfterBoot"], dict(phase="active", protection="protected", activeProfileID=PROFILE))
+        self.assertIsNone(restored["missedDeadlineSeconds"])
 
     def test_a_confirmed_trial_is_accepted(self):
         runner = run8.Run8Runner()
@@ -103,6 +137,21 @@ class DriverTests(unittest.TestCase):
         restored = run8.check(result, "intentRestoredAfterBoot")
         self.assertFalse(restored["met"])
         self.assertIn(restored["gap"], result["gaps"])
+        self.assertEqual(restored["missedDeadlineSeconds"], 5)
+
+    def test_an_intent_that_comes_back_after_the_deadline_fails_the_row(self):
+        runner = LateRestoreRunner()
+        with unittest.mock.patch.object(LIVE, "INTENT_RESTORE_WAIT_SECONDS", 5):
+            _, result = run8.run_row("REBOOT-INTENT", runner, accepted=False)
+        expired = runner.boot_statuses.index("deadline")
+        self.assertEqual(set(runner.boot_statuses[:expired]), {("failed", "blocked")}, "blocked throughout the wait")
+        self.assertEqual(runner.boot_statuses[expired + 1], ("active", "protected"), "restored on the first read after it")
+        restored = run8.check(result, "intentRestoredAfterBoot")
+        self.assertFalse(restored["met"])
+        self.assertEqual(restored["statusAfterBoot"], dict(phase="active", protection="protected", activeProfileID=PROFILE))
+        self.assertEqual(result["gaps"], [restored["gap"]], "the late recovery is the only reason the row fails")
+        self.assertEqual([item["name"] for item in result["checks"] if not item["met"]], ["intentRestoredAfterBoot"])
+        self.assertEqual(len(result["deadlineDiagnostics"]), 1)
 
     def test_the_other_reboot_rows_carry_neither_check(self):
         for row in ("REBOOT-LOCKDOWN", "BOOT-SECRETS"):

@@ -148,8 +148,7 @@ package extension TunnelController {
             exclusionState = ExclusionResolutionState(
                 profileID: profile.id, literal: profile.exclusions.effectiveRanges(), ports: profile.exclusions.ports,
             )
-            let bundle = try await obtainSecrets(payload, registration: registration)
-            let parsed = try Self.pack(bundle, profile: profile)
+            let parsed = try await obtainSecrets(payload, registration: registration)
             try check(generation)
             try updateResource(GenerationResources(generation: generation), generation: generation)
             try entry(.validateSecrets, .didApply, generation: generation)
@@ -270,7 +269,7 @@ package extension TunnelController {
         rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.backoffSeconds = 5
         try check(generation)
         // Excluded host names resolve on the physical resolvers before tunnel DNS applies; a failure only warns (DEC-087).
-        try await resolveExclusions(profile, generation: generation)
+        try await resolveExclusions(profile, candidates: rotation.candidates, generation: generation)
         try entry(.resolve, .didApply, generation: generation)
 
         try await checkpoint(.allowEndpoints, generation: generation)
@@ -358,13 +357,13 @@ package extension TunnelController {
     }
 
     /// A supplied bundle is used for this start and published only while its registration is still current (`publishBundle`).
-    private func obtainSecrets(_ payload: PendingDaemonSecrets?, registration: DaemonProfile) async throws -> SecretBundle {
+    private func obtainSecrets(_ payload: PendingDaemonSecrets?, registration: DaemonProfile) async throws -> ParsedSecrets {
         let profile = registration.profile
         if let payload {
             let bundle = try SecretsWireLayout.decode(payload.copy())
-            _ = try Self.pack(bundle, profile: profile) // Check key identity and reference completeness before publication.
+            let parsed = try Self.pack(bundle, profile: profile) // Check key identity and reference completeness before publication.
             _ = try await publishBundle(payload, for: registration)
-            return bundle
+            return parsed
         }
         return try await storedBundle(for: profile)
     }

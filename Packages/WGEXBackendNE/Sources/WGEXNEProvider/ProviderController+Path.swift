@@ -7,6 +7,8 @@ import WGEXEngineInterface
 
 /// One lookup of the endpoints on one path, bound to the tunnel run that asked for it.
 internal struct PathLookup: Sendable {
+    /// Its number among all lookups; only the latest one may act, because a tunnel can return to a path it has left.
+    internal let request: UInt64
     internal let path: ProviderPath
     internal let generation: Generation
     internal let profile: TunnelProfile
@@ -16,7 +18,8 @@ internal struct PathLookup: Sendable {
 /// that leaves a peer without an address, is repeated until every endpoint is known.
 public extension ProviderController {
     /// The lifecycle lock is held only to read and to apply; the resolve between them runs unlocked so stop, sleep and
-    /// wake never queue behind it. A result is applied only if the generation and the path are unchanged (ENGINE-08).
+    /// wake never queue behind it. A result is applied only if the generation and the path are unchanged and no
+    /// newer lookup was asked for (ENGINE-08).
     func pathChanged(_ next: ProviderPath) async throws {
         guard isActive, let lookup = await beginPathChange(next) else { return }
         try await resolvePath(lookup)
@@ -32,8 +35,8 @@ public extension ProviderController {
 internal extension ProviderController {
     /// The path stream's entry. It returns as soon as the lookup has been started, so a newer path is read at once and
     /// replaces a lookup that still waits for the network that was just left.
-    func takePath(_ next: ProviderPath) async {
-        guard let lookup = await beginPathChange(next) else { return }
+    func takePath(_ next: ProviderPath, generation current: Generation) async {
+        guard let lookup = await beginPathChange(next, of: current) else { return }
         startLookup(lookup)
     }
 
@@ -50,7 +53,7 @@ internal extension ProviderController {
         guard path.satisfied, unresolvedPath == path, let profile else { return }
         retryTask?.cancel(); retryTask = nil
         unresolvedPath = nil
-        startLookup(PathLookup(path: path, generation: generation, profile: profile))
+        startLookup(newLookup(on: path, profile: profile))
     }
 
     /// Forgets the lookup under way and everything still owed. Callers hold the lifecycle lock.
@@ -87,11 +90,12 @@ private extension ProviderController {
         }
     }
 
-    /// Records the path and says which lookup it needs; nil when nothing has changed or there is no network.
-    func beginPathChange(_ next: ProviderPath) async -> PathLookup? {
+    /// Records the path and says which lookup it needs; nil when nothing has changed or there is no network. `current` is
+    /// the run whose monitor saw the path: one that waited through a reload is older than what the new monitor says.
+    func beginPathChange(_ next: ProviderPath, of current: Generation? = nil) async -> PathLookup? {
         await acquire()
         defer { release() }
-        guard isActive, let engine, let profile else { return nil }
+        guard isActive, current == nil || current == generation, let engine, let profile else { return nil }
         let previous = path
         path = next
         guard next.satisfied else {
@@ -109,7 +113,13 @@ private extension ProviderController {
         retryTask?.cancel(); retryTask = nil
         unresolvedPath = nil
         log("Path changed: interface \(next.interfaceIndex.map(String.init) ?? "default")")
-        return PathLookup(path: next, generation: generation, profile: profile)
+        return newLookup(on: next, profile: profile)
+    }
+
+    /// The lookup that replaces every earlier one. Callers hold the lifecycle lock.
+    func newLookup(on path: ProviderPath, profile: TunnelProfile) -> PathLookup {
+        latestLookup &+= 1
+        return PathLookup(request: latestLookup, path: path, generation: generation, profile: profile)
     }
 
     /// Without a network the interface the sockets were bound to may be gone. Binding them to none replaces a rebind that
@@ -139,9 +149,9 @@ private extension ProviderController {
         await apply(found, of: lookup)
     }
 
-    /// Whether the lookup still belongs to this run of the tunnel and to the network it is on.
+    /// Whether the lookup is the latest one and still belongs to this run of the tunnel and to the network it is on.
     func isCurrent(_ lookup: PathLookup) -> Bool {
-        isActive && lookup.generation == generation && lookup.path == path
+        isActive && lookup.request == latestLookup && lookup.generation == generation && lookup.path == path
     }
 
     /// Moves the endpoints and the sockets, then asks for the handshake that ends the reassert: with a session that is

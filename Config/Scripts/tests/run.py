@@ -621,6 +621,24 @@ def resolved_name(name):
     return str(real.relative_to(root)) if root in real.parents else None
 
 
+def symlink_steps(name):
+    """What a checkout needs besides ROOT/name itself to reach the file it resolves to: the repository-relative name of every
+    further symlink on the way, a linked directory included, then the name of that file. A symlink outside ROOT is listed by
+    its absolute path. ROOT/name must be an existing file that resolves inside ROOT."""
+    root = ROOT.resolve()
+    current, parts, steps = root, list(Path(name).parts), []
+    while parts:
+        part = parts.pop(0)
+        current = current.parent if part == ".." else current / part
+        if current.is_symlink():
+            steps.append(current)
+            parts = [*Path(os.readlink(current)).parts, *parts]  # an absolute target starts with "/", which replaces current
+            current = current.parent
+    steps.append(current)
+    names = [str(step.relative_to(root)) if root in step.parents else str(step) for step in steps]
+    return [step for step in dict.fromkeys(names) if step != name]
+
+
 def source_lines(script):
     """(line, files, reason) for every source / . command in the file ROOT/script, read from the ROOT copy.
 
@@ -711,37 +729,37 @@ def missing_sources(tree, scripts):
 # and any entry here that no longer matches a line. Key: (repository-relative script, stripped logical line).
 SOURCE_ALLOWLIST = {
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_REMEMBER"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $remember_body into it)",
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_ASSERT_CONFIRMED"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $assert_confirmed_body into it)",
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_ASSERT_REVERTED"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $assert_reverted_body into it)",
     ("Tools/lab/tart/capture/start-capture.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the capture scripts only after guest/provision.sh:55 copies it from guest/guard.sh",
+        "guest-staged: guard.sh sits next to the capture scripts only in the guest: guest/provision.sh copies both into $base/capture, and the M08 stage (m08/m08-rows.py GUEST_HELPERS) stages both",
     ("Tools/lab/tart/capture/stop-capture.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the capture scripts only after guest/provision.sh:55 copies it from guest/guard.sh",
+        "guest-staged: guard.sh sits next to the capture scripts only in the guest: guest/provision.sh copies both into $base/capture, and the M08 stage (m08/m08-rows.py GUEST_HELPERS) stages both",
     ("Tools/lab/m08/guest/m08-actions.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the M08 guest scripts only after m08/m08-rows.py:61 GUEST_HELPERS stages it from tart/guest/guard.sh",
+        "guest-staged: guard.sh sits next to the M08 guest scripts only after m08/m08-rows.py stage() copies its GUEST_HELPERS, tart/guest/guard.sh among them",
     ("Tools/lab/repro/routed-endpoint-guest.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: routed-endpoint.py stage() runs the M08 stage (tart/guest/guard.sh into the stage) and copies this script beside it",
     ("Tools/lab/m08/guest/px-row.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: px-row.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-row.sh (m08/m08-rows.py:62, px-row.py:365)",
+        "guest-staged: px-row.py stage() calls the M08 stage, which copies tart/guest/guard.sh (m08/m08-rows.py GUEST_HELPERS), and then copies px-row.sh beside it",
     ("Tools/lab/m08/guest/px-spike.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-spike.sh (m08/m08-rows.py:61)",
+        "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh (m08/m08-rows.py GUEST_HELPERS), and then copies px-spike.sh beside it",
     ("Tools/lab/corpus/guest-corpus.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to guest-corpus.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1219 copies this script beside it",
+        "guest-staged: guard.sh sits next to guest-corpus.sh only after verdict-live.py prepare() stages it from tart/guest/guard.sh and rt17_row() copies this script beside it",
     ("Tools/lab/lifecycle/guest-lifecycle.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: guard.sh sits next to guest-lifecycle.sh only in the guest stage: the M07 stage copies tart/guest/guard.sh (m07/m07-rows.py GUEST_HELPERS) and lifecycle/lifecycle.py stage() copies this script beside it; verdict-live.py does the same for the update row",
     ("Tools/lab/m07/guest/export-restore.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: m07/m07-rows.py GUEST_HELPERS stages tart/guest/guard.sh and this script into the same guest directory",
     ("Tools/lab/update/guest-update.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to guest-update.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1145 copies this script beside it",
+        "guest-staged: guard.sh sits next to guest-update.sh only after verdict-live.py prepare() stages it from tart/guest/guard.sh and update_row() copies this script beside it",
     ("Tools/lab/tart/tests/run.sh",
      "run_refuse 'guest guard refuses absent hypervisor' 'macOS 26 or 27 VM required' bash -c 'source \"$1\"; guest_guard' _ "
      "\"$base/guest/guard.sh\""):
         "wrapped: the child shell's $1 is \"$base/guest/guard.sh\", the tracked guest/guard.sh, passed as an argument on this line",
     ("Tools/lint/tests/fail-closed/run.sh", 'source "$1/Tools/lint/lib.sh"'):
-        "heredoc child lib-case.sh: its $1 is the suite's $root, the real checkout root (fail-closed/run.sh:9, :107), so it sources the tracked Tools/lint/lib.sh",
+        "heredoc child lib-case.sh: its $1 is the suite's $root, the real checkout root (lib_case() in fail-closed/run.sh passes it first), so it sources the tracked Tools/lint/lib.sh",
     ("Tools/lint/check-entitlements.sh", 'if source != "-":'):
         "not shell: a line of the Python program that python3 -c runs (expected_entitlements); `source` is a Python variable",
 }
@@ -761,24 +779,28 @@ def source_completeness(tracked, allowlist):
     The walk is every tracked shell script (a shell suffix or a shell shebang) plus, transitively, every tracked file those
     scripts source, whatever its suffix. problems (strings) lists: a source / . line that resolves to no file, or to a file
     that is not in tracked (untracked or git-ignored: present on this disk, absent from a clean checkout), or to a tracked
-    symlink whose target (resolved, symlinks followed) is not tracked or lies outside ROOT, and is not in
-    allowlist; an allowlist entry that matches no line; an allowlist reason under six words. walk is the set of names
-    walked and resolved the number of lines that resolved to tracked files.
+    symlink that needs an untracked file or symlink to resolve (symlink_steps: each link of a chain and the target) or
+    whose target lies outside ROOT, and is not in allowlist; an allowlist entry that matches no line; an allowlist reason
+    under six words. walk is the set of names walked and resolved the number of lines that resolved to tracked files. Each
+    walked file is parsed once per call; nothing is kept between calls.
     """
     walk = {name for name in tracked
             if (ROOT / name).is_file() and not (ROOT / name).is_symlink() and is_shell_script(ROOT / name)}
-    queue = sorted(walk)
+    queue, entries = sorted(walk), {}
     while queue:
-        for name in sourced_files(queue.pop()):
-            if name in tracked and name not in walk:
-                walk.add(name)
-                queue.append(name)
+        script = queue.pop()
+        entries[script] = source_lines(script)
+        for _, files, _ in entries[script]:
+            for name in files:
+                if name in tracked and name not in walk:
+                    walk.add(name)
+                    queue.append(name)
     problems, used, resolved = [], set(), 0
     for name in sorted(walk):
-        for line, files, reason in source_lines(name):
+        for line, files, reason in entries[name]:
             untracked = [file for file in files if file not in tracked]
-            links = [f"{file}, a symlink to {resolved_name(file)}" for file in files
-                     if file in tracked and resolved_name(file) not in tracked]
+            links = [f"{file}, a symlink to {step}" for file in files if file in tracked
+                     for step in symlink_steps(file) if step not in tracked]
             if files and not untracked and not links:
                 resolved += 1
             elif (name, line) in allowlist:
@@ -918,6 +940,12 @@ def redirects_stdout(segment):
     return any(match.group(1) != "/dev/null" for match in STDOUT_REDIRECT.finditer(segment))
 
 
+def discards_stdout(segment):
+    """True when the last redirection of stdout in the segment is to /dev/null."""
+    targets = STDOUT_REDIRECT.findall(OTHER_FD_REDIRECT.sub(" ", segment))
+    return targets[-1:] == ["/dev/null"]
+
+
 def path_operand_test(segment):
     """A function that says whether the word of segment starting at an index is a path and not a command: the operand of a
     named path consumer (PATH_CONSUMER) in the innermost command ($(...), (...) or backticks around the word start a command of
@@ -1041,7 +1069,7 @@ def xcodebuild_calls_without_filter(text):
                     continue
                 if XCODEBUILD_READ_ONLY.search(rest):
                     continue
-                if "-create-xcframework" in rest and ">/dev/null" in rest:
+                if "-create-xcframework" in rest and discards_stdout(segment):
                     continue
                 problems.append((number, line.strip()))
                 break
@@ -1235,6 +1263,36 @@ class ToolingTests(unittest.TestCase):
         self.assertNotEqual(helper.build_root(root, base_env), helper.build_root(twin, base_env))
         self.assertEqual(helper.build_root(root, base_env), helper.build_root(alias, base_env))
 
+    def test_wireguard_go_notice_carries_the_copyright_of_the_apple_sources(self):
+        """The licence file of WireGuard Go names no copyright holder; the notices add what the linked sources say."""
+        notices = self.module("Tools/lint/notices.py")
+        module = "golang.zx2c4.com/wireguard"
+        found = notices.apple_copyrights(module)
+        self.assertEqual(len(found), 1, found)
+        section = (ROOT / "THIRD_PARTY_NOTICES.md").read_text().partition("\n## Go modules (distributed)\n")[2]
+        block = section.partition(f"\n#### {module}\n")[2].partition("\n#### ")[0]
+        self.assertIn(f"`{found.pop()}`\n\n```text\nPermission is hereby granted", block)
+        notices.check_go_copyrights()
+        with patch.object(notices, "GO_COPYRIGHTS", {module: "Copyright (C) 2017-2024 WireGuard LLC. All Rights Reserved."}):
+            with self.assertRaisesRegex(notices.LedgerError, "differ from GO_COPYRIGHTS.*2017-2025"):
+                notices.check_go_copyrights()
+        # A notice in any other form counts as well, so a new holder in a source file cannot pass unseen.
+        source = "/* SPDX-License-Identifier: MIT\n *\n * Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.\n */\nfunc (c) x() { f(c) }\n"
+        self.assertEqual(notices.SOURCE_COPYRIGHT.findall(source), ["Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved."])
+        for line in ("Portions Copyright 2026 Example", "SPDX-FileCopyrightText: 2026 Example", "(c) 2026 Example", "(c) Example",
+                     "Copyright (c) Example", "\u00a9 Example", "Written by Example, (C) 2026"):
+            for comment in (f"// {line}\n", f"/* {line} */\n", f"/*\n{line}\n*/\n"):
+                with self.subTest(comment=comment):
+                    self.assertEqual(notices.SOURCE_COPYRIGHT.findall(comment + "package device\n"), [line])
+        # When go itself fails, for example because it is too old for go.mod, the error says what go said.
+        failed = subprocess.CompletedProcess([], 1, "", "go: go.mod requires go >= 9.9\n")
+        with patch.object(notices.subprocess, "run", return_value=failed), patch.object(notices, "local_goroot", return_value=""):
+            with self.assertRaisesRegex(notices.LedgerError, "exited 1 for darwin: go: go.mod requires go >= 9.9"):
+                notices.apple_copyrights(module)
+        self.assertEqual(notices.go_copyright("example.invalid/new", "Copyright 2009 The Go Authors.\n"), [])
+        with self.assertRaisesRegex(notices.LedgerError, "example.invalid/new has no copyright notice"):
+            notices.go_copyright("example.invalid/new", "Permission is hereby granted, free of charge\n")
+
     def test_vendor_ledger_statuses_agree_with_the_adaptations_table(self):
         """The notices in the apps say which upstream files WGEX adapted; the ledger check keeps that true both ways."""
         notices = self.module("Tools/lint/notices.py")
@@ -1251,6 +1309,29 @@ class ToolingTests(unittest.TestCase):
                 problems = notices.check_ledger(notices.parse_ledger())
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(expected, problems[0])
+
+    def test_ledger_and_notices_name_both_routes_to_the_test_modules(self):
+        """The ordinary engine tests and the tagged test support each reach every test-only module; the shipped bridge reaches none."""
+        notices = self.module("Tools/lint/notices.py")
+        module_dir = ROOT / "Engine/go"
+        env = notices.go_env(module_dir) | {"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1"}
+        modules = set(notices.TEST_MODULES)
+        for arguments, expected in ((["-test", "./engine"], modules), (["-tags", "wgextest", "./bridge"], modules), (["./bridge"], set())):
+            with self.subTest(arguments=arguments):
+                listed = subprocess.run(["go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", *arguments], cwd=module_dir, env=env,
+                                        capture_output=True, text=True, timeout=120)
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                found = set(listed.stdout.split())
+                self.assertIn("golang.zx2c4.com/wireguard", found)
+                self.assertEqual(found & modules, expected)
+        reach = dict(re.findall(r"^\| `([^`]+)` \| `v[^`]+` \| [^|]+ \| ([^|]+) \|$", notices.LEDGER.read_text(), re.M))
+        self.assertLessEqual(modules, set(reach))
+        for module in modules:
+            with self.subTest(module=module):
+                self.assertEqual(reach[module], "engine tests, and test support built with `-tags wgextest`")
+        preface = notices.engine_test_section().partition("\n### ")[0]
+        self.assertIn("the ordinary tests of `Engine/go/engine`, which need no build tag, and the test support built with `-tags wgextest`", preface)
+        self.assertIn(preface, (ROOT / "THIRD_PARTY_NOTICES.md").read_text())
 
     def test_vendor_ledger_refuses_wrong_pins_and_copied_files(self):
         """Upstream files are only linked, so the offline check holds each link to the pins and Vendor/ to licences and notices."""
@@ -1306,6 +1387,22 @@ class ToolingTests(unittest.TestCase):
             self.assertIn(f"](https://github.com/ventz/wombat-vpn/blob/{commit}/App/Model/QRImport.swift)", section)
             for origin in notices.parse_origins():
                 self.assertIn(f"### {origin}\n", section)
+
+    def test_test_peer_notice_names_the_modules_the_engine_ships(self):
+        """The test peer is not distributed, but the engine ships some of its modules: its preface names exactly those."""
+        text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text()
+
+        def section(title):
+            preface, _, table = text.partition(f"\n## {title}\n")[2].partition("\n## ")[0].partition("\n| Module")
+            return preface, re.findall(r"^\| `([^`]+)` \| `v", table, re.M)
+
+        engine = section("Go modules (distributed)")[1]
+        preface, peer = section("Go modules (not distributed)")
+        # go-licenses names the common path of the packages used, so one table may say x/sys and the other x/sys/unix.
+        shared = {name for name in peer if any(f"{name}/".startswith(f"{other}/") or f"{other}/".startswith(f"{name}/") for other in engine)}
+        self.assertTrue(shared)
+        self.assertLess(shared, set(peer))
+        self.assertEqual(set(re.findall(r"`([\w-]+\.[\w.-]+/[^`\s]+)`", preface)), shared)
 
     def test_every_app_with_an_engine_extension_bundles_the_notices(self):
         """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""
@@ -2220,19 +2317,20 @@ class ToolingTests(unittest.TestCase):
             self.assertNotIn("WGEX_DOCS", plain.stdout + plain.stderr)
         self.assertNotIn("WGEX_DOCS", (ROOT / "Tools/lint/lint.sh").read_text())
 
-    PYTHON3_PROBE = re.compile(r"(?:command\s+-v|type(?:\s+-\w+)?|which(?:\s+-\w+)?)\s+python3\b")
-    PYTHON3_CALL = re.compile(r"(?:^|[\s|&;(`\"'/])python3(?=\s|$)(?P<rest>.{0,3})")
+    PYTHON3_PROBE = re.compile(r"(?:command\s+-v|type(?:\s+-\w+)?|which(?:\s+-\w+)?)\s+python3$")
+    PYTHON3_CALL = re.compile(r"(?:^|[\s|&;(`\"'/])python3(?=\s|$)(?=(?P<rest>.{0,3}))")
 
     @classmethod
     def python3_calls(cls, line):
         """(calls, calls without -I) on one script line: bare, absolute-path (/usr/bin/python3) and `command python3` calls
-        count; only `command -v`, `type` and `which` presence probes and comments do not (M1-10x fix 1, VERIFY-B L3)."""
+        count; only `command -v`, `type` and `which` presence probes and comments do not (M1-10x fix 1, VERIFY-B L3). A probe
+        excuses only its own operand, not a later call on the same line."""
         text = re.sub(r"^\s*brew_tool \S+ \S+ ", "", line)  # doctor: key and command names, then the call
         if text.lstrip().startswith("#"):
             return 0, 0
         calls = bad = 0
         for found in cls.PYTHON3_CALL.finditer(text):
-            if cls.PYTHON3_PROBE.search(text[:found.end()]):
+            if cls.PYTHON3_PROBE.search(text[:found.start("rest")]):
                 continue
             calls += 1
             bad += not found.group("rest").startswith(" -I")
@@ -2249,6 +2347,12 @@ class ToolingTests(unittest.TestCase):
             self.assertEqual(self.python3_calls(line), (1, 0), line)
         for line in ('command -v python3 >/dev/null', 'type python3', 'type -P python3', 'which python3', '# python3 -c 1', ''):
             self.assertEqual(self.python3_calls(line), (0, 0), line)
+        # a probe does not hide a later call on its line, however short the separator
+        for line in ('command -v python3 >/dev/null && python3 example.py', 'which python3 && /usr/bin/python3 example.py',
+                     'type python3 ; python3 example.py', 'type python3 |python3 example.py'):
+            self.assertEqual(self.python3_calls(line), (1, 1), line)
+        for line in ('type python3 && python3 -I example.py', 'which python3 && /usr/bin/python3 -I example.py'):
+            self.assertEqual(self.python3_calls(line), (1, 0), line)
 
     def test_every_python3_call_in_the_gate_scripts_isolates_the_interpreter(self):
         """M1-10x item 4 (M1-10w VERIFY-B L2): no PYTHONPATH, PYTHONHOME or user site can inject code into a gate script's
@@ -2325,6 +2429,30 @@ private let package = Package(
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("WGEXProfileStore/WGEXProfileStore: File.swift imports WGEXPolicy, which the target does not list", result.stderr)
         self.assertNotIn("WGEXProfileStoreTests", result.stderr)
+
+    def test_package_deps_reads_imports_with_an_access_level_like_plain_ones(self):
+        """An access level, alone or after attributes, changes neither verdict: a declared dependency passes, and an
+        undeclared own module and SwiftUI fail."""
+        levels = ("public", "package", "internal", "fileprivate", "private")
+        prefixes = [f"{level} " for level in levels] + ["@preconcurrency internal ", "@_spi(Store) @preconcurrency public "]
+        packages = self.package_deps_fixture("")
+        source = packages / "WGEXProfileStore/Sources/WGEXProfileStore/File.swift"
+
+        def check(line):
+            source.write_text(line + "\n")
+            return self.run_package_deps(packages)
+
+        undeclared, swiftui = check("import WGEXPolicy"), check("import SwiftUI")
+        self.assertIn("File.swift imports WGEXPolicy, which the target does not list", undeclared.stderr)
+        self.assertIn("imports SwiftUI (File.swift); only WGEXUI and WGEXUITesting may", swiftui.stderr)
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                accepted = check(f"{prefix}import WGEXCore")
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                for line, plain in ((f"{prefix}import WGEXPolicy", undeclared), (f"{prefix}import struct WGEXPolicy.Rule", undeclared),
+                                    (f"{prefix}import SwiftUI", swiftui)):
+                    result = check(line)
+                    self.assertEqual((result.returncode, result.stderr), (1, plain.stderr), line)
 
     def test_public_prose_check_fails_closed_under_posix_mode(self):
         """M1-10x item 5 (M1-10w FIX1-VERIFY NEW-2): called directly with POSIXLY_CORRECT=1 (bash 3.2 then has no process
@@ -2528,8 +2656,51 @@ private let package = Package(
             self.assertNotIn(value, polluted.stdout + polluted.stderr)
         self.assertNotIn("\x1b[", polluted.stdout + polluted.stderr)
 
+    def test_digest_proof_checks_the_forced_rebuild_and_the_warm_reuse(self):
+        spec = importlib.util.spec_from_file_location("prove_digest", ROOT / "Config/Scripts/tests/prove-digest.py")
+        proof = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proof)
+        assembled = b"==> assemble WGEXEngine.xcframework\n"
+        reused = b"==> engine: source digest and toolchain match; using existing five-slice XCFramework\n"
+        cases = (
+            ("expected", assembled, reused, True, None),
+            ("no outputs", assembled, reused, False, "left no production archive"),
+            ("force ignored", reused, reused, True, "--force did not rebuild"),
+            ("warm rebuild", assembled, assembled, True, "did not reuse"),
+            ("silent warm build", assembled, b"", True, "did not reuse"),
+        )
+        for name, forced, warm, outputs, failure in cases:
+            with self.subTest(name):
+                root = self.work / "digest" / name
+                (root / "Engine/go/bridge").mkdir(parents=True)
+                (root / "Engine/go/bridge/main.go").write_text("package main\n")
+                binary = root / "Packages/WGEXEngine/Binary"
+                if outputs:
+                    (binary / "WGEXEngine.xcframework").mkdir(parents=True)
+                    (binary / "WGEXEngine.xcframework/Info.plist").write_text("fixture")
+                    (binary / "provenance.json").write_text("{}")
+
+                def run(command, *, cwd, stdout, stderr):
+                    label = Path(stdout.name).stem
+                    stdout.write({"digest-refusal": b"run 'just engine' before building", "digest-force": forced,
+                                  "digest-warm-skip": warm}.get(label, b""))
+                    return subprocess.CompletedProcess(command, 1 if label == "digest-refusal" else 0)
+
+                with patch.object(proof, "ROOT", root), patch.object(proof.subprocess, "run", run), \
+                        patch.object(proof.subprocess, "check_output", return_value=str(root / "build")), patch("builtins.print"):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, failure):
+                            proof.main()
+                    else:
+                        proof.main()
+
     def test_fuzz_findings_stay_in_test_temp(self):
-        root = self.work / "fuzz-tree"
+        for parent in ("scratch", "scratch space"):
+            with self.subTest(parent=parent):
+                self.check_fuzz_findings(self.work / parent)
+
+    def check_fuzz_findings(self, work):
+        root = work / "fuzz-tree"
         for name in ("Config/Scripts/lib.sh", "Tools/fuzz/run.sh"):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2539,20 +2710,23 @@ private let package = Package(
         (fixtures / "conf/input.conf").write_text("# fixture\n")
         (fixtures / "fuzz/reproducers").mkdir(parents=True)
         (fixtures / "fuzz/stats-golden.json").write_text("{}\n")
+        (fixtures / "fuzz/reproducers/original.bin").write_bytes(b"checked in")
         (fixtures / "pairing").mkdir()
         shutil.copytree(ROOT / "Tests/Fixtures/keys", fixtures / "keys")
-        tools = self.work / "bin"
+        tools = work / "bin"
         tools.mkdir()
         swift = tools / "swift"
-        swift.write_text('#!/bin/bash\nif [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
+        swift.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >>"$WGEX_FUZZ_TEST_MARKER.swift"\n'
+                         'if [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
         swift.chmod(0o755)
-        marker = self.work / "campaign-root"
+        marker = work / "campaign-root"
         binary = tools / "swift-fuzz"
         binary.write_text('''#!/bin/bash
 printf '%s' "$1" >"$WGEX_FUZZ_TEST_MARKER"
 [[ -f "$1/Tests/Fixtures/keys/server.pub" ]] || exit 91
 printf '%s' "$2" >"$WGEX_FUZZ_TEST_MARKER.seconds"
 if [[ "${WGEX_FUZZ_TEST_CRASH:-0}" == 1 ]]; then
+  printf 'earlier finding' >"$1/Tests/Fixtures/fuzz/reproducers/earlier.bin"
   printf 'fixture crash' >"$4/pending.bin"
   printf 'fixture-crash' >"$4/pending.name"
   exit 139
@@ -2560,25 +2734,47 @@ fi
 printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
 ''')
         binary.chmod(0o755)
-        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(self.work) + "/",
-                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "WGEX_FUZZ_SECONDS": "0",
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(work) + "/",
+                            "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_FUZZ_SECONDS": "0",
                             "WGEX_FUZZ_TEST_BIN": str(tools), "WGEX_FUZZ_TEST_MARKER": str(marker),
-                            "CLEAN_DEVELOPMENT_CACHE_ROOT": str(self.work / "cache")}
+                            "CLEAN_DEVELOPMENT_CACHE_ROOT": str(work / "cache")}
+        for arguments, seconds in ((["0"], "1"), (["00"], "1"), (["1.5"], "1"), ([], "0"), ([], "soon")):
+            with self.subTest(arguments=arguments, seconds=seconds):
+                refused = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), *arguments],
+                                         env=env | {"WGEX_FUZZ_SECONDS": seconds}, capture_output=True, text=True)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("usage:", refused.stderr)
+                self.assertFalse(Path(f"{marker}.swift").exists(), "swift ran before the duration was refused")
         result = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"],
                                  env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(Path(marker.read_text()), root)
         self.assertFalse((fixtures / "fuzz/reproducers/fixture.bin").exists())
         self.assertEqual(marker.with_suffix(".seconds").read_text(), "1")
+        library = root / "Config/Scripts/lib.sh"
+        shared = library.read_text()
+        calls = marker.with_suffix(".swift")
+        for flags in ([], ["--disable-sandbox"]):
+            library.write_text(f"{shared}\nWGEX_SWIFTPM_SANDBOX_FLAGS=({' '.join(flags)})\n")
+            calls.unlink()
+            subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"], env=env, capture_output=True, check=True)
+            build, lookup = calls.read_text().splitlines()
+            self.assertEqual(lookup, build + " --show-bin-path")
+            self.assertEqual("--disable-sandbox" in build.split(), bool(flags), build)
+        library.write_text(shared)
         crash = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1", "123"],
                                env=env | {"WGEX_FUZZ_TEST_CRASH": "1"}, capture_output=True, text=True)
         self.assertEqual(crash.returncode, 2, crash.stderr)
         import re
-        match = re.search(r"reproducer=(\S+) seed=123", crash.stdout)
+        match = re.search(r"^fuzz: crash reproducer=(.+) seed=123$", crash.stdout, re.M)
         self.assertIsNotNone(match, crash.stdout)
         retained = Path(match.group(1))
-        self.assertTrue(retained.is_relative_to(self.work / "builds" / checkout_folder(root) / "fuzz-findings"))
+        self.assertTrue(retained.is_relative_to(work / "builds" / checkout_folder(root) / "fuzz-findings"))
         self.assertEqual(retained.read_bytes(), b"fixture crash")
+        earlier = retained.parent / "earlier.bin"
+        self.assertIn(f"fuzz: finding={earlier} seed=123\n", crash.stdout)
+        self.assertEqual(earlier.read_bytes(), b"earlier finding")
+        self.assertEqual({path.name for path in retained.parent.iterdir()}, {retained.name, "earlier.bin"})
 
     def test_build_roots_and_cache_fallback(self):
         for library in ("Config/Scripts/lib.sh", "Engine/scripts/lib.sh"):
@@ -2630,9 +2826,24 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n")
+        # Every header and module map differs, so a check that compares with the wrong one fails.
+        for name in ("bridge/wgex.h", "bridge/module.modulemap", "testsupport/wgex_test.h", "testsupport/module.modulemap"):
+            path = root / "Engine/go" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"fixture {name}\n")
         (root / "Toolchain.lock").write_text('[go]\nversion="one"\n[xcode]\nversion="one"\n[homebrew]\npython3="one"\n')
         self.track_fixture(root)
         return root
+
+    def package_headers(self, root, slice_dir, test_support=False):
+        """Copies the headers and the module map that the builder packages with a slice; returns the HeadersPath."""
+        headers = slice_dir / "Headers"
+        headers.mkdir()
+        names = (("bridge/wgex.h", "testsupport/wgex_test.h", "testsupport/module.modulemap") if test_support
+                 else ("bridge/wgex.h", "bridge/module.modulemap"))
+        for name in names:
+            shutil.copy(root / "Engine/go" / name, headers)
+        return headers.name
 
     def digest(self, root, *args, env=None):
         environment = {key: value for key, value in os.environ.items()
@@ -2641,30 +2852,68 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                                "--root", str(root), *args], env=environment | (env or {}),
                                text=True, capture_output=True, timeout=120)
 
+    def digest_value(self, root, env=None):
+        """The printed digest of a valid tree. A failed or silent command is no digest, so it never counts as a changed one."""
+        result = self.digest(root, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.stdout.strip(), "", "source-digest.py succeeded without printing a digest")
+        return result.stdout
+
+    def test_digest_change_tests_refuse_a_failed_or_empty_result(self):
+        for code, output in ((1, ""), (1, "digest\n"), (0, ""), (0, "\n")):
+            with self.subTest(code=code, output=output), \
+                    patch.object(self, "digest", return_value=subprocess.CompletedProcess([], code, output, "")), \
+                    self.assertRaises(self.failureException):
+                self.digest_value(self.work)
+        results = [subprocess.CompletedProcess([], 0, output, "") for output in ("one\n", "two\n")]
+        with patch.object(self, "digest", side_effect=results):
+            self.assertNotEqual(self.digest_value(self.work), self.digest_value(self.work))
+        # Each change test runs again with the real command, except that one of its changed results is a failure.
+        for name, changes in (("test_digest_content_paths_and_exclusions", 6),
+                              ("test_untracked_sources_invalidate_but_ignored_files_and_unrelated_pins_do_not", 2),
+                              ("test_digest_hashes_resolved_version_and_build", 6)):
+            for failing in range(1, changes + 1):
+                with self.subTest(test=name, failing=failing):
+                    case = type(self)(name)
+                    case.work = self.work / f"{name}-{failing}"
+                    case.work.mkdir()
+                    run, seen = case.digest, []
+
+                    def digest(*args, **options):
+                        result = run(*args, **options)
+                        seen.append(result.stdout)
+                        changed = sum(output != seen[0] for output in seen)
+                        if result.stdout != seen[0] and changed == failing:
+                            return subprocess.CompletedProcess(result.args, 1, "", "injected digest failure")
+                        return result
+
+                    with patch.object(case, "digest", digest), \
+                            self.assertRaisesRegex(self.failureException, "injected digest failure"):
+                        getattr(case, name)()
+
     def test_digest_content_paths_and_exclusions(self):
         root = self.digest_tree()
-        original = self.digest(root)
-        self.assertEqual(original.returncode, 0, original.stderr)
+        original = self.digest_value(root)
         source = root / "Engine/go/bridge/main.go"
         source.touch()
-        self.assertEqual(self.digest(root).stdout, original.stdout)
+        self.assertEqual(self.digest_value(root), original)
         # Vendored code is compiled into the archive: adding, editing or removing a file there changes the digest.
         vendor = root / "Engine/go/vendor/upstream.go"
         vendor.write_text("vendored\n")
-        added = self.digest(root).stdout
-        self.assertNotEqual(added, original.stdout)
+        added = self.digest_value(root)
+        self.assertNotEqual(added, original)
         vendor.write_text("edited\n")
-        self.assertNotIn(self.digest(root).stdout, (added, original.stdout))
+        self.assertNotIn(self.digest_value(root), (added, original))
         vendor.unlink()
-        self.assertEqual(self.digest(root).stdout, original.stdout)
+        self.assertEqual(self.digest_value(root), original)
         for name in ("Engine/go/bridge/main.go", "Engine/go/vendor/modules.txt", "Engine/scripts/build.sh"):
             path = root / name
             path.write_text("changed\n")
-            self.assertNotEqual(self.digest(root).stdout, original.stdout)
+            self.assertNotEqual(self.digest_value(root), original)
             path.write_text("fixture\n")
         source.rename(source.with_name("renamed.go"))
         self.track_fixture(root)
-        self.assertNotEqual(self.digest(root).stdout, original.stdout)
+        self.assertNotEqual(self.digest_value(root), original)
 
     def test_digest_verification_fails_closed(self):
         root = self.digest_tree()
@@ -2698,6 +2947,7 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
             archive.parent.mkdir(parents=True)
             archive.write_bytes(digest.encode() + platform.encode())
             library = dict(LibraryIdentifier=directory, LibraryPath="libwgex.a",
+                           HeadersPath=self.package_headers(root, archive.parent),
                            SupportedPlatform=platform.split("-")[0], SupportedArchitectures=["arm64"])
             if platform.endswith("-simulator"):
                 library["SupportedPlatformVariant"] = "simulator"
@@ -2729,6 +2979,80 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         archive.write_text("corrupted archive")
         self.assertNotEqual(self.digest(root, "--verify", str(binary)).returncode, 0)
 
+    def test_verify_reads_each_archive_once_for_both_of_its_checks(self):
+        """The checksum and the embedded digest are taken from the same bytes, so they can never judge two different files."""
+        spec = importlib.util.spec_from_file_location("source_digest_under_test", ROOT / "Engine/scripts/source-digest.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        root = self.digest_tree()
+        digest = module.source_digest(root)
+        read, original = [], Path.read_bytes
+
+        def counted(path):
+            if path.name == "libwgex.a":
+                read.append(path.parent.name)
+            return original(path)
+
+        for test_support in (False, True):
+            platforms = ("macos",) if test_support else ("macos", "ios", "tvos", "ios-simulator", "tvos-simulator")
+            binary = self.work / f"binary-{test_support}"
+            xcf = binary / ("WGEXEngineTest.xcframework" if test_support else "WGEXEngine.xcframework")
+
+            def write(content):
+                libraries, slices = [], {}
+                for platform in platforms:
+                    archive = xcf / platform / "libwgex.a"
+                    archive.parent.mkdir(parents=True, exist_ok=True)
+                    archive.write_bytes(content)
+                    if not (archive.parent / "Headers").is_dir():
+                        self.package_headers(root, archive.parent, test_support)
+                    slices[platform] = {"libwgex_sha256": hashlib.sha256(content).hexdigest()}
+                    library = dict(LibraryIdentifier=platform, LibraryPath="libwgex.a", HeadersPath="Headers",
+                                   SupportedPlatform=platform.split("-")[0], SupportedArchitectures=["arm64"])
+                    libraries.append(library | ({"SupportedPlatformVariant": "simulator"} if platform.endswith("-simulator") else {}))
+                (xcf / "Info.plist").write_bytes(plistlib.dumps({"AvailableLibraries": libraries}))
+                (binary / ("provenance-test.json" if test_support else "provenance.json")).write_text(
+                    json.dumps({"source_sha256": digest, "slices": slices}))
+
+            with self.subTest(test_support=test_support), patch.object(Path, "read_bytes", counted):
+                write(b"archive " + digest.encode())
+                read.clear()
+                module.verify(root, binary, test_support)
+                self.assertEqual(sorted(read), sorted(platforms))
+                (xcf / "macos/libwgex.a").write_bytes(b"changed " + digest.encode())
+                with self.assertRaisesRegex(ValueError, "archive checksum differs"):
+                    module.verify(root, binary, test_support)
+                write(b"archive with another digest")
+                with self.assertRaisesRegex(ValueError, "lacks the source digest"):
+                    module.verify(root, binary, test_support)
+
+    # What the stand-ins below answer. No released tool has these versions, so provenance that records them proves that
+    # detect_toolchain never asked the host's own Go or Xcode.
+    STAND_IN_GO = "go1.999.1"
+    STAND_IN_XCODE = ("99.1", "99A100")
+
+    def engine_tool_stand_ins(self):
+        """A PATH directory with the host tools that the engine writers ask for versions. go and xcodebuild answer only that
+        question, so a writer that starts to use them for more fails here instead of reaching a tool of the host."""
+        tools = self.work / "bin"
+        tools.mkdir()
+        xcode_version, xcode_build = self.STAND_IN_XCODE
+        for name, body in (("xcrun", "printf '27.0\\n'"),
+                           ("go", f"[[ \"$*\" == version ]] || exit 64\nprintf 'go version {self.STAND_IN_GO} darwin/arm64\\n'"),
+                           ("xcodebuild", "[[ \"$*\" == -version ]] || exit 64\n"
+                                          f"printf 'Xcode {xcode_version}\\nBuild version {xcode_build}\\n'")):
+            (tools / name).write_text(f"#!/bin/bash\n{body}\n")
+            (tools / name).chmod(0o755)
+        return tools
+
+    def assert_stand_in_toolchain(self, provenance):
+        """The provenance file records the stand-ins' versions and the cache key that belongs to them."""
+        xcode_version, xcode_build = self.STAND_IN_XCODE
+        recorded = json.loads(provenance.read_text())
+        self.assertEqual((recorded["go"], recorded["xcode"]), (self.STAND_IN_GO, f"{xcode_version} ({xcode_build})"))
+        text = f"go:go version {self.STAND_IN_GO} darwin/arm64\0xcode:{xcode_version}\0build:{xcode_build}"
+        self.assertEqual(recorded["toolchain_sha256"], hashlib.sha256(text.encode()).hexdigest())
+
     def test_single_slice_cannot_select_production_output(self):
         root = self.digest_tree()
         for name in ("Engine/scripts/build-xcframework.sh", "Engine/scripts/lib.sh",
@@ -2750,11 +3074,7 @@ create_xcframework() { mkdir -p "$1"; }
             (root / "Engine/go/bridge" / name).write_text("fixture")
         (root / "Engine/go/engine").mkdir()
         (root / "Engine/go/engine/engine.go").write_text('const WireGuardCommit = "abcd"\n')
-        tools = self.work / "bin"
-        tools.mkdir()
-        xcrun = tools / "xcrun"
-        xcrun.write_text("#!/bin/bash\nprintf '27.0\\n'\n")
-        xcrun.chmod(0o755)
+        tools = self.engine_tool_stand_ins()
         binary = root / "Packages/WGEXEngine/Binary"
         binary.mkdir(parents=True)
         production = binary / "provenance.json"
@@ -2778,9 +3098,10 @@ create_xcframework() { mkdir -p "$1"; }
         self.assertTrue((built / "engine/slices/macos/provenance.json").is_file())
         provenance = json.loads((built / "engine/slices/macos/provenance.json").read_text())
         self.assertEqual(provenance["source_revision"], "unknown")
+        self.assert_stand_in_toolchain(built / "engine/slices/macos/provenance.json")
         self.assertEqual(shared.read_text(), "shared cache must survive")
         self.copy_source(ROOT / "Engine/scripts/build-test-support.sh", root / "Engine/scripts/build-test-support.sh")
-        (root / "Engine/go/testsupport").mkdir()
+        (root / "Engine/go/testsupport").mkdir(exist_ok=True)
         for name in ("wgex_test.h", "module.modulemap"):
             (root / "Engine/go/testsupport" / name).write_text("fixture")
         shared = self.work / "cache/wgex-deps/go-macos-wgextest/keep"
@@ -2790,6 +3111,7 @@ create_xcframework() { mkdir -p "$1"; }
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(shared.read_text(), "shared test cache must survive")
+        self.assert_stand_in_toolchain(binary / "provenance-test.json")
 
     def engine_writer_tree(self):
         """M1-28: a tree copy whose engine writers run for real with the toolchain stubbed (no Go, no Xcode)."""
@@ -2813,14 +3135,10 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             (root / "Engine/go/bridge" / name).write_text("fixture")
         (root / "Engine/go/engine").mkdir()
         (root / "Engine/go/engine/engine.go").write_text('const WireGuardCommit = "abcd"\n')
-        (root / "Engine/go/testsupport").mkdir()
+        (root / "Engine/go/testsupport").mkdir(exist_ok=True)
         for name in ("wgex_test.h", "module.modulemap"):
             (root / "Engine/go/testsupport" / name).write_text("fixture")
-        tools = self.work / "bin"
-        tools.mkdir()
-        xcrun = tools / "xcrun"
-        xcrun.write_text("#!/bin/bash\nprintf '27.0\\n'\n")
-        xcrun.chmod(0o755)
+        tools = self.engine_tool_stand_ins()
         self.track_fixture(root)
         env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_BUILD_ROOT": str(self.work / "builds"),
                             "CLEAN_DEVELOPMENT_CACHE_ROOT": str(self.work / "cache")}
@@ -2851,6 +3169,8 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             self.assertFalse((binary / name).is_symlink(), f"{name} is still a symlink")
         self.assertIn("source_sha256", json.loads((binary / "provenance.json").read_text()))
         self.assertIn("source_sha256", json.loads((binary / "provenance-test.json").read_text()))
+        self.assert_stand_in_toolchain(binary / "provenance.json")
+        self.assert_stand_in_toolchain(binary / "provenance-test.json")
         self.assertEqual((binary / "WGEXEngine.xcframework/marker").read_text(), "built")
         self.assertEqual((binary / "WGEXEngineTest.xcframework/marker").read_text(), "built")
         self.assertEqual((outside / "provenance.json").read_text(), "other tree production provenance")
@@ -2873,6 +3193,7 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             archive.parent.mkdir(parents=True)
             archive.write_bytes(digest.encode() + platform.encode())
             library = dict(LibraryIdentifier=directory, LibraryPath="libwgex.a",
+                           HeadersPath=self.package_headers(root, archive.parent, test_support),
                            SupportedPlatform=platform.split("-")[0], SupportedArchitectures=["arm64"])
             if platform.endswith("-simulator"):
                 library["SupportedPlatformVariant"] = "simulator"
@@ -3188,6 +3509,74 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
         info.write_bytes(original)
         self.assertEqual(self.digest(root, "--verify", str(binary)).returncode, 0)
 
+    def test_digest_verification_needs_the_headers_and_module_map_of_every_slice(self):
+        """A slice without the files that Swift imports the engine module from, or with other ones, is never reused."""
+        root = self.digest_tree()
+        binary = root / "Packages/WGEXEngine/Binary"
+        binary.mkdir(parents=True)
+        self.make_engine_binary(root, binary)
+        self.make_engine_binary(root, binary, test_support=True)
+        production = ("macos", "ios", "tvos", "ios-simulator", "tvos-simulator")
+        for flags, name, platforms, files, other_map in (
+                ((), "WGEXEngine.xcframework", production, ("wgex.h", "module.modulemap"), "testsupport"),
+                (("--test-support",), "WGEXEngineTest.xcframework", ("macos",),
+                 ("wgex.h", "wgex_test.h", "module.modulemap"), "bridge")):
+            xcf = binary / name
+
+            def verify():
+                return self.digest(root, "--verify", str(binary), *flags)
+
+            def refused(expect):
+                result = verify()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expect, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+            self.assertEqual(verify().returncode, 0)
+            for platform in platforms:
+                headers = xcf / f"{platform}-arm64/Headers"
+                with self.subTest(xcframework=name, platform=platform, fault="no Headers directory"):
+                    headers.rename(self.work / "headers-aside")
+                    refused(f"XCFramework {platform}-arm64/wgex.h is missing or differs")
+                    # Another directory of the same XCFramework with the right files is still not this slice's own.
+                    shutil.copytree(self.work / "headers-aside", xcf / "other-headers")
+                    headers.symlink_to("../other-headers", target_is_directory=True)
+                    refused(f"symlinked engine artefact {name}/{platform}-arm64 (the headers directory is a link")
+                    headers.unlink()
+                    shutil.rmtree(xcf / "other-headers")
+                    (self.work / "headers-aside").rename(headers)
+                for file in files:
+                    packaged = headers / file
+                    content = packaged.read_bytes()
+                    with self.subTest(xcframework=name, platform=platform, file=file):
+                        packaged.unlink()
+                        refused(f"XCFramework {platform}-arm64/{file} is missing or differs")
+                        packaged.write_bytes(content + b"stale\n")
+                        refused(f"XCFramework {platform}-arm64/{file} is missing or differs")
+                        # The right bytes behind a link out of the XCFramework are refused like a linked archive.
+                        packaged.unlink()
+                        outside = self.work / "outside-header"
+                        outside.write_bytes(content)
+                        packaged.symlink_to(outside)
+                        refused(f"symlinked engine artefact {name}/{platform}-arm64 (the {file} is a link")
+                        packaged.unlink()
+                        packaged.write_bytes(content)
+                        self.assertEqual(verify().returncode, 0)
+            # The module map of the other variant names another module, so it does not count as this one's.
+            packaged = xcf / "macos-arm64/Headers/module.modulemap"
+            content = packaged.read_bytes()
+            shutil.copy(root / "Engine/go" / other_map / "module.modulemap", packaged)
+            refused("XCFramework macos-arm64/module.modulemap is missing or differs")
+            packaged.write_bytes(content)
+            info = xcf / "Info.plist"
+            original = info.read_bytes()
+            libraries = plistlib.loads(original)
+            del libraries["AvailableLibraries"][0]["HeadersPath"]
+            info.write_bytes(plistlib.dumps(libraries))
+            refused("HeadersPath")
+            info.write_bytes(original)
+            self.assertEqual(verify().returncode, 0)
+
     def test_doctor_fails_a_linked_engine_binary_directory_or_parent(self):
         """M1-28 F1 and F5 (D3): doctor refuses a link on Binary, Packages/WGEXEngine or Packages with the same fix text."""
         tree, engine_row = self.doctor_engine_fixture()
@@ -3250,7 +3639,8 @@ for position, argument in enumerate(args):
     identifier = name + "-arm64"
     (out / identifier).mkdir()
     shutil.copy(archive, out / identifier / "libwgex.a")
-    entry = {"LibraryIdentifier": identifier, "LibraryPath": "libwgex.a",
+    shutil.copytree(args[args.index("-headers", position) + 1], out / identifier / "Headers")
+    entry = {"LibraryIdentifier": identifier, "LibraryPath": "libwgex.a", "HeadersPath": "Headers",
              "SupportedPlatform": name.split("-")[0], "SupportedArchitectures": ["arm64"]}
     if name.endswith("-simulator"):
         entry["SupportedPlatformVariant"] = "simulator"
@@ -3306,6 +3696,129 @@ PY
         self.assertEqual(sorted(path.name for path in binary.iterdir()),
                          ["WGEXEngine.xcframework", "WGEXEngineTest.xcframework", "provenance-test.json", "provenance.json"])
         self.assertTrue(self.engine_lock_is_free(root), "the build lock is still held")
+
+    def test_a_clean_full_build_and_a_clean_single_slice_never_share_the_go_cache_at_once(self):
+        """Both empty the per-slice cache of a clean build, so the second must wait for the first, whichever it is."""
+        root, env = self.engine_verifiable_writer_tree()
+        (root / "Packages/WGEXEngine/Binary").mkdir(parents=True)
+        library = root / "Engine/scripts/lib.sh"
+        library.write_text(library.read_text() + r'''
+build_slice() {
+  mkdir -p "$2" "$3"
+  if [[ "$1" == macos ]]; then
+    printf 'enter %s\n' "$$" >>"$WGEX_TEST_EVENTS"
+    printf '%s' "$$" >"$3/marker"
+    until [[ -e "$WGEX_TEST_GATE" ]]; do sleep 0.05; done
+    [[ "$(cat "$3/marker" 2>/dev/null)" == "$$" ]] || die "another build emptied the Go cache in use"
+    printf 'leave %s\n' "$$" >>"$WGEX_TEST_EVENTS"
+  fi
+  printf '%s' "$SCRIPT_SHA" >"$2/libwgex.a"
+}
+''')
+        script = str(root / "Engine/scripts/build-xcframework.sh")
+        slices = self.work / "builds" / checkout_folder(root) / "engine/slices/macos"
+        full, single = ["--clean"], ["--clean", "macos"]
+        for number, (first, second) in enumerate(((full, single), (single, full))):
+            with self.subTest(first=first, second=second):
+                events, gate = self.work / f"events-{number}", self.work / f"gate-{number}"
+                given = env | {"WGEX_TEST_EVENTS": str(events), "WGEX_TEST_GATE": str(gate), "WGEX_ENGINE_LOCK_WAIT": "60"}
+                logs = [self.work / f"log-{number}-{name}" for name in ("first", "second")]
+                running = []
+
+                def start(arguments, log):
+                    with open(log, "w") as handle:
+                        running.append(subprocess.Popen(["bash", script, *arguments], env=given, stdout=handle, stderr=subprocess.STDOUT))
+
+                def wait_until(ready, what):
+                    deadline = time.monotonic() + 60
+                    while not ready():
+                        self.assertLess(time.monotonic(), deadline, what + "\n" + "\n".join(log.read_text() for log in logs if log.exists()))
+                        time.sleep(0.05)
+
+                try:
+                    start(first, logs[0])
+                    wait_until(lambda: events.exists() and events.read_text(), "the first build never started to compile")
+                    impatient = {"WGEX_ENGINE_LOCK_WAIT": "0", "WGEX_TEST_EVENTS": os.devnull, "WGEX_TEST_GATE": "/"}
+                    refused = subprocess.run(["bash", script, *second], env=given | impatient, capture_output=True, text=True, timeout=60)
+                    self.assertNotEqual(refused.returncode, 0, "a build that may not wait started beside a running one")
+                    self.assertIn(".Binary.build.lock", refused.stderr)
+                    start(second, logs[1])
+                    wait_until(lambda: "waiting for the engine build" in logs[1].read_text() or len(events.read_text().splitlines()) > 1,
+                               "the second build neither waited nor compiled")
+                    gate.touch()
+                    for process, log in zip(running, logs):
+                        self.assertEqual(process.wait(timeout=120), 0, log.read_text())
+                finally:
+                    gate.touch()
+                    for process in running:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait()
+                lines = [line for line in events.read_text().splitlines() if not line.startswith("exit")]
+                self.assertEqual(lines, [f"{step} {process.pid}" for process in running for step in ("enter", "leave")])
+        self.assertEqual(self.digest(root, "--verify", str(root / "Packages/WGEXEngine/Binary")).returncode, 0)
+        self.assertEqual(list(json.loads((slices / "provenance.json").read_text())["slices"]), ["macos"])
+        self.assertTrue(self.engine_lock_is_free(root))
+        reused = self.run_engine_writer(root, env, "build-xcframework.sh")
+        self.assertEqual(reused.returncode, 0, reused.stderr)
+        self.assertIn("using existing five-slice XCFramework", reused.stdout)
+
+    def test_engine_writers_scan_the_sources_once_for_a_reuse_and_afresh_under_the_lock_for_a_build(self):
+        """A reuse needs only the scan of its own check. The digest of a build is taken after the wait for the lock, so an edit
+        made meanwhile is in it, and the archive and its provenance name the same one."""
+        root, env = self.engine_verifiable_writer_tree()
+        binary = root / "Packages/WGEXEngine/Binary"
+        binary.mkdir(parents=True)
+        scans, builds = self.work / "scans.log", self.work / "builds.log"
+        git = self.work / "bin/git"
+        git.write_text(f'#!/bin/bash\n[[ " $* " != *" ls-files "* ]] || echo scan >>"{scans}"\nexec "{shutil.which("git")}" "$@"\n')
+        git.chmod(0o755)
+        env = env | {"WGEX_TEST_EVENTS": str(builds)}
+
+        def lines(path):
+            return len(path.read_text().splitlines()) if path.exists() else 0
+
+        source = root / "Engine/go/bridge/main.go"
+        for writer, manifest, again in (("build-xcframework.sh", "provenance.json", "--force"),
+                                        ("build-test-support.sh", "provenance-test.json", "--clean")):
+            verify = ["--verify", str(binary)] + (["--test-support"] if manifest == "provenance-test.json" else [])
+            with self.subTest(writer=writer):
+                built = self.run_engine_writer(root, env, writer)
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                before = lines(scans), lines(builds)
+                reused = self.run_engine_writer(root, env, writer)
+                self.assertEqual(reused.returncode, 0, reused.stderr)
+                self.assertIn("using existing", reused.stdout)
+                self.assertEqual((lines(scans), lines(builds)), (before[0] + 1, before[1]))
+
+                holder = self.hold_file_lock(root / self.ENGINE_LOCK)
+                output = self.work / f"output-{writer}"
+                try:
+                    with open(output, "w") as handle:
+                        waiting = subprocess.Popen(["bash", str(root / "Engine/scripts" / writer), again], env=env,
+                                                   stdout=handle, stderr=subprocess.STDOUT)
+                    deadline = time.monotonic() + 60
+                    while "waiting for the engine build" not in output.read_text():
+                        self.assertLess(time.monotonic(), deadline, output.read_text())
+                        time.sleep(0.05)
+                    source.write_text(f"edited while {writer} waited\n")
+                finally:
+                    holder.kill()
+                    holder.wait()
+                self.assertEqual(waiting.wait(timeout=120), 0, output.read_text())
+                digest = self.digest(root).stdout.strip()
+                self.assertEqual(json.loads((binary / manifest).read_text())["source_sha256"], digest)
+                checked = self.digest(root, *verify)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+
+        # A checkout that cannot be read still stops either writer, before it empties or builds anything.
+        shutil.rmtree(root / ".git")
+        before = lines(builds), sorted(path.name for path in binary.iterdir())
+        for writer in ("build-xcframework.sh", "build-test-support.sh"):
+            refused = self.run_engine_writer(root, env, writer)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("source discovery failed", refused.stderr)
+        self.assertEqual((lines(builds), sorted(path.name for path in binary.iterdir())), before)
 
     def engine_lock_is_free(self, root):
         """True when no process holds the engine build lock (a missing lock file is free; an old directory lock is not)."""
@@ -3788,11 +4301,11 @@ done
 
     def test_untracked_sources_invalidate_but_ignored_files_and_unrelated_pins_do_not(self):
         root = self.digest_tree()
-        original = self.digest(root).stdout
+        original = self.digest_value(root)
         for name in ("Engine/go/untracked.go", "Engine/scripts/untracked.sh"):
             path = root / name
             path.write_text("new source\n")
-            self.assertNotEqual(self.digest(root).stdout, original)
+            self.assertNotEqual(self.digest_value(root), original)
             path.unlink()
         (root / ".gitignore").write_text("Engine/go/ignored.go\nEngine/scripts/ignored.sh\n")
         (root / "Engine/go/ignored.go").write_text("ignored source\n")
@@ -3802,13 +4315,13 @@ done
         lock = root / "Toolchain.lock"
         contents = lock.read_text()
         lock.write_text(contents.replace('python3="one"', 'python3="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents.replace('[go]\nversion="one"', '[go]\nversion="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents.replace('[xcode]\nversion="one"', '[xcode]\nversion="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents)
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         # M1-45/M1-46: minimum-version gates, the engine cache key and the integrity-record shapes; the suite
         # runs several stubbed engine builds, so its bound allows for a loaded host.
         # Each toolchain command has a 180s bound; the full regression suite has 900s, with margin for its many steps.
@@ -3824,21 +4337,21 @@ done
         config = root / "Config/Base.xcconfig"
         config.parent.mkdir()
         config.write_text("MARKETING_VERSION = 1.2.3\nCURRENT_PROJECT_VERSION = 42\nOTHER = one\n")
-        original = self.digest(root).stdout
+        original = self.digest_value(root)
         for old, new in (("1.2.3", "1.2.4"), ("42", "43")):
             config.write_text(config.read_text().replace(old, new))
-            self.assertNotEqual(self.digest(root).stdout, original)
+            self.assertNotEqual(self.digest_value(root), original)
             config.write_text(config.read_text().replace(new, old))
         config.write_text(config.read_text().replace("OTHER = one", "OTHER = two"))
-        self.assertEqual(self.digest(root).stdout, original)
-        self.assertEqual(self.digest(root, env={"WGEX_APP_VERSION": "", "WGEX_BUILD": ""}).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
+        self.assertEqual(self.digest_value(root, env={"WGEX_APP_VERSION": "", "WGEX_BUILD": ""}), original)
         overrides = {"WGEX_APP_VERSION": "9.8.7", "WGEX_BUILD": "99"}
-        pinned = self.digest(root, env=overrides).stdout
+        pinned = self.digest_value(root, env=overrides)
         self.assertNotEqual(pinned, original)
         config.write_text("MARKETING_VERSION = 7.0\nCURRENT_PROJECT_VERSION = 100\n")
-        self.assertEqual(self.digest(root, env=overrides).stdout, pinned)
+        self.assertEqual(self.digest_value(root, env=overrides), pinned)
         for key in overrides:
-            self.assertNotEqual(self.digest(root, env=overrides | {key: "101"}).stdout, pinned)
+            self.assertNotEqual(self.digest_value(root, env=overrides | {key: "101"}), pinned)
         invalid = self.digest(root, env={"WGEX_APP_VERSION": "invalid value"})
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("app version/build", invalid.stderr)
@@ -3867,6 +4380,46 @@ done
             result = self.shell(f'source "{library}"; build_root', os.environ | {"WGEX_BUILD_ROOT": override})
             self.assertNotEqual(result.returncode, 0, override)
             self.assertIn("WGEX_BUILD_ROOT", result.stderr)
+
+    def test_clean_removes_nothing_unless_the_build_root_resolves(self):
+        """`just clean`, the real recipe in a synthetic checkout: a refused base, a failing resolver or an empty answer fails
+        the recipe with every output intact; a valid base removes this checkout's outputs and nothing of a neighbour's."""
+        base = self.work / "clean-builds"
+        tree, neighbour = self.work / "clean/checkout", self.work / "clean-neighbour/checkout"
+        for name in ("justfile", "Config/Scripts/knobs.py", "Config/Scripts/lib.sh"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, tree / name)
+        resolver = tree / "Config/Scripts/build_root.py"
+        real = resolver.read_text()
+
+        def sentinels(checkout):
+            return [folder / "sentinel" for folder in (
+                checkout / "WGEX.xcodeproj", checkout / "Engine/build", checkout / "Packages/WGEXEngine/Binary",
+                base / checkout_folder(checkout))]
+
+        outputs, kept = sentinels(tree), [*sentinels(neighbour), tree / "Engine/go/sentinel", tree / "build/sentinel"]
+        for path in outputs + kept:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic\n")
+
+        def clean(override):
+            return subprocess.run(["just", "clean"], cwd=tree, env=os.environ | {"WGEX_BUILD_ROOT": str(override)},
+                                  capture_output=True, text=True, timeout=30)
+
+        refused = [(override, real, "build_root:") for override in ("relative", tree, tree / "build", tree.parent)]
+        refused += [(base, "import sys\nsys.exit('resolver-failed')\n", "resolver-failed"), (base, "", "")]
+        for override, source, message in refused:
+            with self.subTest(override=str(override), resolver=message):
+                resolver.write_text(source)
+                result = clean(override)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual([path for path in outputs + kept if not path.is_file()], [])
+        resolver.write_text(real)
+        result = clean(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([path for path in outputs if path.parent.exists()], [])
+        self.assertEqual([path for path in kept if not path.is_file()], [])
 
     def test_derived_data_and_entrypoints_propagate_invalid_build_root(self):
         library = ROOT / "Config/Scripts/lib.sh"
@@ -3982,7 +4535,13 @@ done
         """M1-34: `lint.sh --include-untracked` (`just lint-new`) hands the linters the tracked files plus the untracked,
         non-ignored ones, so a new file a sandboxed contributor cannot stage is linted; an ignored file is never handed over;
         the index is only read; and the default run (also with the mode's variable inherited) lists tracked files only."""
-        root = self.git_fixture("lint-new-tree", {
+        for parent in ("scratch", "scratch space"):
+            with self.subTest(parent=parent):
+                self.check_lint_new(parent)
+
+    def check_lint_new(self, parent):
+        work = self.work / parent
+        root = self.git_fixture(f"{parent}/lint-new-tree", {
             ".gitignore": "ignored.*\n", "tracked.sh": "true\n", "new.sh": "true\n", "ignored.sh": "true\n",
             "Apps/Tracked.swift": "// tracked\n", "Apps/New.swift": "// new\n", "Apps/ignored.swift": "// ignored\n",
             "Apps/Ignored.swift": "// ignored\n"}, add=[".gitignore", "tracked.sh", "Apps/Tracked.swift"])
@@ -3993,24 +4552,25 @@ done
         shutil.copy(ROOT / "Config/Scripts/build_root.py", root / "Config/Scripts/build_root.py")
         subprocess.run(["git", "-C", str(root), "add", "--", "Tools", "Config"], env=os.environ, capture_output=True, check=True,
                        timeout=60)
-        tools = self.work / "lint-new-bin"
+        tools = work / "lint-new-bin"
         tools.mkdir()
         for name in ("swiftlint", "swiftformat", "shellcheck", "shfmt", "typos", "gitleaks", "just"):
-            (tools / name).write_text('#!/bin/bash\nprintf "%s\\n" "${0##*/} $*" >>"$WGEX_LINT_NEW_LOG"\n')
+            (tools / name).write_text('#!/bin/bash\nprintf "%s\\0" "$@" >>"$WGEX_LINT_NEW_LOGS/${0##*/}"\n')
             (tools / name).chmod(0o755)
-        log = self.work / "lint-new.log"
-        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_LINT_NEW_LOG": str(log),
-                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "WGEX_OFFLINE": "1"}
+        logs = work / "lint-new-logs"  # one file per tool, its arguments NUL-separated
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_LINT_NEW_LOGS": str(logs),
+                            "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_OFFLINE": "1"}
         index = root / ".git/index"
         before = index.read_bytes()
 
         def handed_over(*arguments, extra=None):
-            log.unlink(missing_ok=True)
+            shutil.rmtree(logs, ignore_errors=True)
+            logs.mkdir()
             result = subprocess.run(["bash", str(root / "Tools/lint/lint.sh"), *arguments], cwd=root, env=env | (extra or {}),
                                     capture_output=True, text=True, timeout=120)
-            lines = log.read_text().splitlines() if log.exists() else []
-            return result, {line.split()[0]: sorted(Path(word).name for word in line.split()[1:] if word.startswith("/"))
-                            for line in lines if line.split()[0] in ("swiftlint", "swiftformat", "shellcheck", "shfmt")}
+            return result, {tool: sorted(Path(argument).name for argument in (logs / tool).read_text().split("\0")
+                                         if argument.startswith("/"))
+                            for tool in ("swiftlint", "swiftformat", "shellcheck", "shfmt") if (logs / tool).exists()}
 
         default, files = handed_over()
         self.assertEqual(files["swiftlint"], ["Tracked.swift"], default.stderr)
@@ -4034,6 +4594,67 @@ done
                                capture_output=True, text=True, timeout=60)
         self.assertEqual((usage.returncode, usage.stdout), (2, ""))
         self.assertIn("usage: lint.sh [--include-untracked]", usage.stderr)
+
+    def test_staged_tree_proof_lints_every_new_file_and_leaves_the_index_alone(self):
+        """`just staged-tree-proof` stages the untracked, non-ignored files of the whole checkout in its disposable copy, so
+        `just lint`, which reads the index, sees a new source in Packages or Apps; an ignored product is never staged."""
+        invalid = "Packages/WGEXCore/Sources/WGEXCore/New.swift"
+        root = self.git_fixture("staged-proof-tree", {
+            ".gitignore": "*.log\nPackages/WGEXEngine/Binary\n", "tracked.sh": "true\n", "Apps/Tracked.swift": "// tracked\n",
+            "Apps/WGEXMac/New.swift": "// new\n", invalid: "// new\n", "Tools/lab/new.sh": "true\n",
+            "Apps/ignored.log": "ignored\n", "Packages/WGEXEngine/Binary/Ignored.swift": "// ignored\n"},
+            add=[".gitignore", "tracked.sh", "Apps/Tracked.swift"])
+        for name in ("Config/Scripts/tests/staged-tree.py", "Tools/lint/lint.sh"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, root / name)
+        # The other steps of the gate have their own tests; here they pass, so that the exit status is the Swift linter's.
+        for name in re.findall(r"Tools/(?:lint|store)/check[\w-]*\.(?:sh|py)", (root / "Tools/lint/lint.sh").read_text()):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("#!/bin/bash\n")
+            (root / name).chmod(0o755)
+        subprocess.run(["git", "-C", str(root), "add", "--", "Config", "Tools/lint", "Tools/store"], env=os.environ,
+                       capture_output=True, check=True, timeout=60)
+        tools = self.work / "staged-proof-bin"
+        tools.mkdir()
+        record = 'printf "%s\\n" "$@" >"$WGEX_STAGED_PROOF_LOGS/${0##*/}"\n'
+        for name in ("swiftformat", "shellcheck", "shfmt", "typos"):
+            (tools / name).write_text("#!/bin/bash\n" + record)
+        (tools / "swiftlint").write_text("#!/bin/bash\n" + record + 'for word; do\n'
+                                         '  [[ "$word" != /* ]] || ! grep -q INVALID "$word" || exit 2\ndone\n')
+        (tools / "just").write_text('#!/bin/bash\n[[ "$1" != lint ]] || exec bash Tools/lint/lint.sh\n')
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        logs = self.work / "staged-proof-logs"
+        logs.mkdir()
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_STAGED_PROOF_LOGS": str(logs),
+                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "TMPDIR": str(self.work)}
+        index = root / ".git/index"
+        before = index.read_bytes()
+
+        def prove():
+            result = subprocess.run([sys.executable, "-I", "-B", str(root / "Config/Scripts/tests/staged-tree.py")], cwd=root,
+                                    env=env, capture_output=True, text=True, timeout=120)
+            linted = {name: {line.split("/staged-tree/", 1)[1] for line in (logs / name).read_text().splitlines()
+                             if "/staged-tree/" in line} for name in ("swiftlint", "shellcheck", "typos")}
+            self.assertEqual(index.read_bytes(), before, "the proof must not write the index")
+            return result, linted
+
+        result, linted = prove()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(linted["swiftlint"], {"Apps/Tracked.swift", "Apps/WGEXMac/New.swift", invalid})
+        self.assertLessEqual({"tracked.sh", "Tools/lab/new.sh"}, linted["shellcheck"])
+        self.assertFalse([name for name in linted["typos"] if "ignored." in name.lower()], linted["typos"])
+        self.assertIn(" 3 new files all staged", result.stdout)
+        (root / invalid).write_text("// INVALID\n")
+        result, _ = prove()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("staged-tree: licences exit=0", result.stdout)
+        self.assertIn("staged-tree: lint exit=1", result.stdout)
+        os.symlink("absent.swift", root / "Apps/Dangling.swift")
+        result, _ = prove()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("snapshot cannot keep these symbolic links: Apps/Dangling.swift -> absent.swift "
+                      "(target is not a file in the snapshot)\n", result.stderr)
 
     def test_completeness_refuses_a_sourced_file_git_does_not_track(self):
         """M1-10t fix 1 item 1 (SCRIPTS-VERIFY F1): a tracked script that sources an untracked helper (present on disk) or a
@@ -4098,10 +4719,31 @@ done
             self.assertEqual(len(problems), 1, problems)
             self.assertIn("matches no source line", problems[0])
 
+    def test_completeness_reads_each_visited_file_once_per_call(self):
+        """The walk and its diagnostics share one parse of each file, and a second call reads the files again."""
+        root = self.fake_root("one-read")
+        (root / "main.sh").write_text('source "$(dirname "$0")/nested.inc"\n')
+        (root / "nested.inc").write_text('source "$(dirname "$0")/leaf"\n')
+        (root / "leaf").write_text('source "$(dirname "$0")/missing"\n')
+        tracked = {"main.sh", "nested.inc", "leaf"}
+        with self.under_root(root), patch.object(sys.modules[__name__], "read_script", wraps=read_script) as read:
+            problems, walk, resolved = source_completeness(tracked, {})
+            self.assertEqual(sorted(str(call.args[0].relative_to(root)) for call in read.call_args_list), sorted(tracked))
+            self.assertEqual((walk, resolved), (tracked, 2))
+            self.assertEqual(len(problems), 1, problems)
+            self.assertTrue(problems[0].startswith('leaf: source "$(dirname "$0")/missing": '), problems)
+            self.assertIn("no file", problems[0])
+            read.reset_mock()
+            (root / "nested.inc").write_text("N=1\n")  # leaf is no longer sourced, so it leaves the walk
+            self.assertEqual(source_completeness(tracked, {}), ([], {"main.sh", "nested.inc"}, 1))
+            self.assertEqual(sorted(str(call.args[0].relative_to(root)) for call in read.call_args_list),
+                             ["main.sh", "nested.inc"])
+
     def test_scanner_never_skips_a_source_command_it_can_see(self):
         """M1-10t fix 1 item 2 (SCRIPTS-VERIFY F2): every shape SCRIPTS-VERIFY lists as silently skipped is now resolved or
         refused with a reason; a source command the scanner cannot read at all is refused by the backstop; and the real line
-        Tools/lab/tart/tests/run.sh:221 (a source inside a wrapped `bash -c`) is seen and carries an allowlist reason."""
+        of the 'guest guard refuses absent hypervisor' case in Tools/lab/tart/tests/run.sh (a source inside a wrapped
+        `bash -c`) is seen and carries an allowlist reason."""
         root = self.fake_root("never-skipped")
         resolved = [
             '\\. "$D/x.sh"', '\\source "$D/x.sh"', '"source" "$D/x.sh"', "'.' \"$D/x.sh\"", "sour''ce \"$D/x.sh\"",
@@ -4145,10 +4787,17 @@ done
         # the real tree: the wrapped source of the guest guard is seen, and the walk accepts it only through an allowlist reason
         script = "Tools/lab/tart/tests/run.sh"
         wrapped = [entry for entry in source_lines(script) if "bash -c 'source \"$1\"; guest_guard'" in entry[0]]
-        self.assertEqual(len(wrapped), 1, "the wrapped source command at run.sh:221 must be seen")
+        self.assertEqual(len(wrapped), 1, "the wrapped source command of the 'guest guard refuses absent hypervisor' case in "
+                                          "tart/tests/run.sh must be seen")
         line, files, reason = wrapped[0]
         self.assertTrue(files or (script, line) in SOURCE_ALLOWLIST, "it must resolve or carry an allowlist reason")
         self.assertTrue((ROOT / "Tools/lab/tart/guest/guard.sh").is_file())
+
+    def test_source_allowlist_reasons_cite_no_line_numbers(self):
+        """A line number in a reason goes stale with the next edit of the cited file: name a function or a statement instead."""
+        for key, reason in SOURCE_ALLOWLIST.items():
+            with self.subTest(entry=key):
+                self.assertNotRegex(reason, r":\d|\blines? \d")
 
     def test_source_anchor_accepts_only_dirname_and_cd_pwd_and_refuses_ambiguous_tails(self):
         """M1-10t fix 1 item 5 (SCRIPTS-VERIFY F5): a substitution head is a script directory only as `$(dirname WORD)` or
@@ -4284,13 +4933,19 @@ done
             'D="$(dirname "$0")/sub"\nsource "$D/x.sh"\n': "subdirectory",
             'D=$(dirname "$0")/sub\nsource "${D}/x.sh"\n': "subdirectory",
         }
-        accepted = [
-            'D="$(dirname "$0")"\nsource "$D/x.sh"\n', 'D="$(cd "$(dirname "$0")" && pwd)"\nsource "$D/x.sh"\n',
-            'D=$(dirname "$0")\nsource "${D}/x.sh"\n', 'D=`dirname $0`\nsource "$D"/x.sh\n', 'readonly D="$(dirname "$0")"\n. "$D/x.sh"\n',
-            'D="$(dirname "$0")"\nsource "$D/x.sh"\nsource "$D/x.sh"\n', 'source "$(dirname "$0")/x.sh"\n',
-            'D="$(dirname "$0")"\nf() { D="$(dirname "$0")"; source "$D/x.sh"; }\nf\n',  # the same value again is no change
-            '. "$(cd "$(dirname "$0")" && pwd)/x.sh"\n', 'source $(dirname $0)/x.sh\n', "source `dirname $0`/x.sh\n",
-        ]
+        accepted = {  # the number of source commands in each script: the scanner must report every one
+            'D="$(dirname "$0")"\nsource "$D/x.sh"\n': 1,
+            'D="$(cd "$(dirname "$0")" && pwd)"\nsource "$D/x.sh"\n': 1,
+            'D=$(dirname "$0")\nsource "${D}/x.sh"\n': 1,
+            'D=`dirname $0`\nsource "$D"/x.sh\n': 1,
+            'readonly D="$(dirname "$0")"\n. "$D/x.sh"\n': 1,
+            'D="$(dirname "$0")"\nsource "$D/x.sh"\nsource "$D/x.sh"\n': 2,
+            'source "$(dirname "$0")/x.sh"\n': 1,
+            'D="$(dirname "$0")"\nf() { D="$(dirname "$0")"; source "$D/x.sh"; }\nf\n': 1,  # the same value again is no change
+            '. "$(cd "$(dirname "$0")" && pwd)/x.sh"\n': 1,
+            'source $(dirname $0)/x.sh\n': 1,
+            "source `dirname $0`/x.sh\n": 1,
+        }
         with self.under_root(root):
             for text, word in refused.items():
                 with self.subTest(refused=text):
@@ -4306,11 +4961,11 @@ done
             self.assertNotIn("subdirectory", source_lines("lib/s.sh")[0][2] or "")
             # no decoy at the root: the script directory is the only anchor of a dirname head, whatever else exists
             (root / "x.sh").write_text("ROOTED=1\n")
-            for text in accepted:
+            for text, count in accepted.items():
                 with self.subTest(accepted=text):
                     (root / "lib/s.sh").write_text(text)
                     entries = source_lines("lib/s.sh")
-                    self.assertEqual([(entry[1], entry[2]) for entry in entries], [(["lib/x.sh"], None)] * len(entries), entries)
+                    self.assertEqual([(entry[1], entry[2]) for entry in entries], [(["lib/x.sh"], None)] * count, entries)
             # an unknown variable head keeps both anchors, so the same tree is still ambiguous for it
             (root / "lib/s.sh").write_text('source "$D/x.sh"\n')
             self.assertIn("ambiguous", source_lines("lib/s.sh")[0][2])
@@ -4360,6 +5015,33 @@ done
             self.assertEqual(source_lines("Tools/s/in-outside.sh")[0][1], [])
             self.assertEqual(source_lines("Tools/s/in-good.sh")[0][1], ["Tools/s/link-good.sh"])
             self.assertEqual(resolved, 1)
+
+    def test_every_link_between_a_sourced_symlink_and_its_target_must_be_tracked(self):
+        """Issue 640: a clean checkout needs every symlink on the way to the sourced file, a linked directory included. An
+        untracked or ignored link between a tracked link and a tracked target is refused by name; a fully tracked chain is
+        accepted."""
+        files = {".gitignore": "ignored-middle\n", "Tools/s/end": "E=1\n", "Tools/real/end": "R=1\n"}
+        links = {"Tools/s/untracked-link": "untracked-middle", "Tools/s/untracked-middle": "end",
+                 "Tools/s/ignored-link": "ignored-middle", "Tools/s/ignored-middle": "end",
+                 "Tools/s/directory-link": "../untracked-directory/end", "Tools/untracked-directory": "real",
+                 "Tools/s/late-link": "good-middle-1", "Tools/s/good-middle-1": "late-middle", "Tools/s/late-middle": "end",
+                 "Tools/s/good-link": "good-middle-2", "Tools/s/good-middle-2": "../good-directory/end",
+                 "Tools/good-directory": "real"}
+        missing = {"untracked": "Tools/s/untracked-middle", "ignored": "Tools/s/ignored-middle",
+                   "directory": "Tools/untracked-directory", "late": "Tools/s/late-middle"}
+        for case in (*missing, "good"):
+            files[f"Tools/s/in-{case}.sh"] = f'source "$(dirname "$0")/{case}-link"\n'
+        root = self.git_fixture("symlink-chains", files, [name for name in (*files, *links) if name not in missing.values()], links)
+        with self.under_root(root):
+            tracked = tracked_files()
+            self.assertEqual(tracked, {*files, *links} - set(missing.values()))
+            problems, _, resolved = source_completeness(tracked, {})
+            self.assertEqual(problems, [
+                f'Tools/s/in-{case}.sh: source "$(dirname "$0")/{case}-link": sources Tools/s/{case}-link, a symlink to '
+                f"{missing[case]}, which is untracked" for case in sorted(missing)])
+            self.assertEqual(resolved, 1)
+            # with the missing links tracked as well, the same tree has no problem
+            self.assertEqual(source_completeness(tracked | set(missing.values()), {})[::2], ([], 5))
 
     def test_every_tracked_shell_script_source_line_resolves_or_is_allowlisted(self):
         """M1-10t (M1-10s VERIFY F1, VERIFY-B LOW-2; fix pass 1): walk `git ls-files` for every shell script (a shell suffix or a
@@ -4557,6 +5239,22 @@ require_current_engine() { printf 'archive guard: %s\\n' "$*" >&2; return 84; }
                                     env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 84, result.stdout + result.stderr)
             self.assertEqual(result.stderr.strip(), f"archive guard: {flag}".strip())
+
+    def test_a_screenshot_run_that_saved_no_picture_fails(self):
+        # The UI test skips when a variable is missing, and xcodebuild passes a run of skipped tests.
+        script = ("""eval "$(sed -n '/^shots_run() {/,/^}/p' "$1")"
+shots="$2" pictures="$3"
+shots_device() { printf 'udid\\ttype\\truntime\\n'; }
+xcrun() { :; }
+xcode() { [[ "$pictures" == 0 ]] || { mkdir -p "$shots/$label/light" && : >"$shots/$label/light/01.png"; }; }
+shots_run phone 'iPhone'
+""")
+        for pictures in ("1", "0"):
+            with self.subTest(pictures=pictures):
+                result = subprocess.run(["bash", "-c", script, "_", str(ROOT / "Config/Scripts/test.sh"), str(self.work / f"shots-{pictures}"), pictures],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1 - int(pictures), result.stdout + result.stderr)
+                self.assertEqual("without saving a picture for phone" in result.stderr, pictures == "0", result.stderr)
 
     def test_lab_build_dry_run_does_not_require_engine(self):
         root = self.work / "lab-dry"
@@ -4986,34 +5684,49 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
             self.assertEqual(len({line.split()[0] for line in log.read_text().splitlines()}), 1)
 
     def test_xcodebuild_retention_never_prunes_a_live_log_or_this_runs_own(self):
-        """M1-23 fix 3: retention runs before this run's log exists, skips logs whose pid is alive or that are under
-        an hour old (a future mtime counts), and this run's own log is created 0600 whatever the umask."""
+        """M1-23 fix 3: retention runs before this run's log exists, skips logs whose pid is alive (however old) or that
+        are under an hour old (a future mtime counts), and this run's own log is created 0600 whatever the umask."""
         library = self.filter_library()
         sync = self.work / "overlap-sync"
         sync.mkdir()
         environment = os.environ | {"PATH": "/usr/bin:/bin", "WGEX_BUILD_ROOT": str(self.work / "builds"), "SYNC": str(sync)}
-        script = (f'source "{library}"; {{ echo "line-$TAG"; : >"$SYNC/ready-$TAG"; '
-                  'while [[ ! -e "$SYNC/go" ]]; do sleep 0.05; done; echo "tail-$TAG"; echo "** TEST FAILED **"; } '
+        script = (f'source "{library}"; {{ echo "line-$TAG"; '
+                  'while [[ -d "$SYNC" && ! -e "$SYNC/go" ]]; do sleep 0.05; done; echo "tail-$TAG"; echo "** TEST FAILED **"; } '
                   '| xcodebuild_filter shared; xcodebuild_finish shared 65 0')
-        children = {}
+        children, opened = {}, {}
         try:
-            for tag in "ABCD":  # each run starts only after the previous one has its log open, so all four overlap
+            # Each run starts only after the previous one has written to its log, so all four overlap and nothing touches
+            # an mtime set below. The log is found by the shell's pid, which names it.
+            for tag in "ABCD":
+                if tag == "D":
+                    # B and C are the newest two. A and a dead run are equally old, past the hour of grace, so only the
+                    # live pid can keep A's log when D's retention runs.
+                    dead = opened["A"].with_name("xcodebuild-shared-4000001.log")
+                    dead.write_text("dead\n")
+                    two_hours_ago = time.time() - 7200
+                    for log in (opened["A"], dead):
+                        os.utime(log, (two_hours_ago, two_hours_ago))
                 children[tag] = subprocess.Popen(["bash", "-c", script], env=environment | {"TAG": tag}, text=True,
                                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 for _ in range(400):
-                    if (sync / f"ready-{tag}").exists():
+                    log = next((self.work / "builds").glob(f"*/logs/xcodebuild-shared-{children[tag].pid}.log"), None)
+                    if log and log.read_text() == f"line-{tag}\n":
+                        opened[tag] = log
                         break
                     time.sleep(0.05)
                 else:
-                    self.fail(f"run {tag} never opened its log")
+                    self.fail(f"run {tag} never wrote to its log")
+            overlapping = self.kept_logs("shared")
             (sync / "go").write_text("")
             finished = {tag: child.communicate(timeout=120) for tag, child in children.items()}
         finally:
             for child in children.values():
                 if child.poll() is None:
                     child.kill()
+        self.assertEqual(overlapping, sorted(opened.values()))  # A's old live log is kept, the old dead one is pruned
         for tag, (stdout, stderr) in finished.items():
             with self.subTest(run=tag):
+                self.assertEqual(opened[tag].read_text(), f"line-{tag}\ntail-{tag}\n** TEST FAILED **\n")
                 self.assertEqual(children[tag].returncode, 65, stderr)
                 self.assertNotIn("no env-free log was kept", stdout)
                 self.assertIn("xcodebuild summary (shared):", stdout)
@@ -5091,7 +5804,11 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertEqual(xcodebuild_calls_without_filter('lab_mutate xcodebuild build \\\n  -scheme A 2>&1 |\n  xcodebuild_filter x\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter('x="$(xcodebuild -version)"\nxcodebuild -list -json\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter("xcodebuild build-for-testing -showBuildSettings >>f\n"), [])
-        self.assertEqual(xcodebuild_calls_without_filter('xcodebuild -create-xcframework "$@" -output o >/dev/null\n'), [])
+        for tail, unfiltered in ((">/dev/null", 0), ("> /dev/null", 0), ("1>/dev/null", 0), ("&>/dev/null", 0), (">/dev/null 2>&1", 0),
+                                 ("2>/dev/null", 1), ("2>/dev/null >build.log", 1), (">/dev/null >build.log", 1), ("", 1)):
+            with self.subTest(tail=tail):
+                call = f'xcodebuild -create-xcframework "$@" -output o {tail}\n'
+                self.assertEqual(len(xcodebuild_calls_without_filter(call)), unfiltered)
         self.assertEqual(xcodebuild_calls_without_filter("# xcodebuild build is described here\n"), [])
         for good in ('echo "run xcodebuild build"\n', "echo xcodebuild build next\n", 'echo "a; b"; xcodebuild -list\n',
                      'printf "; xcodebuild build\n"\n', "XCB=/usr/bin/xcodebuild\n", "XCB=xcodebuild\n",
@@ -5421,6 +6138,49 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
                     expected = 1 if status and command[0].endswith("packages-matrix.sh") else status
                     self.assertEqual(result.returncode, expected, output)
 
+    def test_hosted_tests_reuse_a_project_only_with_the_reviewed_package_pins(self):
+        """A kept project gets missing or moved pins back before Xcode reads it, and pins that Xcode moved fail the run."""
+        root = self.gate_tree()
+        stubs = self.stub_bin("pins-bin")
+        workspace = root / "WGEX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        reviewed = (root / "Config/Package.resolved").read_text()
+        moved = re.sub(r'"[0-9a-f]{40}"', f'"{"b" * 40}"', reviewed)
+        self.assertNotEqual(moved, reviewed)
+        (self.work / "moved.resolved").write_text(moved)
+        generated, calls, seen = root / "generated", self.work / "pins-calls", self.work / "pins-seen"
+        (root / "Config/Scripts/gen.sh").write_text(f'touch "{generated}"\n')
+        # Keeps its arguments and the pins it was given; "moves" stands for a resolution that left the reviewed revision.
+        (stubs / "xcodebuild").write_text(f"""#!/bin/bash
+echo "$*" >"{calls}"
+cp "{workspace}" "{seen}"
+[[ "$STUB_SCENARIO" != moves ]] || cp "{self.work}/moved.resolved" "{workspace}"
+exit "$STUB_XCODEBUILD_STATUS"
+""")
+        restored, differ = "installing Config/Package.resolved", "pins differ from Config/Package.resolved"
+        for target, action in (("mac", "build-for-testing"), ("ios", "test")):
+            for name, before, scenario, status, expected in (
+                    ("matching", reviewed, "keeps", 0, 0), ("missing", None, "keeps", 0, 0), ("changed", moved, "keeps", 0, 0),
+                    ("unreadable", "not json", "keeps", 0, 0), ("moved by the build", reviewed, "moves", 0, 1),
+                    ("failed build", reviewed, "keeps", 65, 65), ("failed build that moved them", reviewed, "moves", 65, 65)):
+                with self.subTest(target=target, pins=name):
+                    for leftover in (calls, seen):
+                        leftover.unlink(missing_ok=True)
+                    if before is None:
+                        workspace.unlink()
+                    else:
+                        workspace.write_text(before)
+                    result = self.run_gate(root, ["Config/Scripts/test.sh", target], f"{stubs}:/usr/bin:/bin", scenario, status)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, expected, output)
+                    self.assertFalse(generated.exists(), "a current project is not generated again")
+                    self.assertEqual(seen.read_text(), reviewed, "Xcode starts from the reviewed pins")
+                    self.assertEqual(restored in output, before != reviewed, output)
+                    self.assertEqual(differ in output, expected == 1, output)
+                    self.assertEqual("Mac test bundles built" in output, target == "mac" and expected == 0, output)
+                    arguments = calls.read_text().split()
+                    self.assertEqual(arguments[0], action)
+                    self.assertLessEqual({"-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates"}, set(arguments))
+
     def test_doctor_simulator_rows_do_not_depend_on_tmpdir_and_validate_the_retry_wait(self):
         """M1-23: doctor's simctl retry works with TMPDIR missing, waits only 0-30 whole seconds (else 5), reports errors."""
         tree = self.work / "doctor-tree"
@@ -5447,6 +6207,13 @@ if [[ "$1 $2 $3" == "simctl list runtimes" ]]; then
     exit 1
   fi
   [[ "$STUB_SIMCTL" != silent ]] || exit 3
+  if [[ "$STUB_SIMCTL" == partial || "$STUB_SIMCTL" == hang || ( "$STUB_SIMCTL" == partialonce && "$count" == 1 ) ]]; then
+    echo "iOS 27.0 (partial) - com.apple.test"
+    echo "tvOS 27.0 (partial) - com.apple.test"
+    [[ "$STUB_SIMCTL" != hang ]] || exec /bin/sleep 60
+    echo "CoreSimulatorService connection interrupted" >&2
+    exit 1
+  fi
   echo "== Runtimes =="
   echo "iOS 27.0 (24A434) - com.apple.CoreSimulator.SimRuntime.iOS-27-0"
   exit 0
@@ -5457,14 +6224,27 @@ exec /usr/bin/xcrun "$@"
         for executable in stubs.iterdir():
             executable.chmod(0o755)
 
+        # The caller's TMPDIR is shared: another shard's doctor may have its error file there. The ordinary cases get a directory
+        # of their own, and an unrelated file in the shared one must neither fail this test nor be removed by it.
+        shared, ordinary = self.work / "doctor-shared-tmp", self.work / "doctor-retry-tmp"
+        for directory in (shared, ordinary):
+            directory.mkdir()
+        (shared / "wgex-doctor-simctl.OTHER1").touch()
+        caller = patch.dict(os.environ, {"TMPDIR": str(shared)})
+        caller.start()
+        self.addCleanup(caller.stop)
+
         def doctor(index, mode, retry=None, tmpdir=None):
             counter, sleeps = self.work / f"count-{index}", self.work / f"sleeps-{index}"
             environment = os.environ | {"PATH": f"{stubs}:{os.environ['PATH']}", "STUB_SIMCTL": mode, "WGEX_OFFLINE": "1",
                                         "STUB_COUNT": str(counter), "STUB_SLEEPS": str(sleeps),
-                                        "TMPDIR": tmpdir or os.environ["TMPDIR"]}
+                                        "TMPDIR": tmpdir or str(ordinary)}
             environment.pop("WGEX_DOCTOR_SIMCTL_RETRY_SECONDS", None)
             if retry is not None:
                 environment["WGEX_DOCTOR_SIMCTL_RETRY_SECONDS"] = retry
+            environment.pop("WGEX_SIMCTL_LIST_DEADLINE", None)
+            if mode == "hang":
+                environment["WGEX_SIMCTL_LIST_DEADLINE"] = "2"
             result = subprocess.run(["bash", str(tree / "Tools/doctor/doctor.sh")], env=environment, capture_output=True, text=True)
             rows = {os_name: re.search(rf"^(OK|FAIL|WARN) +simulator {os_name} +(.*)$", result.stdout, re.M)
                     for os_name in ("iOS", "tvOS")}
@@ -5481,6 +6261,9 @@ exec /usr/bin/xcrun "$@"
             "TMPDIR missing, fail once": ("failonce", "0", missing),
             "TMPDIR missing, always fail": ("fail", "0", missing),
             "TMPDIR missing, silent exit 3": ("silent", "0", missing),
+            "partial output, always fail": ("partial", "0", None),
+            "partial output, always time out": ("hang", "0", None),
+            "partial output, fail once": ("partialonce", "0", None),
             **{f"retry {value!r}": ("failonce", value, None) for value in ("-1", "31", "5m", "abc", "1.5", "")},
         }
         from concurrent.futures import ThreadPoolExecutor
@@ -5511,10 +6294,22 @@ exec /usr/bin/xcrun "$@"
         self.assertEqual(row("TMPDIR missing, always fail", "iOS"), ("FAIL", "simctl unavailable: exit status 1"))
         self.assertEqual(row("TMPDIR missing, silent exit 3", "iOS"), ("FAIL", "simctl unavailable: exit status 3"))
         self.assertEqual(results["TMPDIR missing, silent exit 3"][2], 2)
+        # what a failed or timed-out attempt printed before it ended is no evidence of a runtime
+        for name, error in (("partial output, always fail", "CoreSimulatorService connection interrupted"),
+                            ("partial output, always time out", "simctl list runtimes timed out after 2 s")):
+            with self.subTest(name):
+                self.assertEqual(row(name, "iOS"), ("FAIL", f"simctl unavailable: {error}"))
+                self.assertEqual(row(name, "tvOS"), ("WARN", f"simctl unavailable: {error}"))
+                self.assertEqual(results[name][2], 2)
+        self.assertEqual(row("partial output, fail once", "iOS"), ("OK", "iOS 27.0 (24A434)"))
+        self.assertEqual(row("partial output, fail once", "tvOS"),
+                         ("WARN", "no tvOS 27 runtime (download pending, ticket P0-11)"))
+        self.assertEqual(results["partial output, fail once"][2], 2)
         for value in ("-1", "31", "5m", "abc", "1.5", ""):
             with self.subTest(retry=value):
                 self.assertEqual(results[f"retry {value!r}"][3], ["5"])
-        self.assertEqual([path.name for path in Path(os.environ["TMPDIR"]).glob("wgex-doctor-simctl.*")], [])
+        self.assertEqual([path.name for path in ordinary.glob("wgex-doctor-simctl.*")], [])
+        self.assertEqual([path.name for path in shared.iterdir()], ["wgex-doctor-simctl.OTHER1"])
 
     # Knobs (STUB_SIM, comma separated): list-sleep (a hung list), devices-empty / devices-empty-once (the device list has
     # no runtime entries, always / on its first answer), runtimes-empty / runtimes-empty-once (no runtimes listed),
@@ -5616,8 +6411,8 @@ else:
         return stubs, state, world / "simctl-calls", {"STUB_SIM_STATE": str(state), "STUB_SIM_LOG": str(world / "simctl-calls"),
                                                        "STUB_XCODEBUILD_CALLS": str(world / "xcodebuild-calls")}
 
-    def ios_test_tree(self):
-        root = self.work / "ios-tree"
+    def ios_test_tree(self, parent=""):
+        root = self.work / parent / "ios-tree"
         for name in ("Config/Scripts/lib.sh", "Config/Scripts/test.sh"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             self.copy_source(ROOT / name, root / name)
@@ -5627,6 +6422,11 @@ else:
         pin_fixture_project(root, "name: fixture\n")
         stamp_fixture_project(root)
         return root
+
+    @staticmethod
+    def checkout_key(root):
+        """The simulator key of a run without a stable key, computed here on its own: <checkout name>-<path digest>."""
+        return f"{root.name}-{hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:12]}"
 
     def run_hosted(self, root, world, target, key):
         stubs, _, _, extra = world
@@ -5703,15 +6503,45 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         names = sorted(device["name"] for devices in json.loads(world[1].read_text())["devices"].values() for device in devices
                        if device["name"].startswith("WGEX "))
-        self.assertEqual(names, ["WGEX iPhone coretrack001", "WGEX iPhone ios-tree"])
+        self.assertEqual(names, ["WGEX iPhone coretrack001", f"WGEX iPhone {self.checkout_key(root)}"])
         self.assertEqual(len([call for call in self.simctl_calls(world) if call[1] == "create"]), 2)
         destinations = self.xcodebuild_destinations(world)
         self.assertEqual(len(set(destinations[:3])), 1)
         self.assertNotEqual(destinations[0], destinations[3])
 
+    def test_same_named_checkouts_do_not_share_an_interactive_simulator_device(self):
+        """Two checkouts with one directory name get a device each without a stable key, and doctor looks up the one the tests use."""
+        roots = [self.ios_test_tree(parent) for parent in ("one", "two")]
+        world = self.simulator_world("sim-same-name")
+        for session in ({}, {"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, {"CLEAN_DEV_SESSION": "c-14e0dd4f8472"}):
+            for root in roots:
+                result = self.run_hosted(root, world, "ios", session)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        owned = {device["name"]: device["udid"] for devices in json.loads(world[1].read_text())["devices"].values()
+                 for device in devices if device["name"].startswith("WGEX ")}
+        names = [f"WGEX iPhone {self.checkout_key(root)}" for root in roots]
+        self.assertEqual(len(set(names)), 2)
+        self.assertEqual(sorted(owned), sorted(names))
+        self.assertEqual(self.xcodebuild_destinations(world), [f"id={owned[name]}" for name in names] * 3)
+        # a stable key still names the device whatever the checkout
+        for root in roots:
+            result = self.run_hosted(root, world, "ios", {"CLEAN_DEV_SESSION": "x-coretrack001"})
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("test: simulator WGEX iPhone coretrack001 ", result.stdout)
+        self.assertEqual(len(set(self.xcodebuild_destinations(world)[6:])), 1)
+        for name in ("Tools/doctor/doctor.sh", "Toolchain.lock"):
+            (roots[1] / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, roots[1] / name)
+        env = {name: value for name, value in os.environ.items() if name != "CODEX_THREAD_ID"}
+        env |= {"PATH": f"{world[0]}:{os.environ['PATH']}", "WGEX_OFFLINE": "1", "CLEAN_DEV_SESSION": "c-000000000000"} | world[3]
+        result = subprocess.run(["bash", str(roots[1] / "Tools/doctor/doctor.sh")], env=env, capture_output=True, text=True)
+        self.assertEqual(re.findall(r"^INFO +wgex simulator +(.*)$", result.stdout, re.M),
+                         [f"{names[1]} (present, {owned[names[1]]})"], result.stdout + result.stderr)
+
     def test_simulator_key_is_ascii_distinct_and_never_empty(self):
-        """M1-26 fix 6: LC_ALL=C reduction; "_" and "-" stay distinct; short keys whole; an empty key uses the checkout name."""
+        """M1-26 fix 6: LC_ALL=C reduction; "_" and "-" stay distinct; short keys whole; an empty key uses the checkout key."""
         root = self.ios_test_tree()
+        checkout = self.checkout_key(root)
         cases = [  # (environment, expected device name)
             ({"CLEAN_DEV_SESSION": "x-coretrack001"}, "coretrack001"),
             ({"CLEAN_DEV_SESSION": "x-ab_cd-ef"}, "ab.cd-ef"),
@@ -5722,11 +6552,11 @@ else:
             ({"CODEX_THREAD_ID": "019a-wgexcoretrack001"}, "wgexcoretrack001"[-12:]),
             ({"CLEAN_DEV_SESSION": "x-xxxxcaf\u00e9ab12", "LC_ALL": "en_US.UTF-8"}, "xxxxcafab12"),
             ({"CLEAN_DEV_SESSION": "x-ab.cd"}, "abcd"),
-            ({"CLEAN_DEV_SESSION": "x-!!!"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "x-"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "c-"}, "ios-tree"),
-            ({}, "ios-tree"),
+            ({"CLEAN_DEV_SESSION": "x-!!!"}, checkout),
+            ({"CLEAN_DEV_SESSION": "x-"}, checkout),
+            ({"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, checkout),
+            ({"CLEAN_DEV_SESSION": "c-"}, checkout),
+            ({}, checkout),
         ]
         for extra, key in cases:
             with self.subTest(extra=extra):
@@ -5815,6 +6645,22 @@ else:
             rows[case] = found[0][1]
         self.assertEqual(rows["absent"], "WGEX iPhone coretrack001 (will be created on first hosted test)")
         self.assertEqual(rows["present"], "WGEX iPhone coretrack001 (present, ABCDEF01-2345-6789-ABCD-EF0123456789)")
+
+    def test_doctor_names_a_refused_build_base_as_the_reason_for_no_simulator_name(self):
+        """Without a stable key the name needs the build folder: the row gives the resolver's reason, not a missing key."""
+        tree = self.work / "doctor-base-tree"
+        for name in ("Tools/doctor/doctor.sh", "Toolchain.lock"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, tree / name)
+        world = self.simulator_world("doctor-base")
+        env = {name: value for name, value in os.environ.items() if name != "CODEX_THREAD_ID"}
+        env |= {"PATH": f"{world[0]}:{os.environ['PATH']}", "WGEX_OFFLINE": "1", "CLEAN_DEV_SESSION": "c-19cbe308d40f",
+                "WGEX_BUILD_ROOT": "relative/builds"} | world[3]
+        result = subprocess.run(["bash", str(tree / "Tools/doctor/doctor.sh")], env=env, capture_output=True, text=True)
+        rows = re.findall(r"^(\w+) +wgex simulator +(.*)$", result.stdout, re.M)
+        self.assertEqual(len(rows), 1, result.stdout + result.stderr)
+        self.assertEqual(rows[0][0], "INFO")
+        self.assertRegex(rows[0][1], r"^no name: build_root: WGEX_BUILD_ROOT/build base must be absolute")
 
     # ---- M1-26 fix pass 1: no leaked or half-made devices, runtime-checked reuse, bounded simctl calls, sim-prune ----
 
@@ -6502,6 +7348,80 @@ echo "$status $out"'''
                      "GIT_CONFIG_PARAMETERS", "GIT_OPTIONAL_LOCKS"):
             self.assertEqual(knobs.dropped({name: "x"}), [name])
 
+    def staged_proof_fixture(self, name):
+        """(tree, tools, record): a scratch checkout holding staged-tree.py, with a.txt staged and then edited, b.txt edited but
+        not staged, and docs/new.md untracked. Its licence check and the `just` in tools stand in for the two lint children:
+        each appends its label, the GIT_* names it inherited and the repository and files that git shows it to record."""
+        tree, tools, record = self.work / name, self.work / f"{name}-bin", self.work / f"{name}-record"
+        for source in ("Config/Scripts/lib.sh", "Config/Scripts/tests/staged-tree.py"):
+            (tree / source).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / source, tree / source)
+        (tree / "Tools/lint").mkdir(parents=True)
+        (tree / "docs").mkdir()
+        tools.mkdir()
+        probe = ('#!/bin/bash\nset -eu\n{ echo "child %s"; env | sed -n "s/^\\(GIT_[A-Z_]*\\)=.*/inherited \\1/p"\n'
+                 'echo "top $(git rev-parse --show-toplevel)"; git ls-files | sed "s/^/file /"\n'
+                 'echo "a $(git show :a.txt)"; } >>"$WGEX_STAGED_PROOF_RECORD"\n')
+        (tree / "Tools/lint/check-licences.sh").write_text(probe % "licences")
+        (tools / "just").write_text(probe % "lint")
+        (tools / "just").chmod(0o755)
+        for file in ("a.txt", "b.txt"):
+            (tree / file).write_text("committed\n")
+        for arguments in (["init", "-q", "--template="], ["add", "-A"],
+                          ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                           "commit", "-qm", "fixture"]):
+            subprocess.run(["git", "-C", str(tree), *arguments], check=True, capture_output=True, timeout=60)
+        (tree / "a.txt").write_text("staged\n")
+        subprocess.run(["git", "-C", str(tree), "add", "a.txt"], check=True, capture_output=True, timeout=60)
+        for file in ("a.txt", "b.txt"):
+            (tree / file).write_text("working\n")
+        (tree / "docs/new.md").write_text("new\n")
+        return tree, tools, record
+
+    def test_staged_tree_proof_never_writes_to_a_caller_selected_index(self):
+        """An absolute GIT_INDEX_FILE (or GIT_DIR) made the proof's `git add -A` stage the disposable copy in the caller's own
+        index, and the hash comparison saw it only afterwards. The proof now drops every GIT_* name before its first git
+        command, so the source index, an alternate index and another repository stay byte-identical in every case, while the
+        ordinary run and both lint children still see the whole copy staged."""
+        tree, tools, record = self.staged_proof_fixture("staged-proof")
+        index, alternate = tree / ".git/index", self.work / "alternate-index"
+        shutil.copy(index, alternate)
+        other = self.work / "staged-proof-other"
+        subprocess.run(["git", "init", "-q", "--template=", str(other)], check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "-C", str(other), "add", "-A"], check=True, capture_output=True, timeout=60)
+
+        def snapshot():
+            files = [path for top in (tree / ".git", other / ".git") for path in sorted(top.rglob("*")) if path.is_file()]
+            return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in files + [alternate]}
+
+        cases = {"ordinary": {},
+                 "source index": {"GIT_INDEX_FILE": str(index)},
+                 "alternate index": {"GIT_INDEX_FILE": str(alternate)},
+                 "source repository": {"GIT_DIR": str(tree / ".git"), "GIT_WORK_TREE": str(tree)},
+                 "other repository": {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other),
+                                      "GIT_OBJECT_DIRECTORY": str(other / ".git/objects"), "GIT_EDITOR": "true"}}
+        for case, extra in cases.items():
+            with self.subTest(case):
+                record.write_text("")
+                before = snapshot()
+                env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_STAGED_PROOF_RECORD": str(record),
+                                    "WGEX_BUILD_ROOT": str(self.work / "staged-proof-builds")} | extra
+                result = subprocess.run([sys.executable, "-I", str(tree / "Config/Scripts/tests/staged-tree.py")], env=env,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+                self.assertIn("1 new files all staged; real index byte hash unchanged", result.stdout)
+                notice = f"staged-tree: dropped {len(extra)} inherited GIT_* variables\n"
+                self.assertEqual(notice in result.stdout, bool(extra), result.stdout)
+                lines = record.read_text().splitlines()
+                self.assertEqual([line for line in lines if line.startswith("child ")], ["child licences", "child lint"])
+                self.assertEqual([line for line in lines if line.startswith("inherited ")], [])
+                tops = [line for line in lines if line.startswith("top ")]
+                self.assertEqual((len(tops), len(set(tops))), (2, 1))
+                self.assertTrue(tops[0].endswith("/staged-tree"), tops)
+                for line in ("file a.txt", "file b.txt", "file docs/new.md", "a working"):
+                    self.assertEqual(lines.count(line), 2, (line, lines))
+
     def test_xdg_config_home_cannot_run_a_git_hook_or_blind_the_gate(self):
         """M1-10x fix 2 item 1 (FIX1-VERIFY F1): git reads $XDG_CONFIG_HOME/git/config as global configuration, the same
         channel as GIT_CONFIG_GLOBAL. A core.fsmonitor hook there ran inside the prose step, deleted the planted line and turned
@@ -6943,10 +7863,9 @@ echo "$status $out"'''
         self.assertIn("WGEX_LAB_BUILD, WGEX_OWN_MAC_BUILD", both.stderr)
 
 
-    def test_release_link_checks_own_mac_marker_in_both_products(self):
-        """Synthetic products exercise both modes and each Mac binary without launching either product."""
+    def release_link_tools(self):
+        """A folder with stand-ins for the tools that check-link.sh --release runs, and a daemon file it accepts."""
         import struct
-        marker = "Apple Development: Example Developer (A1B2C3D4E5)"
         bins = self.work / "link-bin"
         bins.mkdir()
         for name, script in {
@@ -6957,16 +7876,57 @@ echo "$status $out"'''
             path = bins / name
             path.write_text(script)
             path.chmod(0o755)
+        header = bytes.fromhex("cffaedfe") + struct.pack("<7I", 0x0100000C, 0, 2, 1, 16, 0, 0)
+        command = struct.pack("<IIII", 0x1D, 16, 48, 32)
+        signature = (struct.pack(">III", 0xFADE0CC0, 32, 1) + struct.pack(">II", 9, 20)
+                     + struct.pack(">II", 0xFADE8181, 16) + bytes(8))
+        return bins, header + command + signature
+
+    def test_release_link_checks_the_mac_products_whatever_the_folder_is_called(self):
+        """Only the target decides what is checked: a build folder named after the simulator must not skip the Mac products."""
+        bins, daemon = self.release_link_tools()
+        products = self.work / "simulator-builds/Products"
+        mac = tuple("Release/WGEX.app/Contents/" + name for name in ("MacOS/WGEXDaemon", "MacOS/WGEX", "Helpers/wgex"))
+        simulators = tuple(f"Release-{platform}/WGEX.app/WGEX" for platform in ("iphonesimulator", "appletvsimulator"))
+        for name in mac + simulators:
+            path = products / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(daemon + b"daemon\n" if name == mac[0] else b"client\n")
+        env = os.environ | {"PATH": f"{bins}:{os.environ['PATH']}"}
+
+        def check(platform):
+            result = subprocess.run(["bash", str(ROOT / "Engine/scripts/check-link.sh"), "--release", platform, "ordinary", str(products)],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            return result, re.findall(r"Release nm \+ strings: clean (\S+)", result.stdout)
+
+        for platform, wanted in (("mac", mac), ("all", mac + simulators)):
+            result, checked = check(platform)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(checked, list(wanted))
+        for name in mac:
+            with self.subTest(product=name):
+                path = products / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"FakeTunnelBackend\n")
+                result, _ = check("mac")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Release contains lab/testing symbols or strings: " + name, result.stderr)
+                path.write_bytes(original)
+        (products / mac[2]).unlink()
+        result, _ = check("mac")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing Release product", result.stderr)
+
+    def test_release_link_checks_own_mac_marker_in_both_products(self):
+        """Synthetic products exercise both modes and each Mac binary without launching either product."""
+        marker = "Apple Development: Example Developer (A1B2C3D4E5)"
+        bins, daemon = self.release_link_tools()
         products = self.work / "link-builds" / checkout_folder(ROOT) / "derived-data/Build/Products/Release/WGEX.app/Contents/MacOS"
         products.mkdir(parents=True)
         # The command line helper ships inside the app and is scanned for forbidden names like the two main binaries.
         helper = products.parent / "Helpers/wgex"
         helper.parent.mkdir()
         helper.write_text("cli\n")
-        header = bytes.fromhex("cffaedfe") + struct.pack("<7I", 0x0100000C, 0, 2, 1, 16, 0, 0)
-        command = struct.pack("<IIII", 0x1D, 16, 48, 32)
-        signature = (struct.pack(">III", 0xFADE0CC0, 32, 1) + struct.pack(">II", 9, 20)
-                     + struct.pack(">II", 0xFADE8181, 16) + bytes(8))
         env = os.environ | {"PATH": f"{bins}:{os.environ['PATH']}", "WGEX_BUILD_ROOT": str(self.work / "link-builds"),
                             "WGEX_OWN_MAC_LEAF": marker}
         for mode, daemon_marker, app_marker, expected in (
@@ -6975,8 +7935,7 @@ echo "$status $out"'''
             ("own-mac", True, False, 1), ("own-mac", False, False, 1),
         ):
             with self.subTest(mode=mode, daemon_marker=daemon_marker, app_marker=app_marker):
-                (products / "WGEXDaemon").write_bytes(header + command + signature +
-                                                       (marker if daemon_marker else "daemon").encode() + b"\n")
+                (products / "WGEXDaemon").write_bytes(daemon + (marker if daemon_marker else "daemon").encode() + b"\n")
                 (products / "WGEX").write_text((marker if app_marker else "app") + "\n")
                 arguments = ["bash", str(ROOT / "Engine/scripts/check-link.sh"), "--release", "mac"]
                 result = subprocess.run(arguments + ([mode] if mode else []),
@@ -7922,6 +8881,10 @@ else:
 import json, os, pathlib, plistlib, sys
 with (pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "xcodebuild-calls").open("a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
+status = json.loads((pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "control.json").read_text()).get("build", 0)
+if status:
+    print("** BUILD FAILED **")
+    sys.exit(status)
 print("** BUILD SUCCEEDED **")
 # Like Xcode, leave the product with the expanded engine revision that build.sh asserts (unless a test staged its own).
 args = sys.argv[1:]
@@ -8008,6 +8971,54 @@ if args[0] == "archive":
                 device[key] = value
         return device
 
+    # Inside an outer sandbox lib.sh adds the nested-sandbox flags (a probe of the caller's environment); they are no
+    # signing or build setting, so the simulator assertion is about everything else.
+    SANDBOX_FLAGS = ("-IDEPackageSupportDisableManifestSandbox=YES", "-IDEPackageSupportDisablePluginExecutionSandbox=YES",
+                     "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "ENABLE_USER_SCRIPT_SANDBOXING=NO")
+
+    def options(self, call):
+        """The words of an xcodebuild call without the build directories it was given: their names come from TMPDIR, so they
+        may hold any word. Only an operand inside the builds directory is left out; an option in its place stays."""
+        return [word for index, word in enumerate(call)
+                if call[max(index - 1, 0)] not in ("-derivedDataPath", "-archivePath")
+                or not Path(word).is_relative_to(self.builds)]
+
+    def forbidden_in_device_build(self, call):
+        return [word for word in self.options(call)
+                if re.search(r"(?i)archive|export|distribution|developer id|WGEX_BUNDLE_ID_BASE", word)]
+
+    def forbidden_in_simulator_build(self, call):
+        return [word for word in self.options(call) if word == "-allowProvisioningUpdates"
+                or "=" in word and not word.startswith("generic/") and word not in self.SANDBOX_FLAGS]
+
+    def forbidden_in_store_archive(self, call):
+        return [word for word in self.options(call)
+                if re.search(r"(?i)exportArchive|upload|altool|notar|WGEX_LAB_BUILD", word)]
+
+    def test_forbidden_options_are_told_from_scratch_directory_names(self):
+        cases = (
+            (("ios-device",), self.forbidden_in_device_build,
+             ("archive", "-exportArchive", "-exportOptionsPlist", "CODE_SIGN_IDENTITY=Developer ID Application",
+              "WGEX_BUNDLE_ID_BASE=org.example")),
+            (("ios",), self.forbidden_in_simulator_build, ("-allowProvisioningUpdates", "CODE_SIGN_STYLE=Manual")),
+            (("ios-store", "release", self.TEAM), self.forbidden_in_store_archive,
+             ("-exportArchive", "upload", "WGEX_LAB_BUILD=1")),
+        )
+        for folder in ("archive", "foo=bar", "upload"):
+            self.builds = self.work / folder / "builds"
+            self.builds.mkdir(parents=True)
+            for args, forbidden, words in cases:
+                with self.subTest(folder=folder, args=args):
+                    result = self.run_script("Config/Scripts/build.sh", *args, extra={"CLEAN_DEV_BUILDS": str(self.builds)})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    call = self.calls("xcodebuild-calls")[-1]
+                    self.assertTrue(any(folder in word for word in call), call)
+                    self.assertEqual(forbidden(call), [])
+                    for word in words:
+                        self.assertEqual(forbidden([*call, word]), [word])
+                        # Not hidden either when it stands where a directory belongs.
+                        self.assertEqual(forbidden([*call, "-derivedDataPath", word]), [word])
+
     # --- just build ios-device -------------------------------------------------------------------------------------------
 
     def test_device_build_uses_development_signing_only(self):
@@ -8029,8 +9040,7 @@ if args[0] == "archive":
                                 "CODE_SIGN_IDENTITY=Apple Development", "PROVISIONING_PROFILE_SPECIFIER=",
                                 "WGEX_RESTRICTED_ENTITLEMENTS=YES"):
                     self.assertIn(setting, call)
-                for word in call:
-                    self.assertNotRegex(word, r"(?i)archive|export|distribution|developer id|WGEX_BUNDLE_ID_BASE")
+                self.assertEqual(self.forbidden_in_device_build(call), [])
                 self.assertIn("Debug-iphoneos", result.stdout)
                 self.assertIn("--configuration Debug", (self.work / "steps").read_text())
 
@@ -8039,12 +9049,23 @@ if args[0] == "archive":
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         (call,) = self.calls("xcodebuild-calls")
         self.assertIn("generic/platform=iOS Simulator", call)
-        # Inside an outer sandbox lib.sh adds the nested-sandbox flags (a probe of the caller's environment); they are no
-        # signing or build setting, so the assertion is about everything else.
-        sandbox = ("-IDEPackageSupportDisableManifestSandbox=YES", "-IDEPackageSupportDisablePluginExecutionSandbox=YES",
-                   "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "ENABLE_USER_SCRIPT_SANDBOXING=NO")
-        self.assertEqual([word for word in call if "=" in word and not word.startswith("generic/") and word not in sandbox], [])
-        self.assertNotIn("-allowProvisioningUpdates", call)
+        self.assertEqual(self.forbidden_in_simulator_build(call), [])
+
+    def test_tv_build_never_asks_for_simulator_runtimes(self):
+        """The generic destination needs no installed runtime, so a slow or failing simctl can neither delay nor mislabel the
+        build: xcodebuild runs once, xcrun never, and the status is xcodebuild's own."""
+        for status in (0, 65):
+            with self.subTest(xcodebuild_status=status):
+                (self.work / "xcodebuild-calls").unlink(missing_ok=True)
+                self.control({"build": status})
+                result = self.run_script("Config/Scripts/build.sh", "tv")
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                (call,) = self.calls("xcodebuild-calls")
+                pairs = {call[index]: call[index + 1] for index in range(len(call) - 1) if call[index].startswith("-")}
+                self.assertEqual((call[0], pairs["-scheme"], pairs["-destination"]),
+                                 ("build", "WGEX-TV", "generic/platform=tvOS Simulator"))
+                self.assertEqual(self.calls("xcrun-calls"), [])
+                self.assertNotIn("runtime", result.stdout + result.stderr)
 
     def test_device_build_refusals_build_nothing(self):
         cases = (
@@ -8068,6 +9089,91 @@ if args[0] == "archive":
         self.assertEqual(unknown.returncode, 2)
         self.assertIn("expected mac, ios, ios-device, ios-store, tv or all", unknown.stderr)
 
+    # --- just build all -------------------------------------------------------------------------------------------------
+
+    def prepare_all_builds(self):
+        """Records each engine check beside the generator calls and stages products for the three platforms. xcodebuild exits
+        with the `ios_status` of control.json for the iOS build, the engine check with its `engine_status`."""
+        (self.tree / "Config/Scripts/build.sh").chmod(0o755)  # `all` runs the script itself, as in a checkout
+        self.put("Engine/scripts/source-digest.py", '''import json, os, pathlib, sys
+work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
+with (work / "steps").open("a") as steps:
+    steps.write("source-digest.py\\n")
+sys.exit(json.loads((work / "control.json").read_text()).get("engine_status", 0))
+''')
+        self.stub("xcodebuild", '''#!/usr/bin/env python3
+import json, os, pathlib, plistlib, sys
+work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
+args = sys.argv[1:]
+with (work / "xcodebuild-calls").open("a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+option = lambda name: args[args.index(name) + 1]
+if option("-scheme") == "WGEX-iOS":
+    status = json.loads((work / "control.json").read_text()).get("ios_status", 0)
+    if status:
+        print("** BUILD FAILED **")
+        sys.exit(status)
+products = pathlib.Path(option("-derivedDataPath")) / "Build/Products"
+info = products / {"WGEX-Mac": "Debug/WGEX.app/Contents/Info.plist",
+                   "WGEX-iOS": "Debug-iphonesimulator/WGEX.app/Info.plist",
+                   "WGEX-TV": "Debug-appletvsimulator/WGEX.app/Info.plist"}[option("-scheme")]
+info.parent.mkdir(parents=True, exist_ok=True)
+info.write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
+print("** BUILD SUCCEEDED **")
+''')
+        self.stub("plutil", '''#!/usr/bin/env python3
+import plistlib, sys
+assert sys.argv[1] == "-extract" and sys.argv[3:6] == ["raw", "-o", "-"], sys.argv
+print(plistlib.load(open(sys.argv[6], "rb"))[sys.argv[2]])
+''')
+
+    def preparation_steps(self):
+        steps = (self.work / "steps").read_text().splitlines()
+        return [Path(line.split()[0]).name for line in steps]
+
+    def built_schemes(self):
+        return [call[call.index("-scheme") + 1] for call in self.calls("xcodebuild-calls")]
+
+    PREPARATION = ["source-digest.py", "gen.sh", "generate-build-identifiers.sh"]
+
+    def test_all_prepares_once_for_each_platform_in_order(self):
+        self.prepare_all_builds()
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.built_schemes(), ["WGEX-Mac", "WGEX-iOS", "WGEX-TV"])
+        self.assertEqual(self.preparation_steps(), self.PREPARATION * 3)
+
+    def test_one_platform_prepares_once(self):
+        self.prepare_all_builds()
+        for platform, scheme in (("mac", "WGEX-Mac"), ("ios", "WGEX-iOS"), ("tv", "WGEX-TV")):
+            with self.subTest(platform=platform):
+                for name in ("steps", "xcodebuild-calls"):
+                    (self.work / name).unlink(missing_ok=True)
+                result = self.run_script("Config/Scripts/build.sh", platform, "debug")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.built_schemes(), [scheme])
+                self.assertEqual(self.preparation_steps(), self.PREPARATION)
+
+    def test_all_stops_at_a_failing_ios_build_with_its_status(self):
+        self.prepare_all_builds()
+        self.control({"ios_status": 37})
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertEqual(self.built_schemes(), ["WGEX-Mac", "WGEX-iOS"])
+
+    def test_all_builds_nothing_with_a_stale_engine_or_an_unknown_configuration(self):
+        self.prepare_all_builds()
+        self.control({"engine_status": 3})
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(self.preparation_steps(), ["source-digest.py"])
+        (self.work / "steps").unlink()
+        result = self.run_script("Config/Scripts/build.sh", "all", "fast")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("unknown configuration: fast", result.stderr)
+        self.assertFalse((self.work / "steps").exists())
+        self.assertEqual(self.calls("xcodebuild-calls"), [])
+
     # --- just build ios-store -------------------------------------------------------------------------------------------
 
     def test_store_archive_is_signed_for_the_owners_team_and_never_exports_or_uploads(self):
@@ -8083,8 +9189,7 @@ if args[0] == "archive":
         for setting in ("-allowProvisioningUpdates", "CODE_SIGN_STYLE=Automatic", "DEVELOPMENT_TEAM=" + self.TEAM,
                         "PROVISIONING_PROFILE_SPECIFIER=", "WGEX_RESTRICTED_ENTITLEMENTS=YES"):
             self.assertIn(setting, call)
-        for word in call:
-            self.assertNotRegex(word, r"(?i)exportArchive|upload|altool|notar|WGEX_LAB_BUILD")
+        self.assertEqual(self.forbidden_in_store_archive(call), [])
         self.assertEqual(self.calls("xcrun-calls"), [])
         self.assertIn("--configuration Release", (self.work / "steps").read_text())
         self.assertIn("nothing was exported or uploaded", result.stdout)
@@ -8364,22 +9469,179 @@ class JobsCapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(self.recorded(), r"swift test -j 2 ")
 
+    # A command that compiles. The action may be a shell variable, as in the xcode function of test.sh.
+    CALL = re.compile(r"""(?<![\w./-])(swift|go|xcodebuild) (?:build(?:-for-testing)?|test(?:-without-building)?|archive|vet|run|"""
+                      r""""?\$\{?\w+\}?"?)(?![\w-])""")
+    JOB_FLAG = {"swift": "-j", "go": "-p", "xcodebuild": "-jobs"}
+
+    @classmethod
+    def uncapped(cls, text):
+        """The numbered lines with a compiler command whose own arguments, on that line, lack the job flag with WGEX_JOBS."""
+        found = []
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("#", "printf ")) or "echo " in stripped or "label=" in stripped:
+                continue
+            command = re.sub(r"""\b(step|skip) "[^"]*\"""", r"\1", line)  # the label of a lint step names its command
+            for call in cls.CALL.finditer(command):
+                cap = rf"""[^|;&]*?\s{cls.JOB_FLAG[call[1]]} "\$(?:WGEX_JOBS|\{{WGEX_JOBS:?-3\}})"(?=\s|$)"""
+                if not re.match(cap, command[call.end():]):
+                    found.append((number, stripped))
+        return found
+
     def test_every_compiler_call_site_names_the_knob(self):
-        """Static guard: a swift build/test, xcodebuild or go build/test/vet/run command in the recipes without WGEX_JOBS."""
-        call = re.compile(r"(?<![\w./-])(swift (?:build|test)|xcodebuild (?:build|build-for-testing|test|test-without-building)|"
-                          r"go (?:build|test|vet|run))\b(?!-)")
+        """Static guard: a swift, xcodebuild or go command in the recipes without its job argument."""
         files = [ROOT / "justfile", *sorted((ROOT / "Config/Scripts").glob("*.sh")), ROOT / "Engine/scripts/lib.sh",
                  ROOT / "Tools/lint/lint.sh", ROOT / "Tools/lint/run-selftests.sh", ROOT / "Tools/lint/check-package-deps.sh",
                  ROOT / "Tools/fuzz/run.sh", ROOT / "Tools/lab/tests/run.sh", ROOT / "Tools/lab/tart/build.sh"]
-        missing = []
-        for path in files:
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                stripped = line.strip()
-                if stripped.startswith("#") or "echo " in stripped or "WGEX_JOBS" in line or "label=" in stripped:
-                    continue
-                if call.search(line) and not re.search(r"""["'].*(swift|go|xcodebuild) (build|test|vet).*["']\s*>?&?$""", line):
-                    missing.append(f"{path.relative_to(ROOT)}:{number}: {stripped[:100]}")
+        missing = [f"{path.relative_to(ROOT)}:{number}: {line[:100]}"
+                   for path in files for number, line in self.uncapped(path.read_text())]
         self.assertEqual(missing, [])
+
+    def test_the_guard_sees_a_command_that_lost_its_job_argument(self):
+        cap, workers = ' -jobs "$WGEX_JOBS"', ' -parallel-testing-worker-count "$WGEX_JOBS"'
+        for command in ('xcodebuild build', 'xcodebuild archive', 'xcodebuild "$action"', 'xcodebuild "${action}"',
+                        'xcodebuild $action'):
+            with self.subTest(command=command):
+                self.assertEqual(self.uncapped(f"  {command}{cap}{workers} -scheme X \\"), [])
+                for rest in ("", workers, " -jobs 8", f" | tee{cap}"):
+                    self.assertEqual(len(self.uncapped(f"  {command}{rest} -scheme X \\")), 1, rest)
+        for query in ("xcodebuild -version", 'xcodebuild -create-xcframework "$@" -output "$xcf"'):
+            self.assertEqual(self.uncapped(query), [])
+
+    def test_the_guard_covers_the_hosted_and_archive_commands(self):
+        cap = ' -jobs "$WGEX_JOBS"'
+        for script, command in (("test.sh", 'xcodebuild "$action"'), ("build.sh", "xcodebuild archive")):
+            with self.subTest(script=script):
+                text = (ROOT / "Config/Scripts" / script).read_text()
+                self.assertEqual(text.count(command + cap), 1)
+                found = self.uncapped(text.replace(command + cap, command))
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0][1].startswith(command), found)
+
+
+class StagedTreeTests(unittest.TestCase):
+    """The disposable tree of `just staged-tree-proof` holds what Git records: links as links, files with their modes."""
+    LINT = ('#!/bin/bash\ngit ls-files --stage >"$STAGED_TREE_SEEN"\n'
+            'git ls-files | while read -r name; do [[ ! -L "$name" ]] || echo "$name -> $(readlink "$name")"; done '
+            '>>"$STAGED_TREE_SEEN"\n')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="wgex-staged-tree-", dir=os.environ.get("TMPDIR"))
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.root = self.work / "checkout"
+        for name in ("Config/Scripts/lib.sh", "Config/Scripts/build_root.py", "Config/Scripts/tests/staged-tree.py"):
+            self.write(name, (ROOT / name).read_text())
+        self.write("Tools/lint/check-licences.sh", "exit 0\n")
+        self.write("Sources/plain.txt", "plain\n")
+        self.write("Sources/tool.sh", "exit 0\n").chmod(0o755)
+        self.link("Tests/plain.txt", "../Sources/plain.txt")
+        self.link("Tests/again.txt", "plain.txt")
+        self.git("init", "-q", "--template=")
+        self.git("add", "-A")
+        (self.work / "bin").mkdir()
+        (self.work / "bin/just").write_text(self.LINT)
+        (self.work / "bin/just").chmod(0o755)
+        self.seen = self.work / "seen"
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def link(self, name, target):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", str(self.root), *arguments], check=True, capture_output=True, text=True).stdout
+
+    def proof(self):
+        self.seen.unlink(missing_ok=True)
+        environment = os.environ | {"PATH": f"{self.work / 'bin'}:{os.environ['PATH']}", "TMPDIR": str(self.work),
+                                    "WGEX_BUILD_ROOT": str(self.work / "builds"), "STAGED_TREE_SEEN": str(self.seen)}
+        return subprocess.run([sys.executable, "-I", "-B", str(self.root / "Config/Scripts/tests/staged-tree.py")],
+                              env=environment, capture_output=True, text=True, timeout=60)
+
+    def module(self):
+        spec = importlib.util.spec_from_file_location("staged_tree", ROOT / "Config/Scripts/tests/staged-tree.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_linters_see_the_tree_that_git_records(self):
+        self.write("docs/new.md", "new\n")
+        self.link("docs/new-link.md", "new.md")
+        result = self.proof()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("(3 symbolic links), 2 new files all staged", result.stdout)
+        seen = self.seen.read_text().splitlines()
+        self.git("add", "-A")
+        self.assertEqual([line for line in seen if " -> " not in line], self.git("ls-files", "--stage").splitlines())
+        self.assertEqual([line for line in seen if " -> " in line],
+                         ["Tests/again.txt -> plain.txt", "Tests/plain.txt -> ../Sources/plain.txt",
+                          "docs/new-link.md -> new.md"])
+        modes = {line.split("\t")[1]: line.split()[0] for line in seen if " -> " not in line}
+        self.assertEqual((modes["Sources/plain.txt"], modes["Sources/tool.sh"], modes["Tests/plain.txt"]),
+                         ("100644", "100755", "120000"))
+
+    def test_a_link_that_reaches_no_copied_file_stops_the_proof(self):
+        self.write(".gitignore", "Sources/ignored.txt\n")
+        self.write("Sources/ignored.txt", "ignored, so the proof never copies it\n")
+        (self.work / "outside.txt").write_text("outside\n")
+        for target, reason in (("../Sources/gone.txt", "target is not a file in the snapshot"),
+                               ("../Sources/ignored.txt", "target is not a file in the snapshot"),
+                               ("../Sources", "target is not a file in the snapshot"),
+                               ("bad.txt", "target is not a file in the snapshot"),
+                               ("../Sources/gone/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/", "target is not a file in the snapshot"),
+                               ("../../outside.txt", "target outside the repository"),
+                               (str(self.root / "Sources/plain.txt"), "absolute target")):
+            with self.subTest(target=target):
+                self.link("Tests/bad.txt", target)
+                self.git("add", "Tests/bad.txt")
+                result = self.proof()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"Tests/bad.txt -> {target} ({reason})", result.stderr)
+                self.assertFalse(self.seen.exists(), "the linters ran")
+                (self.root / "Tests/bad.txt").unlink()
+
+    def test_a_deleted_target_stops_the_proof_and_a_deleted_file_does_not(self):
+        (self.root / "Sources/tool.sh").unlink()
+        result = self.proof()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (self.root / "Sources/plain.txt").unlink()
+        result = self.proof()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Tests/plain.txt -> ../Sources/plain.txt (target is not a file in the snapshot)", result.stderr)
+
+    def test_an_index_that_differs_from_the_copy_is_refused(self):
+        module = self.module()
+        tree = self.work / "tree"
+        tree.mkdir()
+        copied = module.copy_files(self.root, self.git("ls-files").splitlines(), tree)
+
+        def git(*arguments, text=None):
+            return subprocess.run(["git", "-C", str(tree), *arguments], check=True, capture_output=True, text=True,
+                                  input=text).stdout.strip()
+        git("init", "-q", "--template=")
+        git("add", "-A")
+        module.check_index(tree, copied)
+        other = git("hash-object", "-w", "--stdin", text="../Sources/tool.sh")
+        for change, reason in ((("--cacheinfo", f"120000,{other},Tests/plain.txt"), "Tests/plain.txt (another link text)"),
+                               (("--cacheinfo", f"100644,{other},Tests/plain.txt"), "Tests/plain.txt (mode 100644, not 120000)"),
+                               (("--chmod=-x", "Sources/tool.sh"), "Sources/tool.sh (mode 100644, not 100755)"),
+                               (("--force-remove", "Sources/plain.txt"), "Sources/plain.txt (not staged)")):
+            with self.subTest(reason):
+                git("update-index", *change)
+                with self.assertRaisesRegex(RuntimeError, re.escape(reason)):
+                    module.check_index(tree, copied)
+                git("add", "-A")
+                module.check_index(tree, copied)
 
 
 class PackageResolvedTests(unittest.TestCase):
@@ -8408,13 +9670,70 @@ class PackageResolvedTests(unittest.TestCase):
     def test_the_repository_pin_is_consistent(self):
         self.assertEqual(self.verifier().check(ROOT), [])
 
-    def test_a_version_that_differs_from_the_lock_or_a_bad_revision_or_a_range_fails(self):
+    def test_a_version_that_differs_from_the_lock_or_a_bad_revision_or_a_second_package_fails(self):
         verifier = self.verifier()
         for name, arguments in (("lock moved", {"version": "2.9.4"}), ("spec moved", {"spec_version": "2.9.4"}),
                                 ("short revision", {"revision": "abc"}),
                                 ("second package", {"extra": '  Other: { url: "https://example.invalid/o", exactVersion: 1.0.0 }\n'})):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 self.assertTrue(verifier.check(self.tree(directory, **arguments)), name)
+
+    def test_a_range_beside_the_exact_pin_fails(self):
+        """A range on lines of its own, with or without a url, is refused line by line, the range key included."""
+        verifier = self.verifier()
+
+        def refused(*lines):
+            return [f"project.yml:{number}: neither a local package nor the pinned Sparkle: {line}" for number, line in lines]
+        for name, extra, expected in (
+                ("exact pin alone", "", []),
+                ("url and range", '  Other:\n    url: "https://example.invalid/o"\n    minVersion: 1.0.0\n',
+                 refused((4, "Other:"), (5, 'url: "https://example.invalid/o"'), (6, "minVersion: 1.0.0"))),
+                ("range alone", "  Other:\n    github: example/o\n    minVersion: 1.0.0\n",
+                 refused((4, "Other:"), (5, "github: example/o"), (6, "minVersion: 1.0.0")))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                self.assertEqual(verifier.check(self.tree(directory, extra=extra)), expected)
+
+    def test_every_spelling_of_another_package_fails_and_installs_no_pins(self):
+        verifier = self.verifier()
+        for name, extra in (
+                ("branch", '  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("range", '  Other: { url: "https://example.invalid/pkg", from: 1.0.0 }\n'),
+                ("unquoted URL", "  Other: { url: https://example.invalid/pkg, exactVersion: 1.0.0 }\n"),
+                ("quoted name", '  "Other": { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("GitHub shorthand", "  Other: { github: example/pkg, from: 1.0.0 }\n"),
+                ("block form", '  Other:\n    url: "https://example.invalid/pkg"\n    from: 1.0.0\n'),
+                ("local path with a URL", '  Other: { path: Packages/Other, url: "https://example.invalid/pkg" }\n'),
+                ("local path outside Packages", "  Other: { path: ../Other }\n"),
+                ("line break inside a comment", '  # note\u2028  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("second Sparkle", '  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", branch: main }\n'),
+                ("second section", 'packages:\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("inline section", 'packages: { Other: { url: "https://example.invalid/pkg", branch: main } }\n'),
+                ("quoted section", '"packages":\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
+                ("include", "include: other.yml\n"),
+                ("other local packages", "localPackages: [../Other]\n")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = self.tree(directory, extra=extra)
+                installed = root / "installed.resolved"
+                self.assertTrue(verifier.check(root), name)
+                self.assertTrue(verifier.check(root, installed, install=True), name)
+                self.assertFalse(installed.exists(), name)
+
+    def test_an_indented_specification_cannot_hide_its_packages_behind_a_quoted_text(self):
+        verifier = self.verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.tree(directory)
+            approved = (root / "project.yml").read_text().splitlines()[-1]
+            # To YAML the column-0 section is part of the text of `name`; the real section is the indented one.
+            (root / "project.yml").write_text(
+                f"# note\n  name: 'x\npackages:\n{approved} #\noptions: #'\n  packages:\n"
+                '    Other: { url: "https://example.invalid/pkg", branch: main }\n')
+            self.assertTrue(verifier.check(root))
+
+    def test_comments_and_other_sections_do_not_count_as_packages(self):
+        extra = '  # Other: { url: "https://example.invalid/pkg", branch: main }\n\n  Local: { path: Packages/Local } # a note\n' \
+                "settings:\n  base: { URL: x }\n"
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(self.verifier().check(self.tree(directory, extra=extra)), [])
 
     def test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it(self):
         verifier = self.verifier()
@@ -8425,6 +9744,39 @@ class PackageResolvedTests(unittest.TestCase):
             self.assertTrue(verifier.check(root, moved))
             self.assertEqual(verifier.check(root, moved, install=True), [])
             self.assertEqual(verifier.check(root, moved), [])
+
+
+class ShardedRunnerTests(unittest.TestCase):
+    """The exit status of this file's own command line, in one process and with --jobs. `unittest.TestSuite` is a name that
+    loads and holds no test."""
+
+    # A test on a tree of its own, so that nothing in the repository but the runner can turn these red.
+    PASSING = "PackageResolvedTests.test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it"
+
+    def run_selftest(self, *arguments):
+        return subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), *arguments],
+                              capture_output=True, text=True, timeout=120)
+
+    def test_an_empty_selection_fails_with_the_same_status_in_both_modes(self):
+        for mode in ((), ("--jobs", "1"), ("--jobs", "2")):
+            with self.subTest(mode=mode):
+                result = self.run_selftest(*mode, "unittest.TestSuite")
+                self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+                self.assertIn("NO TESTS RAN", result.stderr)
+                self.assertNotIn("OK", result.stdout + result.stderr)
+
+    def test_one_passing_test_with_more_workers_than_tests_succeeds(self):
+        result = self.run_selftest("--jobs", "8", self.PASSING)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tooling-selftest: 1 shards ran 1 of 1 tests: OK\n", result.stdout)
+
+    def test_a_failing_shard_fails_the_run(self):
+        """A name that does not exist loads as one test that fails, so the second shard is red and the first is not."""
+        result = self.run_selftest("--jobs", "2", self.PASSING, "NoSuchTests")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("===== shard 1/2 (1 tests, exit 0)\n", result.stdout)
+        self.assertIn("===== shard 2/2 (1 tests, exit 1)\n", result.stdout)
+        self.assertIn("tooling-selftest: 2 shards ran 2 of 2 tests: FAILED\n", result.stdout)
 
 
 def base64_encode(value):
@@ -8443,11 +9795,15 @@ def test_ids(suite):
 def run_sharded(jobs, names):
     """`--jobs N`: the selected tests (every test without names) are dealt round-robin to N child runs of this file, each in its
     own process with its own scratch directories; their reports are printed in shard order and the status is the worst one.
+    A selection without a test is refused with status 5, which is what unittest.main returns for it.
     Every test builds a private tree under TMPDIR and nothing shares a fixed path, so the shards are independent. The default
     stays one process, in definition order."""
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromNames(names, sys.modules["__main__"]) if names else loader.loadTestsFromModule(sys.modules["__main__"])
     ids = [name.replace("__main__.", "", 1) for name in test_ids(suite)]
+    if not ids:
+        print("tooling-selftest: NO TESTS RAN", file=sys.stderr)
+        return 5
     shards = [ids[index::jobs] for index in range(min(jobs, len(ids)))]
     with tempfile.TemporaryDirectory(prefix="tooling-selftest-shards-", dir=os.environ.get("TMPDIR")) as scratch:
         children = []

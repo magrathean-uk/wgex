@@ -6,7 +6,9 @@
 
 Phases (run them in this order; each is one process, the guest keeps the baseline between them):
   setup                  plant the sentinels (a file beside the app container, a keychain item of another service)
-  import                 two saved tunnels with preshared keys and one draft; the store digests are saved as the baseline
+  import                 two saved tunnels with preshared keys and one draft; the store digests are saved as the baseline.
+                         wgex-lab-default must already be saved, else the phase stops before it changes anything: reinstall
+                         keep --continue connects it, and the store must still equal this baseline then
   remove click|ax|purge  Settings > Service > Uninstall WGEX; confirm by a mouse click (click, purge) or by an accessibility
                          press with no click (ax); purge ticks "also remove profiles and settings". Then read launchd and the
                          background item list independently of the app's screen, Quit, and check the data
@@ -15,12 +17,15 @@ Phases (run them in this order; each is one process, the guest keeps the baselin
   interrupt keep|purge   kill the app between the service step and the app-data step (a guest watcher), relaunch, retry
   reboot                 reboot the guest; then the service is still gone and nothing registers itself again
   reinstall              install WGEX.app (same or newer build) over the removed state; no unexpected registration, onboarding
-                         offered, kept profiles readable; needs the owner for the Login Items approval, then
-                         reinstall --continue connects and checks the handshake
+                         offered, kept profiles readable (keep) or no profile left (purge); needs the owner for the Login
+                         Items approval and, after a purge, the import of wgex-lab-default, then reinstall --continue
+                         connects it and checks the handshake
 
 Administrator authorisation: the lab grant only (`just lab admin-grant`; the evidence header says so). Without the grant a
 removal stops with NEEDS-OWNER unless --owner-at-console says the owner is at the guest console to approve the real dialog;
 that run's header says system dialog. This driver never types a password and never touches a system dialog.
+Evidence: OUT/removal-PHASE[-VARIANT].txt, with -continue before .txt for reinstall --continue, so both reinstall runs can share
+OUT. A run never writes over an earlier file.
 Exit 0 all checks ok, 1 a check failed, 3 needs the owner.
 """
 import argparse
@@ -45,6 +50,8 @@ PHASES = ("setup", "import", "remove", "cancel", "deny", "interrupt", "reboot", 
 REMOVE_MODES = ("click", "ax", "purge")
 INTERRUPT_VARIANTS = ("keep", "purge")
 LAB_PROFILE = "wgex-lab-default"
+FIXTURE_IMPORT = (f"import {LAB_PROFILE} (just lab peer client-conf --variant default, just lab clean import default FILE, "
+                  "then Add Tunnel in the app)")
 SAVED = (("wgex-lab-keep-a", 70), ("wgex-lab-keep-b", 71))
 DRAFT = "wgex-lab-keep-draft"
 BASELINE = "keep-base"
@@ -53,12 +60,18 @@ SHEET_SECONDS = 45
 SETTLE_SECONDS = 2
 WATCH_SECONDS = 30
 KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{43}=")
+BOOT_ID = re.compile(r"[1-9][0-9]*")
 SCRIPTS = ("Tools/lab/lifecycle/lifecycle.py", "Tools/lab/uninstall/removal.py", "Tools/lab/lifecycle/guest-lifecycle.sh")
+
+
+def run_tag(phase, variant=None, resume=False):
+    """The name of one run, for its evidence file and its session: a reinstall and its --continue are two runs."""
+    return "-".join([phase, *([variant] if variant else []), *(["continue"] if resume and phase == "reinstall" else [])])
 
 
 def steps(phase, variant=None, app=None, resume=False):
     """The plan of a phase, in order; `run` executes exactly these."""
-    head = [("header", f"write the evidence header at the top of OUT/removal-{phase}{('-' + variant) if variant else ''}.txt"),
+    head = [("header", f"write the evidence header at the top of OUT/removal-{run_tag(phase, variant, resume)}.txt"),
             ("stage", "stage guest-lifecycle.sh and the M07 helpers; read whether the lab admin grant is in force")]
     sheet = [("sheet", "open Settings > Service > Uninstall WGEX... and wait for the confirmation sheet")]
     removal = [("authorisation", "the lab grant is in force, or --owner-at-console says the owner approves the real dialog; else NEEDS-OWNER"),
@@ -70,9 +83,11 @@ def steps(phase, variant=None, app=None, resume=False):
                         "purge: the container and every key file are gone"),
                ("sentinel", "the sentinel file and the other service's keychain item are intact"),
                ("watch", f"watch {WATCH_SECONDS} s: no job, no enabled item, nothing registers itself again")]
+    purged = phase == "reinstall" and variant == "purge"
     table = dict(
         setup=[("plant", "plant the sentinel file beside the container and a keychain item of another service; read both back")],
-        **{"import": [("saved", "import two synthetic tunnels with preshared keys through the app; they connect nowhere"),
+        **{"import": [("fixture", f"{LAB_PROFILE} must already be saved, because the baseline of the keep path must hold it; else FAIL, nothing changed"),
+                      ("saved", "import two synthetic tunnels with preshared keys through the app; they connect nowhere"),
                       ("draft", "Create Empty Tunnel (name, address, Save): a draft with no peer"),
                       ("baseline", f"save the store digests as snapshot {BASELINE}; check two saved tunnels and one draft")]},
         remove=sheet + ([("purge", "tick Also remove profiles and settings; read the toggle back")] if variant == "purge" else [])
@@ -92,19 +107,21 @@ def steps(phase, variant=None, app=None, resume=False):
                            ("final", "wait for the final screen; read the service independently; Quit"),
                            ("data", "keep: digests equal the baseline; purge: container and keys gone"),
                            ("sentinel", "sentinels intact")],
-        reboot=[("boot", "read the boot id; sudo shutdown -r now over the guarded session"),
-                ("back", "wait for the guest and a different boot id"),
+        reboot=[("boot", "read the boot id, which must be a number, else FAIL; sudo shutdown -r now over the guarded session"),
+                ("back", "wait for the guest and a different, equally valid boot id"),
                 ("service", "launchd has no job, no enabled item"),
                 ("watch", f"watch {WATCH_SECONDS} s: nothing registers itself again; the app is not running"),
                 ("sentinel", "sentinels intact")],
         reinstall=([("service", "the service from the approval is running: one pf reference, one background item"),
-                    ("connect", f"connect {LAB_PROFILE}; the lab peer's latest handshake is newer than the connect"),
-                    ("data", "keep: digests equal the baseline")] if resume else
+                    ("fixture", f"{LAB_PROFILE} was imported after the purge, else NEEDS-OWNER and no connection") if purged else
+                    ("data", f"keep: digests equal the baseline; {LAB_PROFILE} is saved, else no connection"),
+                    ("connect", f"connect {LAB_PROFILE}; the lab peer's latest handshake is newer than the connect")] if resume else
                    [("install", f"just lab clean install {app or 'WGEX.app'} (same or newer build; --newer demands a higher build)"),
                     ("first", "open the app; for 30 s no job and no enabled item (no unexpected onboarding registration)"),
                     ("onboarding", "the app offers setting up the service (wgex.main.setup)"),
                     ("readable", "keep: the sidebar lists exactly the stored tunnels and the digests equal the baseline; purge: none"),
-                    ("owner", "NEEDS-OWNER: Set Up in the app, then approve WGEX in System Settings > Login Items; rerun with --continue")]))
+                    ("owner", "NEEDS-OWNER: Set Up in the app, then approve WGEX in System Settings > Login Items; "
+                              + (f"then {FIXTURE_IMPORT}; " if purged else "") + "rerun with --continue")]))
     return head + table[phase]
 
 
@@ -190,6 +207,12 @@ def parse_snapshot(lab):
     return L.parse_fields(lab.guest("snapshot", "show", BASELINE))
 
 
+def boot_id(lab):
+    """The guest's boot id (kern.boottime in seconds), or None when the answer holds no usable number."""
+    value = lab.fields("boot-id").get("boot", "")
+    return value if BOOT_ID.fullmatch(value) else None
+
+
 def run(phase, variant, args, lab, report):
     rows = lab.rows
     lab.stage()
@@ -200,6 +223,8 @@ def run(phase, variant, args, lab, report):
                            "the keychain item could not be added (is the login keychain unlocked in the console session?)"))
         report.add(*L.guarded("sentinel", lambda: L.sentinel_checks(lab.fields("sentinel", "check"))))
     elif phase == "import":
+        if not rows.profile_id(LAB_PROFILE):
+            raise Stop(f"precondition: {LAB_PROFILE} is not saved and the baseline must hold it: {FIXTURE_IMPORT}, then rerun import with a new --out")
         for name, block in SAVED:
             lab.import_tunnel(name, block)
         lab.create_draft(DRAFT)
@@ -224,9 +249,10 @@ def run(phase, variant, args, lab, report):
             confirm(lab, "ax" if variant == "ax" else "click")
             finish_removal(lab, report, "purge" if purge else "keep")
         else:
-            lab.guest("interrupt-arm", "launchd-absent", "300")
+            lab.guest("interrupt-arm", "launchd-absent", str(ADMIN_SECONDS))
             confirm(lab, "click")
-            landed = rows.wait("watcher", ADMIN_SECONDS, lambda: lab.fields("interrupt-result").get("killed") not in (None, "pending"))
+            # Longer than the watcher, which still confirms the app's exit after its own limit.
+            landed = rows.wait("watcher", ADMIN_SECONDS + 20, lambda: lab.fields("interrupt-result").get("killed") not in (None, "pending"))
             report.add(L.interruption_landed(lab.fields("interrupt-result")) if landed else
                        L.check("interruptedBetweenSteps", False, "the watcher never fired within the bound"))
             rows.open_app()
@@ -256,7 +282,7 @@ def run(phase, variant, args, lab, report):
             report.add(L.check("administratorDialogShown", outcome != "never", "no administrator dialog appeared although the lab grant is absent"))
             if outcome != "answered":
                 if outcome == "waiting":
-                    report.add(L.needs_owner("administratorDialog", "the dialog is still waiting: press Cancel at the guest console, then rerun deny"))
+                    report.add(L.needs_owner("administratorDialog", "the dialog was not seen to close: press Cancel at the guest console if it is still up, then rerun deny"))
                 return
             time.sleep(5)
             report.add(L.check("noFinalScreen", not rows.shown("wgex.service.uninstallQuit"), "the sheet reached the final screen after a refusal"))
@@ -265,14 +291,17 @@ def run(phase, variant, args, lab, report):
         report.add(*L.digests_unchanged(before_store, L.store_view(lab.fields("store"))))
         report.add(*L.guarded("sentinel", lambda: L.sentinel_checks(lab.fields("sentinel", "check"))))
     elif phase == "reboot":
-        boot = lab.fields("boot-id").get("boot")
+        boot = boot_id(lab)
+        if not boot:
+            raise Stop("precondition: the guest gave no valid boot id before the reboot, so no restart was requested")
+        # Unchecked: a reboot that works can cut this SSH session. Only the boot id read afterwards counts.
         lab.session.ssh("sudo -n shutdown -r now", check=False)
         back = None
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             time.sleep(10)
             try:
-                back = lab.fields("boot-id").get("boot")
+                back = boot_id(lab)
             except (RuntimeError, OSError):
                 back = None
             if back and back != boot:
@@ -307,8 +336,13 @@ def reinstall(lab, report, variant, args):
         if variant != "purge":
             report.add(*L.digests_unchanged(L.store_view(parse_snapshot(lab)), before))
         ident = rows.profile_id(LAB_PROFILE)
+        if not ident and variant == "purge":
+            report.add(L.needs_owner("connectionFixture", f"{LAB_PROFILE} is not saved, the purge removed every tunnel: {FIXTURE_IMPORT}, "
+                                                          "then rerun with a new --out: reinstall purge --continue"))
+            return
         if not ident:
-            raise Stop(f"{LAB_PROFILE} is not saved")
+            raise Stop(f"{LAB_PROFILE} is not saved, but it belongs in the baseline: delete the wgex-lab-keep-* tunnels in the app, "
+                       f"{FIXTURE_IMPORT}, then start again from import with a new --out")
         epoch = lab.peer_clock()
         connected = lab.fields("connect", ident.upper(), "60")
         report.add(L.check("connected", connected.get("phase") == "active" and connected.get("ping") == "ok",
@@ -339,8 +373,9 @@ def reinstall(lab, report, variant, args):
         report.add(L.check("noTunnelsAfterPurge", not view["profiles"] and not listed, f"{len(view['profiles'])} stored, {len(listed)} listed"))
     else:
         report.add(L.listed_check(view, listed), *L.digests_unchanged(L.store_view(parse_snapshot(lab)), view))
-    report.add(L.needs_owner("serviceApproval", "press Set Up in the app and approve WGEX in System Settings > Login Items, then rerun: "
-                                                 f"reinstall {variant or 'keep'} --continue"))
+    fixture = f"then {FIXTURE_IMPORT}, " if variant == "purge" else ""
+    report.add(L.needs_owner("serviceApproval", "press Set Up in the app and approve WGEX in System Settings > Login Items, "
+                                                 f"{fixture}then rerun: reinstall {variant or 'keep'} --continue"))
 
 
 def main(argv=None, environ=None):
@@ -368,7 +403,7 @@ def main(argv=None, environ=None):
     out = L.evidence_dir(args, environ)
     if environ.get("WGEX_LAB_VM") not in ("macos26-wgex", "macos27-wgex") or environ.get("WGEX_LAB_USER") != "admin":
         raise SystemExit("run with WGEX_LAB_VM=macos26-wgex or macos27-wgex and WGEX_LAB_USER=admin")
-    tag = args.phase + (("-" + args.variant) if args.variant else "")
+    tag = run_tag(args.phase, args.variant, args.resume)
     path = L.evidence_begin(out / f"removal-{tag}.txt", SCRIPTS)
     report = L.Report(path)
     lab = L.Lab("removal-" + tag)

@@ -4,6 +4,7 @@ test changes one thing in a passing record and expects the named check to fail. 
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("traffic", Path(__file__).resolve().parents[1] / "traffic.py")
 T = importlib.util.module_from_spec(spec)
@@ -12,6 +13,7 @@ spec.loader.exec_module(T)
 ADDRESS, DNS, TUN = "10.77.0.2", "10.77.0.1", "utun5"
 SYSTEM = "192.168.64.1"
 RESOLVER_SET = "resolver set to the lab's changed resolver"
+IDLE = "disconnect result=idle"
 TOKEN, QUERY_A, QUERY_B = "tok-up-1", "a-1.wgex-lab.test", "b-1.wgex-lab.test"
 ROUTES = """Routing tables
 
@@ -66,7 +68,7 @@ def record(profile="split", **change):
     peer_probe = [packet(100.0, ADDRESS, 4000, *neg)] if full else []
     steps = dict(
         facts=f"facts address={ADDRESS} dns={DNS if dns else 'none'} allowed={allowed}",
-        killswitch="killswitch value=true",
+        killswitch=f"killswitch value=true\n{IDLE}",
         before=snapshot(),
         down="\n".join([
             "== capture down en0", packet(50.0, "192.168.64.5", 4000, *neg),
@@ -83,15 +85,21 @@ def record(profile="split", **change):
         **{"counters-1": f"peer handshake=1005 rx=900 tx=800 now=1020\nguest iface={TUN} ibytes=9000 obytes=8000"},
         **{"status-resolver": f"{RESOLVER_SET}\nstatus phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
         resolver="\n".join([
-            "== capture resolver en0",
+            "== capture resolver en0", *([] if dns or full else [query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5")]),
             f"== capture resolver {TUN}",
             *([query(110.0, DNS, QUERY_B)] if dns else [query(110.0, T.CHANGED_RESOLVER, QUERY_B)] if full else []),
             "== wg0 resolver", *([query(110.0, DNS, QUERY_B)] if dns else []),
-            *([] if dns or full else ["== capture resolver en0", query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5")]),
             f"dns-query name={QUERY_B}"]),
         after=snapshot())
     steps.update(change)
     return "".join(f"@@ {name}\n{text}\n" for name, text in steps.items())
+
+
+def failed_start_record():
+    """A passing record of the failstart profile."""
+    return "".join(f"@@ {n}\n{t}\n" for n, t in dict(
+        facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
+        connect=f"connect result=not-protected iface=none\n{IDLE}", after=snapshot()).items())
 
 
 def verdicts(profile, **change):
@@ -105,6 +113,13 @@ class PassingRecordsTests(unittest.TestCase):
             result = verdicts(profile)
             failing = {name: detail for name, (met, detail) in result.items() if not met}
             self.assertEqual(failing, {}, profile)
+
+    def test_a_window_names_each_interface_once_as_the_guest_does(self):
+        for profile in ("split", "full", "nodns", "nodns-split"):
+            for step, text in T.split_steps(record(profile)).items():
+                with self.subTest(profile=profile, step=step):
+                    headings = [line for line in text.splitlines() if line.startswith("== ")]
+                    self.assertEqual(len(headings), len(set(headings)), headings)
 
     def test_a_missing_step_is_a_failed_check_not_a_pass(self):
         broken = record("split").replace("@@ resolver\n", "@@ other\n")
@@ -137,6 +152,12 @@ class ObserverFailureTests(unittest.TestCase):
             with self.subTest(step=step):
                 self.assertEqual({name for name, ok in self.fail_in(step).items() if not ok}, set(names))
 
+    def test_a_disconnect_without_an_idle_acknowledgement_fails_the_tunnel_down_control(self):
+        for line in ("", "disconnect result=", "FAIL command failed: guest"):
+            with self.subTest(line=line):
+                result = met("split", record("split").replace(IDLE, line))
+                self.assertEqual({name for name, ok in result.items() if not ok}, {"downPayloadFails", "downFarEndSilent", "downEgressIsPhysical"})
+
     def test_a_missing_capture_is_not_an_empty_one(self):
         for window, name in (("up", "dnsNotOnPhysical"), ("resolver", "resolverChangeNotOnPhysical")):
             for block in (f"== capture {window} en0\n", f"== capture {window} {TUN}\n", f"== wg0 {window}\n"):
@@ -162,6 +183,34 @@ class ObserverFailureTests(unittest.TestCase):
             names = [name for name in result if name.startswith("resolverChange")]
             self.assertTrue(names)
             self.assertFalse(any(result[name] for name in names), profile)
+
+
+class RepeatedBlockTests(unittest.TestCase):
+    """A second block of the same capture adds to the first: no packet that fails a check is lost to a later heading."""
+    PROBE = (T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
+
+    def test_a_packet_in_either_block_fails_its_check(self):
+        for profile, heading, line, name in (
+                ("full", "== capture up en0", query(101.0, SYSTEM, QUERY_A, "192.168.64.5"), "dnsNotOnPhysical"),
+                ("full", "== capture resolver en0", query(110.0, SYSTEM, QUERY_B, "192.168.64.5"), "resolverChangeNotOnPhysical"),
+                ("split", f"== capture up {TUN}", packet(100.0, ADDRESS, 4000, *self.PROBE), "splitNegativeControl"),
+                ("split", "== wg0 up", packet(100.0, ADDRESS, 4000, *self.PROBE), "splitNegativeControl"),
+                ("full", "== wg0 down", packet(50.0, ADDRESS, 4000, DNS, T.ECHO_PORT), "downFarEndSilent")):
+            text = record(profile)
+            self.assertEqual(text.count(heading + "\n"), 1, heading)
+            for order, blocks in (("first", f"{heading}\n{line}\n{heading}\n"), ("second", f"{heading}\n{heading}\n{line}\n")):
+                with self.subTest(heading=heading, packet=order):
+                    result = met(profile, text.replace(heading + "\n", blocks))
+                    self.assertEqual([check for check, ok in result.items() if not ok], [name])
+
+    def test_blocks_are_joined_in_the_order_of_the_record(self):
+        one, two = (packet(stamp, ADDRESS, 4000, *self.PROBE) for stamp in (1.0, 2.0))
+        guest, peer = T.captures(f"== capture up en0\n{one}\n== wg0 up\n{one}\n== capture up en0\n{two}\n== wg0 up\n{two}")
+        self.assertEqual([p["time"] for p in guest["en0"]], [1.0, 2.0])
+        self.assertEqual([p["time"] for p in peer], [1.0, 2.0])
+
+    def test_a_repeated_snapshot_section_still_replaces_the_earlier_one(self):
+        self.assertEqual(T.sections("== routes\nold\n== resolvers\nkept\n== routes\nnew"), {"routes": ["new"], "resolvers": ["kept"]})
 
 
 class BaselineTests(unittest.TestCase):
@@ -190,8 +239,8 @@ class BaselineTests(unittest.TestCase):
 class NegativeControlTests(unittest.TestCase):
     def test_a_split_probe_that_enters_the_tunnel_fails(self):
         probe = packet(100.0, ADDRESS, 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
-        text = record("split").replace("== wg0 up", f"== capture up {TUN}\n{probe}\n== wg0 up")
-        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", text).items)["splitNegativeControl"])
+        text = record("split").replace(f"== capture up {TUN}\n", f"== capture up {TUN}\n{probe}\n")
+        self.assertEqual([name for name, ok in met("split", text).items() if not ok], ["splitNegativeControl"])
 
     def test_a_full_probe_on_en0_instead_of_the_tunnel_fails(self):
         text = record("full").replace("== capture up en0", "== capture up en0\n" + packet(100.0, "192.168.64.5", 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT))
@@ -203,6 +252,36 @@ class NegativeControlTests(unittest.TestCase):
         self.assertFalse(result["downFarEndSilent"])
         nowhere = record("full").replace("== capture down en0\n" + packet(50.0, "192.168.64.5", 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT), "== capture down en0")
         self.assertFalse(dict((n, m) for n, m, _ in T.judge("full", nowhere).items)["downEgressIsPhysical"])
+
+
+class RouteEvidenceTests(unittest.TestCase):
+    """The AllowedIPs of the record must be exactly the routes that make the profile full or split."""
+    FULL = ("0.0.0.0/1,128.0.0.0/1", "128.0.0.0/1,0.0.0.0/1", "0.0.0.0/0")
+    SPLIT = ("10.77.0.0/24",)
+    NEITHER = ("0.0.0.0/1", "128.0.0.0/1", "0.0.0.0/1,0.0.0.0/1", "0.0.0.0/10", "0.0.0.0/10,128.0.0.0/1", "10.0.0.0/0", "0.0.0.0/01",
+               "0.0.0.0/1,", "10.77.0.0/2", "10.78.0.0/24", "10.77.0.0/24,0.0.0.0/1", "unreadable", "")
+
+    def judged(self, profile, allowed):
+        """The failed checks of a record that passes but for its AllowedIPs; None leaves the whole field out."""
+        change = dict(connect=f"connect result=not-protected iface=none\n{IDLE}") if profile == "failstart" else {}
+        text = record(profile, **change)
+        self.assertFalse(T.judge(profile, text).failed())
+        field = " allowed=" + ("0.0.0.0/1,128.0.0.0/1" if T.PROFILES[profile]["full"] else "10.77.0.0/24")
+        self.assertEqual(text.count(field), 1)
+        checks = T.judge(profile, text.replace(field, "" if allowed is None else " allowed=" + allowed))
+        failed = [name for name, ok, _ in checks.items if not ok]
+        self.assertEqual(checks.failed(), bool(failed))
+        return failed
+
+    def test_only_the_complete_routes_of_the_profile_pass(self):
+        for profile, spec in T.PROFILES.items():
+            right, wrong = (self.FULL, self.SPLIT) if spec["full"] else (self.SPLIT, self.FULL)
+            for allowed in right:
+                with self.subTest(profile=profile, allowed=allowed):
+                    self.assertEqual(self.judged(profile, allowed), [])
+            for allowed in (*wrong, *self.NEITHER, None):
+                with self.subTest(profile=profile, allowed=allowed):
+                    self.assertEqual(self.judged(profile, allowed), ["routesAsNamed"])
 
 
 class DnsTests(unittest.TestCase):
@@ -255,9 +334,7 @@ class RestorationTests(unittest.TestCase):
         self.assertIn("no routes to compare", result["routesRestored"][1])
 
     def test_failed_start_must_not_protect_and_must_restore(self):
-        good = "".join(f"@@ {n}\n{t}\n" for n, t in dict(
-            facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
-            connect="connect result=not-protected iface=none", after=snapshot()).items())
+        good = failed_start_record()
         self.assertFalse(T.judge("failstart", good).failed())
         refused = T.judge("failstart", good.replace("result=not-protected", "result=refused"))
         self.assertFalse(any(ok for name, ok, _ in refused.items if name not in ("profile", "routesAsNamed")), "nothing was started")
@@ -266,6 +343,45 @@ class RestorationTests(unittest.TestCase):
         left = good.replace("@@ after\n", "@@ after\n").replace("== resolvers\n", "== resolvers\n", 1)
         left = left[:left.rindex("@@ after")] + "@@ after\n" + snapshot(routes=ROUTES + "0/1 utun5 USc utun5\n") + "\n"
         self.assertTrue(T.judge("failstart", left).failed())
+
+
+class SectionParsingTests(unittest.TestCase):
+    """The judge splits a step into sections only where a check needs them."""
+
+    def parsed(self, action):
+        """The texts that `action` had split into sections, in order."""
+        with mock.patch.object(T, "sections", wraps=T.sections) as sections:
+            action()
+        return [call.args[0] for call in sections.call_args_list]
+
+    def test_a_check_that_needs_no_capture_parses_no_sections(self):
+        steps = T.split_steps(record("split"))
+        self.assertEqual(self.parsed(lambda: self.assertIsNone(T.observer_failure(steps, ("before", "after")))), [])
+        steps["before"] += "\nFAIL netstat"
+        self.assertEqual(self.parsed(lambda: self.assertIn("step before", T.observer_failure(steps, ("before", "after")))), [])
+
+    def test_each_snapshot_is_split_once(self):
+        # Different snapshots, so that the two steps can be told apart.
+        after = snapshot(routes=ROUTES + "\n")
+        for profile in T.PROFILES:
+            with self.subTest(profile=profile):
+                text = failed_start_record() if profile == "failstart" else record(profile)
+                text = text[:text.rindex("@@ after\n")] + "@@ after\n" + after
+                steps = T.split_steps(text)
+                parsed = self.parsed(lambda: self.assertFalse(T.judge(profile, text).failed()))
+                self.assertEqual([parsed.count(steps[step]) for step in ("before", "after")], [1, 1])
+
+    def test_a_missing_snapshot_block_fails_only_its_own_check(self):
+        for profile, suffix in (("split", "Restored"), ("failstart", "RestoredAfterFailedStart")):
+            text = failed_start_record() if profile == "failstart" else record(profile)
+            for kind, other in (("routes", "resolvers"), ("resolvers", "routes")):
+                for step in ("before", "after"):
+                    with self.subTest(profile=profile, kind=kind, step=step):
+                        head, tail = text.split(f"@@ {step}\n")
+                        checks = T.judge(profile, head + f"@@ {step}\n" + tail.replace(f"== {kind}\n", "== absent\n", 1))
+                        result = {name: (ok, detail) for name, ok, detail in checks.items}
+                        self.assertEqual(result[kind + suffix], (False, f"cannot be checked: the {kind} snapshot is missing"))
+                        self.assertTrue(result[other + suffix][0])
 
 
 class OutputTests(unittest.TestCase):

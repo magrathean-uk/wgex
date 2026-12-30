@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
 import Foundation
 
 /// A bounded log file shared by the app and the tunnel extension (the App Group container at run time).
@@ -23,13 +25,28 @@ public final class SharedLogFile: Sendable {
     public let capBytes: Int
     private let lockURL: URL
     private let redactor: Redactor
+    /// The system call that takes the bytes; a test replaces it to fail a write as a full disk does.
+    private let write: Write
 
-    public init(
+    internal typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+
+    public convenience init(
         directory: URL,
         name: String = "wgex-shared.log",
         capBytes: Int = SharedLogFile.defaultCapBytes,
         redactor: Redactor = Redactor(),
     ) {
+        self.init(directory: directory, name: name, capBytes: capBytes, redactor: redactor) { Darwin.write($0, $1, $2) }
+    }
+
+    internal init(
+        directory: URL,
+        name: String = "wgex-shared.log",
+        capBytes: Int = SharedLogFile.defaultCapBytes,
+        redactor: Redactor = Redactor(),
+        write: @escaping Write,
+    ) {
+        self.write = write
         url = directory.appending(path: name, directoryHint: .notDirectory)
         lockURL = directory.appending(path: name + ".lock", directoryHint: .notDirectory)
         self.capBytes = max(capBytes, Self.maxLineBytes + 64)
@@ -44,17 +61,18 @@ public final class SharedLogFile: Sendable {
             let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
             guard fd >= 0 else { return false }
             defer { close(fd) }
-            // A crash can leave a torn final line; start on a fresh line so only that fragment is lost.
+            // A crash can leave a torn final line. Close it with two raw tabs, which no whole record holds, so that the
+            // fragment stays unreadable and only it is lost.
             var prefix = Data()
             var last: UInt8 = 0x0A
             let probe = open(url.path, O_RDONLY)
             if probe >= 0 {
                 if lseek(probe, -1, SEEK_END) >= 0, Darwin.read(probe, &last, 1) == 1, last != 0x0A {
-                    prefix = Data([0x0A])
+                    prefix = Data("\t\t\n".utf8)
                 }
                 close(probe)
             }
-            guard Self.writeAll(fd, prefix + line) else { return false }
+            guard writeAll(fd, prefix + line) else { return false }
             var info = stat()
             if fstat(fd, &info) == 0, Int(info.st_size) > capBytes {
                 evict()
@@ -178,10 +196,11 @@ public final class SharedLogFile: Sendable {
             lines.append(data[start ... end])
             start = end + 1
         }
-        // A trailing fragment without a newline is dropped, as is anything oldest above 3/4 of the cap.
+        // A trailing fragment without a newline is dropped, as is anything oldest above 3/4 of the cap. The newest line stays
+        // even above that mark: a longest line still fits under the smallest cap.
         var total = lines.reduce(0) { $0 + $1.count }
         var drop = 0
-        while total > capBytes * 3 / 4, drop < lines.count {
+        while total > capBytes * 3 / 4, drop < lines.count - 1 {
             total -= lines[drop].count
             drop += 1
         }
@@ -190,14 +209,14 @@ public final class SharedLogFile: Sendable {
         // Created 0600 explicitly: the umask must not decide the log's mode after the rename.
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         guard fd >= 0 else { return }
-        let written = Self.writeAll(fd, kept)
+        let written = writeAll(fd, kept)
         close(fd)
         if !written || rename(temp.path, url.path) != 0 {
             unlink(temp.path)
         }
     }
 
-    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    private func writeAll(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else {
                 return true
@@ -246,10 +265,18 @@ public final class SharedLogFile: Sendable {
 
     private static func parse(_ data: Data) -> (entries: [Entry], skipped: Int) {
         var skipped = 0
-        let entries: [Entry] = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
+        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        // A record ends in a newline; text after the last one is a write that did not finish.
+        if let tail = lines.popLast(), !tail.isEmpty {
+            skipped += 1
+        }
+        let entries: [Entry] = lines.filter { !$0.isEmpty }
             .compactMap { line in
                 let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-                guard fields.count == 3, let millis = Int64(fields[0]), let process = Process(rawValue: String(fields[1])) else {
+                // Tabs inside a message are written escaped.
+                guard fields.count == 3, !fields[2].contains("\t"), let millis = Int64(fields[0]),
+                      let process = Process(rawValue: String(fields[1]))
+                else {
                     skipped += 1; return nil
                 }
                 var message = ""

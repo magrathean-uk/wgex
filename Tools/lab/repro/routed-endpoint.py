@@ -14,14 +14,16 @@ usage: routed-endpoint.sh [--mode routed|control] [--window SECONDS] [--port POR
 Preconditions (installs nothing): the clean guest macos26-wgex (or another named by WGEX_LAB_VM) running a Lab build with the service registered and approved, the
 app running, wg-peer up with the full4 fixture (`just lab peer up --variant full4`), the lab relay running and the
 full4 file copied (`just lab profile full4`). The profile wgex-lab-routed is the full4 fixture with only its Endpoint
-replaced (control: the fixture's own endpoint), imported idle through Review when the guest holds none for this
-endpoint, then started with `wgex up`. Samples before connect, right after, +10 s and +30 s; the verdict at +WINDOW.
+replaced (control: the fixture's own endpoint), imported idle through Review on every run in place of an earlier one
+(each `peer up` makes new keys, which a stored import does not show), then started with `wgex up`. Samples before
+connect, right after, +10 s and +30 s; the verdict at +WINDOW.
 
 Exit 0 green: wg-peer's latest handshake for the client advanced (the responder records one only when the first transport
 packet arrives), its rx kept growing after the +10 s sample (keepalive 25 and the ping guarantee traffic) and the ping
 through the tunnel at +10 s got replies. Exit 1 red: the host's symptom, initiation(s) reached wg-peer and then nothing
 more (no rx after +10 s and no ping reply). Exit 2: lab fault (no initiation reached wg-peer, setup failed) or
-inconclusive (only one of the two signals, such as a working tunnel whose ping is filtered).
+inconclusive (only one of the two signals, such as a working tunnel whose ping is filtered, or no readable ping summary:
+a ping that was not measured is not a ping without replies).
 Env: WGEX_LAB_VM etc. default to the clean macos26-wgex guest (admin user, snapshot ready); set them for another guest.
 """
 import argparse
@@ -63,6 +65,13 @@ def route_added(output, ip):
     that route is never this run's to delete."""
     first = output.splitlines()[0].strip() if output.strip() else ""
     return re.fullmatch(r"add host " + re.escape(ip) + r": gateway \d+\.\d+\.\d+\.\d+", first) is not None
+
+
+def ping_replies(output):
+    """The reply count from ping(8)'s own summary line, or None when nothing was measured: no summary (empty output, a
+    failed ssh, only an error text) or no packet sent. ping exits non-zero without replies, so its status says nothing."""
+    match = re.search(r"^(\d+) packets transmitted, (\d+) packets received\b", output, re.MULTILINE)
+    return int(match[2]) if match and int(match[1]) > 0 else None
 
 
 # The routed hop: the lab relay's own Relay class (Tools/lab/tart/host/udp-relay.py) on another front address.
@@ -128,6 +137,7 @@ class Repro:
         self.m08.TUNNEL = TUNNEL  # the row helpers name their tunnel by this module global
         self.session = self.live.Session("M04-T43-" + args.mode, {}, no_install=True)
         self.rows = self.m08.Rows(self.session, self.live, 1, self.auth)
+        self.rows.select_tunnel = self.select_tunnel  # the row helper takes the first sidebar row; other tunnels may stand above
         self.report = Path(args.report) if args.report else Path(self.session.output)
         self.report.mkdir(parents=True, exist_ok=True)
         self.log_path = self.report / f"routed-endpoint-{args.mode}.log"
@@ -197,29 +207,35 @@ class Repro:
         self.session.guest_file((HERE / "routed-endpoint-guest.sh").read_bytes(), "routed-endpoint-guest.sh")
         self.rows.ensure_service()
 
-    def marker(self):
-        return f"/Users/{self.live.GUEST_USER}/lab/{TUNNEL}.endpoint"
+    def select_tunnel(self):
+        """The tunnel page of wgex-lab-routed, whatever other lab tunnels the guest holds."""
+        self.session.lab("gui", "activate", "WGEX")
+        self.session.select_profile(TUNNEL.removeprefix("wgex-lab-"))
 
     def ensure_profile(self, endpoint):
-        """wgex-lab-routed for this endpoint: reused when the guest already holds it, else imported idle through Review."""
+        """wgex-lab-routed for this endpoint, always imported idle through Review from the guest's current full4 file. An
+        import of an earlier run is deleted, never reused: its keys may be older than the file's, and nothing here may read
+        keys to compare them."""
         wanted = f"{endpoint[0]}:{endpoint[1]}"
-        held = self.session.ssh("cat " + shlex.quote(self.marker()) + " 2>/dev/null || true").decode(errors="replace").strip()
-        uuid = self.rows.profile_id()
-        if uuid and held == wanted:
-            self.log(f"profile {TUNNEL} {uuid} reused (endpoint {wanted})")
-            return uuid
         self.act("make-conf", wanted)
         self.rows.open_app()
         self.rows.dismiss_reviews()
+        earlier = self.rows.profile_id()
         self.rows.delete_previous()
         self.session.lab("gui", "run", "open", "-a", "WGEX", f"/Users/{self.live.GUEST_USER}/lab/{TUNNEL}.conf")
         if not self.rows.await_id("wgex.importReview.importLabel"):
             raise RuntimeError("Review did not open for the profile")
         self.rows.press("wgex.importReview.importLabel")
-        uuid = self.rows.wait(30, self.rows.profile_id)
+
+        def imported():
+            # An earlier tunnel that outlived its deletion keeps the name, and Review then adds the new one under another.
+            found = self.rows.profile_id()
+            return found if found != earlier else None
+
+        uuid = self.rows.wait(30, imported)
         if not uuid:
             raise RuntimeError("the profile was not stored after Import")
-        self.session.ssh("umask 077; printf '%s\\n' " + shlex.quote(wanted) + " > " + shlex.quote(self.marker()))
+        self.rows.keep_import_source()
         self.log(f"profile {TUNNEL} {uuid} imported (endpoint {wanted})")
         return uuid
 
@@ -267,8 +283,8 @@ class Repro:
         ip = self.endpoint_ip = endpoint[0]
         if mode == "routed":
             self.start_relay(*endpoint)
+        self.ensure_down()  # first: an interrupted run can leave the tunnel up, and the import deletes that tunnel
         uuid = self.ensure_profile(endpoint)
-        self.ensure_down()
         before = self.sample("before", ip)
         self.act("capture-stop", check=False)  # an interrupted earlier run's capture
         self.act("capture-start", ip)
@@ -304,8 +320,7 @@ class Repro:
         # Persistent keepalive 25 and the ping at +10 s guarantee client traffic after +10 s on a working tunnel; the host
         # symptom is the first exchange and then nothing more at the peer.
         later = after["rx"] - samples["t+10"]["rx"]
-        replies = re.search(r"(\d+) packets received", ping)
-        replies = int(replies[1]) if replies else 0
+        replies = ping_replies(ping)
         relay = {}
         if mode == "routed":
             self.stop_relay()
@@ -313,10 +328,12 @@ class Repro:
                 relay = json.loads(self.relay_stats.read_text())
             except (OSError, ValueError):
                 relay = {}
-        if handshake and later > 0 and replies > 0:
+        if handshake and later > 0 and replies:
             verdict, code = "green", 0
         elif rx < INITIATION:
             verdict, code = "lab-fault (no initiation reached wg-peer)", 2
+        elif replies is None:
+            verdict, code = "inconclusive (no readable ping summary at +10 s)", 2
         elif later == 0 and replies == 0:
             verdict, code = "red", 1
         else:

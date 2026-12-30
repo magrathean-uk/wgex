@@ -137,7 +137,6 @@ public final class HookService: Sendable {
                 output(profile.id, "\(phase.directive): refused path \(unsafe)")
                 return .refused
             }
-            log(profile.id, "\(phase.directive) hook \(index + 1) of \(commands.count) started")
             let allowed = min(timeout, budget.available())
             guard allowed > .zero else {
                 failed = true
@@ -145,6 +144,7 @@ public final class HookService: Sendable {
                 if phase == .preUp { break }
                 continue
             }
+            log(profile.id, "\(phase.directive) hook \(index + 1) of \(commands.count) started")
             let result = await shell.run(command, timeout: allowed)
             Self.lines(of: result.output).forEach { output(profile.id, "\(phase.directive): \($0)") }
             if result.succeeded {

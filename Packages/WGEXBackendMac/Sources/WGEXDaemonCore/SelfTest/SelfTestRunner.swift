@@ -96,6 +96,11 @@ public struct SelfTestPlan: Sendable, Equatable {
     /// A tunnel whose peers route all IPv4 (a default route): its test must pass a HEAD through the tunnel, never keepalive
     /// growth alone. Set by the controller.
     public var fullTunnel = false
+    /// The tunnel's DNS servers answer for some domains only (split DNS), and `host` need not be one of them: a reply without an
+    /// address then says nothing against the tunnel. Set by the controller.
+    public var splitDNS = false
+    /// The tunnel interface's own addresses, which no datagram leaves the Mac for. Set by the controller.
+    public var ownAddresses: [IPAddressRange] = []
     public var budget: Duration = .seconds(120)
     public var retryInterval: Duration = .seconds(5)
     /// Longest one probe may take.
@@ -105,16 +110,35 @@ public struct SelfTestPlan: Sendable, Equatable {
         self.interfaceIndex = interfaceIndex; self.dnsServer = dnsServer; self.routes = routes
     }
 
-    /// Where the idle-tunnel datagram goes: TEST-NET-1 when the tunnel routes it, else the first IPv4 route's first host.
+    /// Where the idle-tunnel datagram goes: TEST-NET-1 when the tunnel routes it, else the first IPv4 route's first host; with
+    /// IPv6 routes alone, the same from those (`ipv6DatagramTarget`).
     // swiftformat:disable:next redundantInternal
     internal var datagramTarget: String? {
         let documentation = try? IPAddressRange("192.0.2.1")
         if let documentation, routes.contains(where: { $0.contains(documentation) }) { return "192.0.2.1" }
-        guard let range = routes.first(where: { !$0.isIPv6 }) else { return nil }
+        guard let range = routes.first(where: { !$0.isIPv6 }) else { return ipv6DatagramTarget }
         let value = range.bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
         let hostMask = (UInt64(1) << UInt64(32 - range.prefixLength)) - 1
         let host = (value & ~hostMask) + (hostMask > 0 ? 1 : 0)
         return (0 ..< 4).map { String((host >> UInt64(8 * (3 - $0))) & 255) }.joined(separator: ".")
+    }
+
+    /// The documentation address when routed, else the first host of a route that is not one of the tunnel's own.
+    private var ipv6DatagramTarget: String? {
+        let documentation = try? IPAddressRange("2001:db8::1")
+        if let documentation, routes.contains(where: { $0.contains(documentation) }) { return "2001:db8::1" }
+        let own = Set(ownAddresses.map(\.address))
+        // Link-local and multicast ranges (from fe00::/7 up) name no far host.
+        for range in routes where range.isIPv6 && range.network.bytes[0] < 0xFE {
+            for offset in [UInt8(1), 2, 0] {
+                var bytes = range.network.bytes
+                bytes[bytes.count - 1] |= offset
+                guard let host = try? IPAddressRange(validatingBytes: bytes, prefixLength: bytes.count * 8),
+                      range.contains(host), !own.contains(host.address) else { continue }
+                return host.address
+            }
+        }
+        return nil
     }
 }
 
@@ -200,6 +224,9 @@ package struct SelfTestRunner: Sendable {
         // Real traffic: the HEAD when a usable address is inside the tunnel's routes, otherwise the split-tunnel fallback.
         if let target = progress.addresses.first(where: { Self.isGlobalUnicastIPv4($0) && insideRoutes($0) }) {
             await headStep(&progress, target: target, deadline: deadline)
+        } else if needsUsableAddress(progress) {
+            // The DNS server alone answered: no evidence of web traffic. The next pass asks for the name again.
+            progress.traffic = .failed(.noTraffic)
         } else {
             let reason: SelfTestSkipReason = progress.addresses.contains(where: Self.isGlobalUnicastIPv4) ? .splitTunnel : .noUsableAddress
             await splitFallbackStep(&progress, server: server, reason: reason, deadline: deadline)
@@ -225,10 +252,20 @@ package struct SelfTestRunner: Sendable {
         await idleGrowthStep(&progress, sample, deadline: deadline)
     }
 
-    /// The DNS query; false when the step has not passed (its outcome is recorded).
+    /// A full tunnel must pass the HEAD, and no answer so far gave an address to send it to (none at all, or a sinkhole's).
+    private func needsUsableAddress(_ progress: Progress) -> Bool {
+        plan.fullTunnel && !plan.splitDNS && !progress.addresses.contains(where: Self.isGlobalUnicastIPv4)
+    }
+
+    /// The DNS query; false when the step has not passed (its outcome is recorded). A well-formed reply passes it for good; it is
+    /// asked again only while a full tunnel still needs a usable address.
     private func resolveStep(_ progress: inout Progress, server: String, deadline: Duration) async -> Bool {
-        if progress.dns == .passed { return true }
-        guard let timeout = probeTimeout(deadline) else { progress.dns = .failed(.timedOut); return false }
+        let answered = progress.dns == .passed
+        if answered, !needsUsableAddress(progress) { return true }
+        guard let timeout = probeTimeout(deadline) else {
+            if !answered { progress.dns = .failed(.timedOut) }
+            return answered
+        }
         let resolution = await bounded(timeout, otherwise: SelfTestResolution.timedOut) {
             await probes.resolve(host: plan.host, server: server, interfaceIndex: plan.interfaceIndex, timeout: timeout)
         }
@@ -236,10 +273,11 @@ package struct SelfTestRunner: Sendable {
         case let .addresses(found):
             progress.addresses = found; progress.dns = .passed
             return true
-        case .noAnswer: progress.dns = .failed(.dnsNoAnswer)
-        case .timedOut: progress.dns = .failed(.timedOut)
+        case .noAnswer where !answered: progress.dns = .failed(.dnsNoAnswer)
+        case .timedOut where !answered: progress.dns = .failed(.timedOut)
+        case .noAnswer, .timedOut: break
         }
-        return false
+        return answered
     }
 
     private func headStep(_ progress: inout Progress, target: String, deadline: Duration) async {

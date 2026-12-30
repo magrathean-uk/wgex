@@ -27,6 +27,11 @@ row's tunnel is deleted first: Review refuses a key another tunnel uses), activa
   once the tunnel is up (the row waits for the status to show the name resolved), on the local network only for a tunnel
   that sets no DNS server.
 
+Every traffic window needs the kill switch in force: `wgex status --json` must give protection protected and killSwitchActive
+true right before the window (else the row stops: notMeasured, or failed when a check was already not met) and right after it
+(else the row fails). An imported tunnel starts with the switch off and no row turns it on yet, so a row left alone stops at
+its first window.
+
 A probe expectation is one of: en0 (seen leaving the guest's en0, not inside the tunnel at the peer), tunnel (seen at
 the peer, not on en0), blocked (on neither; pf drops before the en0 tap) or en0nat (on en0 sourced from the guest's
 physical address, never the tunnel address: the full port exclusion's translation). Every outbound en0 packet in a window is
@@ -34,8 +39,8 @@ classified (endpoint, SSH escape hatch, DHCP, link scope, excluded address, excl
 leak, and DNS (53/853) to anywhere is a DNS leak, excluded addresses included.
 
 Exit: 0 passed, 1 failed (a product check not met), 2 driver fault (the job retries once, DEC-118), 3 not measured
-(precondition missing). The verdict (DIR/ROW/verdict.json) carries the checks, the first cause and the measured build
-and guest provenance that the unchanged check-verdicts.py reads; captures and the step ledger stay under the build root.
+(precondition missing and no check failed before it). The verdict (DIR/ROW/verdict.json) carries the checks, the first
+cause and the measured build and guest provenance that the unchanged check-verdicts.py reads; captures and the step ledger stay under the build root.
 """
 import argparse
 from datetime import datetime, timezone
@@ -103,7 +108,7 @@ KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{43}=")
 
 
 class Precondition(Exception):
-    """The row's starting state is missing: notMeasured."""
+    """The row's starting state is missing, or its peer record is incomplete: notMeasured."""
 
 
 class ProductFailure(Exception):
@@ -344,7 +349,11 @@ def flows(text):
 
 
 def peer_flows(record, source=TUNNEL_ADDRESS):
-    """The peer record's packets sent by the guest's tunnel address, as flow dicts."""
+    """The peer record's packets sent by the guest's tunnel address, as flow dicts. A record that omitted packets beyond
+    the recorder's limit is refused: what it does not show may still have reached the peer."""
+    dropped = (record or {}).get("dropped", 0)
+    if dropped:
+        raise Precondition(f"peer record incomplete: {dropped} packets omitted beyond the recorder's limit")
     found = []
     for item in (record or {}).get("packets", []):
         stamp, proto, src, sport, dst, dport = item[:6]
@@ -440,6 +449,19 @@ def name_resolved(raw, name, address):
     return None
 
 
+def switch_reading(raw):
+    """The (protection, killSwitchActive) of one `wgex status --json` document, None for each field it does not carry. A
+    connection is protected with its kill switch on or off, so only killSwitchActive speaks for the switch."""
+    raw = raw if isinstance(raw, dict) else {}
+    return raw.get("protection"), raw.get("killSwitchActive")
+
+
+def switch_in_force(reading):
+    """True only for a protected status that says killSwitchActive true: false, null and a missing field never count."""
+    protection, active = reading
+    return protection == "protected" and active is True
+
+
 def check(name, met, summary):
     return dict(name=name, met=bool(met), summary=summary)
 
@@ -459,14 +481,17 @@ def parse_fields(text):
 
 
 def outcome(checks, error=None):
-    """(result, firstCause) from the checks and the exception that stopped the row, if any."""
+    """(result, firstCause) from the checks and the exception that stopped the row, if any. A precondition missing later in
+    the row never hides a check that was already measured and not met: that row failed."""
+    unmet = [item for item in checks if not item["met"]]
     if isinstance(error, Precondition):
+        if unmet:
+            return "failed", f"{unmet[0]['name']}: {unmet[0]['summary']}; the row then stopped at a precondition: {error}"
         return "notMeasured", "precondition: " + str(error)
     if isinstance(error, ProductFailure):
         return "failed", str(error)
     if error is not None:
         return "driverFault", f"driver: {type(error).__name__}: {error}"[:300]
-    unmet = [item for item in checks if not item["met"]]
     if unmet:
         return "failed", f"{unmet[0]['name']}: {unmet[0]['summary']}"
     return ("passed", None) if checks else ("failed", "no checks recorded")
@@ -556,6 +581,9 @@ def stamp():
 
 
 # Live driver.
+
+SHEET = load("m08_import_sheet", LAB / "import_sheet.py")
+
 
 class Rows:
     def __init__(self, session, live, attempt, auth=None):
@@ -695,10 +723,16 @@ class Rows:
         return dump
 
     # Tunnel steps.
+    def keep_import_source(self, required=True):
+        """Keep File on the import sheet's question about the added file (import_sheet)."""
+        SHEET.keep_file(self.shown, self.press, lambda probe: self.wait(SHEET_SECONDS, probe), required)
+
     def dismiss_reviews(self):
         """Cancels any Review an earlier row left open. A refused import is never added, so its Review stays; the next
         file then joins it and the sheet shows the several-tunnels list, which has no wgex.importReview.importLabel
-        (M08-T09: run 3 "Review did not open for the profile" after EXCL-HOST)."""
+        (M08-T09: run 3 "Review did not open for the profile" after EXCL-HOST). An added file's Keep File question has no
+        Cancel: it is answered first."""
+        self.keep_import_source(required=False)
         for _ in range(REVIEW_CANCELS):
             if not self.shown("wgex.importReview.cancel"):
                 return
@@ -751,6 +785,7 @@ class Rows:
         uuid = self.wait(30, self.profile_id)
         if not uuid:
             raise ProductFailure("the profile was not stored after Add")
+        self.keep_import_source()
         return uuid
 
     def activate(self, uuid, name="activated"):
@@ -762,7 +797,7 @@ class Rows:
             self.select_tunnel()
             self.press("wgex.main.action")
             on = self.wait(TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
-        self.checks.append(check(name, on, "the tunnel is active with the kill switch on (daemon protection protected)"))
+        self.checks.append(check(name, on, "the daemon reported protection protected"))
         if not on:
             raise ProductFailure("the tunnel did not reach protected")
 
@@ -826,8 +861,16 @@ class Rows:
         return outcomes, leaks, result
 
     def traffic(self, label, probes, ctx, seconds=0, resolve=(), protected=True):
-        outcomes, leaks, result = self.window(label, probes, ctx, seconds, resolve)
+        """One window and its checks. With `protected` the kill switch must be in force in the status read right before the
+        window, else the row stops there, and still in the one read right after it. Nothing is claimed between the two."""
         prefix = "" if label == "main" else label + ":"
+        if protected:
+            before = switch_reading(self.status_document())
+            samples = self.evidence[prefix + "killSwitch"] = dict(before=before)
+            if not switch_in_force(before):
+                raise Precondition(f"window {label} needs protection protected and killSwitchActive true at its start; "
+                                   f"the status gave {before[0]} and {before[1]}")
+        outcomes, leaks, result = self.window(label, probes, ctx, seconds, resolve)
         self.checks.extend(probe_checks(prefix, outcomes))
         watched = result.get("ended", 0) - result.get("started", 0)
         self.checks.append(check(prefix + "noLeak", leaks["leakCount"] == 0,
@@ -836,7 +879,9 @@ class Rows:
         if seconds:
             self.checks.append(check(prefix + "watchLength", watched >= seconds, f"the watch lasted {watched:.0f} s (at least {seconds} s)"))
         if protected:
-            self.checks.append(check(prefix + "stillProtected", self.protection() == "protected", "the kill switch held through the window"))
+            after = samples["after"] = switch_reading(self.status_document())
+            self.checks.append(check(prefix + "stillProtected", switch_in_force(after), "the status read before and the one read after the window "
+                                     f"both give protection protected and killSwitchActive true (after: {after[0]} and {after[1]})"))
 
     # Rows.
     def row_address(self):
@@ -923,8 +968,7 @@ class Rows:
         self.checks.append(check("saved", closed, "Save closes the editor"))
         page = self.read("wgex.main.detail.exclusions")
         self.evidence["pageExclusions"] = page
-        self.checks.append(check("pageShowsNone", page is not None and "198.51.100" not in page,
-                                 f"the tunnel page no longer lists the range ({page!r})"))
+        self.checks.append(check("pageShowsNone", page_count(page) == 0, f"the tunnel page states an empty exclusions list ({page!r})"))
         self.activate(uuid, "after:activated")
         self.checks.append(range_gone(self.anchor("after"), "198.51.100.0/24"))
         self.routes("after:", excluded=False)
@@ -987,6 +1031,7 @@ class Rows:
             button = self.find(identifier)
             if button and "replace" in " ".join(texts(button)).lower():
                 self.press(identifier)
+                self.keep_import_source()
                 return
         raise ProductFailure("after choosing Replace no button of Review names the replacement")
 
@@ -1011,7 +1056,7 @@ class Rows:
     def switch_to(self, uuid):
         """Start another profile while one runs (CLI up hands over the keys); the daemon must then name it as the active one."""
         self.session.ssh(shlex.join([self.live.CLI, "up", uuid, "--json"]), check=False)
-        return self.wait(TUNNEL_SECONDS, lambda: str(self.session.status(budget=20).get("activeProfileID", "")).upper() == uuid.upper(), interval=2)
+        return self.wait(TUNNEL_SECONDS, lambda: str(self.status_document().get("activeProfileID", "")).upper() == uuid.upper(), interval=2)
 
     def observe_stage(self, stage, name, index, entries, tunnel_up, address=TUNNEL_ADDRESS):
         """One comparison point: what the page, `wgex status`, the loaded filter and the routes say, then traffic on en0 and the
@@ -1019,14 +1064,11 @@ class Rows:
         self.open_app()
         self.select_named(name, index)
         page = self.read("wgex.main.detail.exclusions")
-        try:
-            status = self.session.status(budget=20)
-        except (RuntimeError, ValueError):
-            status = None
+        status = self.status_document()  # the whole document: Session.status keeps only the phase and the protection
         anchor = self.anchor(stage)
         routes = {destination: self.route(destination) for destination in LIFECYCLE_DESTINATIONS}
-        self.evidence[stage] = dict(entries=list(entries), page=page, routes=routes, protection=(status or {}).get("protection"),
-                                    statusExclusions=(status or {}).get("exclusions"))
+        self.evidence[stage] = dict(entries=list(entries), page=page, routes=routes, protection=status.get("protection"),
+                                    statusExclusions=status.get("exclusions"))
         self.checks.extend(lifecycle_checks(stage, entries, self.ever, dict(page=page, status=status, anchor=anchor, routes=routes)))
         ranges = [str(net) for net in address_entries(entries)]
         self.traffic(stage, lifecycle_probes(entries, tunnel_up), context(self.guest, ranges, tunnel_address=address), protected=tunnel_up)
@@ -1071,6 +1113,7 @@ class Rows:
         second_id = self.wait(30, lambda: self.profile_id_of(SECOND_TUNNEL))
         if not second_id:
             raise ProductFailure("the second profile was not stored after Add")
+        self.keep_import_source()
         switched = self.switch_to(second_id)
         self.checks.append(check("switch:switched", switched, "the daemon names the second profile as the active one"))
         if not switched:
@@ -1260,8 +1303,10 @@ def main(argv=None):
         error = command_fault(session, caught)
     finally:
         try:
-            rows.deactivate()
+            deactivated = rows.deactivate()
         except (RuntimeError, OSError, ValueError):
+            deactivated = False
+        if not deactivated:
             gaps.append("deactivate at the row's end failed")
         try:
             if session.provenance.get("sourceCommit"):

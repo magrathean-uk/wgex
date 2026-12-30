@@ -61,8 +61,9 @@ private struct IOSSettingsParityTests {
     }
 
     @Test
-    func `archive exports every tunnel and round trips configuration and keys`() async throws {
-        let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+    func `archive exports every tunnel in list order and round trips configuration and keys`() async throws {
+        // Not in name order: the archive keeps the order of the list.
+        let (model, _, runner) = try await TunnelListSupport.rig(["Office", "Home"])
         defer { runner.cancel() }
         try await model.openEditor(#require(model.profiles.first))
         let editor = try #require(model.editor)
@@ -71,6 +72,7 @@ private struct IOSSettingsParityTests {
         try editor.setPresharedKey(encoded, peerID: #require(editor.draft.peers.first?.id))
         try await model.commitEdit(editor.validatedProfile(), model: editor)
         let snapshot = model.profiles
+        #expect(snapshot.map(\.name) == ["Office", "Home"])
         let url = try await model.exportArchive()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)

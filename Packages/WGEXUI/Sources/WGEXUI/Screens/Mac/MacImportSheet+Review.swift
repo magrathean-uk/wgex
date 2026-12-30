@@ -24,11 +24,22 @@
                 Text(ImportCopy.saved).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                     .wgexAX(.importReview, "status", label: ImportCopy.saved)
             case .idle:
-                if review.canImport {
+                if awaitsSavedTunnels {
+                    savedTunnelsProgress
+                } else if review.canImport {
                     Text(ImportCopy.ready).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         .wgexAX(.importReview, "status", label: ImportCopy.ready)
                 }
             }
+        }
+
+        /// Why nothing can be added yet: the saved tunnels the reviews are compared with are still being read.
+        var savedTunnelsProgress: some View {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(ImportCopy.readingSavedTunnels).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+            }
+            .accessibilityElement(children: .combine).wgexAX(.importReview, "status", label: ImportCopy.readingSavedTunnels)
         }
 
         /// What an earlier Add in this sheet already saved, so a failure on the last item never hides it.
@@ -55,6 +66,14 @@
             }
         }
 
+        /// Messages of any number in a bounded area that scrolls, so that the buttons below never leave the sheet.
+        func boundedScroll(maxHeight: CGFloat, @ViewBuilder content: () -> some View) -> some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content() }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+        }
+
         /// Progress while files are read; Cancel stays in the button row.
         @ViewBuilder var preparationFooter: some View {
             if let progress = session.progress {
@@ -74,15 +93,19 @@
             VStack(alignment: .leading, spacing: 14) {
                 Text(ImportCopy.trashTitle).font(MacDesign.heading).lineLimit(1)
                 trashOfferList
-                if session.trashFailed {
-                    Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if session.trashFailed || !session.notices.isEmpty || !session.skipped.isEmpty {
+                    boundedScroll(maxHeight: 220) {
+                        if session.trashFailed {
+                            Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(session.notices, id: \.self) { notice in
+                            Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        skippedList
+                    }
                 }
-                ForEach(session.notices, id: \.self) { notice in
-                    Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                skippedList
                 if waitingFiles > 0 {
                     Text(ImportCopy.filesWaiting(waitingFiles)).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -146,7 +169,7 @@
                 valueRow(ImportCopy.rowDestination, value: summary.destination)
                     .wgexAX(.importReview, "destination", label: ImportCopy.rowDestination)
                 Divider().padding(.leading, 12)
-                valueRow(MacStrings.server, value: server(review.profile))
+                valueRow(MacStrings.server, value: MacImportSelection.endpoint(review))
                     .wgexAX(.importReview, "endpoint", label: MacStrings.server)
                 Divider().padding(.leading, 12)
                 valueRow(ImportCopy.rowPeers, value: summary.servers)

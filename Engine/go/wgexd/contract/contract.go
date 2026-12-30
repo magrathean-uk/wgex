@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Package contract defines the portable daemon's canonical control messages.
-// The Mac shim translates these values to and from Swift's binary plist types;
-// this JSON representation is not the Swift wire format.
+// This JSON representation is not the Swift wire format: the Mac service uses
+// binary property lists, and a future bridge would have to translate.
 package contract
 
 import (

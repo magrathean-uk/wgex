@@ -98,9 +98,12 @@ public enum PacketFilterRenderer {
         if !lines.isEmpty {
             lines.insert(contentsOf: natRules(phase: phase, modifiers: modifiers, context: context).map(render), at: 0)
         }
-        if !context.tunnelRanges.isEmpty, lines.contains(where: { $0.contains("<\(tunnelTable(context))>") }) {
-            let ranges = context.tunnelRanges.map(\.stringRepresentation).joined(separator: ", ")
-            lines.insert("table <\(tunnelTable(context))> const { \(ranges) }", at: 0)
+        if !context.tunnelRanges.isEmpty {
+            let table = "<\(tunnelTable(context))>"
+            if lines.contains(where: { $0.contains(table) }) {
+                let ranges = context.tunnelRanges.map(\.stringRepresentation).joined(separator: ", ")
+                lines.insert("table \(table) const { \(ranges) }", at: 0)
+            }
         }
         return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
     }

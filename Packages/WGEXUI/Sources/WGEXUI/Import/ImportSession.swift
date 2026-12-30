@@ -9,6 +9,7 @@ public nonisolated enum ImportCopy {
     public static let retry = "Choose Add to try again."
     public static let skippedTitle = "Not read"
     public static let none = "None"
+    public static let unusedSearchDomains = "Search domains (not used without a DNS server)"
     public static let confFileTooLarge = "This .conf file is larger than 256 KiB, the most WGEX reads."
     public static let archiveTooLarge = "This archive is larger than WGEX reads."
     public static let fileTooLarge = "This file is larger than 256 KiB, the most WGEX reads."
@@ -46,6 +47,8 @@ public nonisolated enum ImportCopy {
     public static let details = "Details"
     public static let summaryTitle = "Summary"
     public static let preparing = "Reading files…"
+    /// The Mac's review of a file that launched WGEX, until the saved tunnels it is compared with are known.
+    public static let readingSavedTunnels = "Reading your saved tunnels…"
 
     /// One line under the answer screen when files opened meanwhile wait for the choice.
     public static func filesWaiting(_ count: Int) -> String {
@@ -220,7 +223,8 @@ public struct ImportSession {
     /// The source each saved tunnel came from, so a later import that overwrites it can be noticed.
     public var savedFrom: [UUID: UUID] = [:]
     /// Files not read yet, in submission order. The running preparation takes from here, so a newer drop joins it.
-    public var queue: [ImportQueued] = []
+    /// A slice, so that taking the first item does not shift the rest; it is emptied when the preparation ends.
+    public var queue: ArraySlice<ImportQueued> = []
     /// Files read so far and files submitted, while a preparation is running.
     public var progress: (done: Int, total: Int)?
     /// Bumped whenever a preparation starts or the session is cleared, so a stale preparation cannot publish.

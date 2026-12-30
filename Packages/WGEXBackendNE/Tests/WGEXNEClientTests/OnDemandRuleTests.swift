@@ -30,6 +30,20 @@ private struct OnDemandRuleTests {
 
     #if !os(tvOS)
         @Test
+        func `a cellular-only rule connects on cellular, or on any interface where there is none`() throws {
+            var profile = try GoldenFixture.profile()
+            profile.onDemand = .iosInterfaces(.cellularOnly)
+            let made = rules(profile)
+            #expect(made.map(\.action) == [.connect, .disconnect])
+            #if os(iOS)
+                #expect(made.map(\.interfaceTypeMatch) == [.cellular, .any])
+            #else
+                #expect(made.map(\.interfaceTypeMatch) == [.any, .any])
+            #endif
+            #expect(made.allSatisfy { $0.ssidMatch == nil })
+        }
+
+        @Test
         func `each rule keeps its order, action, interface and network names`() throws {
             var profile = try GoldenFixture.profile()
             profile.onDemand = .iosInterfaces(.wifiOnly(.exceptSSIDs(["Z", "A"])))

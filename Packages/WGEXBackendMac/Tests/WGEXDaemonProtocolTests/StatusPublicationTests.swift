@@ -41,9 +41,8 @@ private struct StatusPublicationTests {
         let mutation = Task {
             try await transport.send(Envelope(authorization: Data([1]), body: request).encoded(), secrets: nil)
         }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the request reaches the service") { await service.waiting != nil }
         guard case let .status(reply) = try await call(transport, .status) else { Issue.record("Missing status"); return }
         #expect(reply.operationInFlight)
         await dispatcher.heartbeat()
@@ -66,9 +65,8 @@ private struct StatusPublicationTests {
             let transport = try await handshaken(dispatcher)
             let request: Request = revision ? .profileRevision(service.profile) : .protectionReasons
             let pending = Task { try await call(transport, request) }
-            while await service.waiting == nil {
-                await Task.yield()
-            }
+            defer { Task { await service.release() } } // Also on failure.
+            try await pollUntil("the read reaches the service") { await service.waiting != nil }
             #expect(await dispatcher.operationsInFlight == 0)
             await service.release()
             _ = try await pending.value
@@ -86,10 +84,8 @@ private struct StatusPublicationTests {
         )
         let transport = try await handshaken(dispatcher)
         let pending = Task { try await call(transport, .runSelfTest(deadlineSeconds: 10)) }
-        for _ in 0 ..< 10000 where await service.waiting == nil {
-            await Task.yield()
-        }
-        #expect(await service.waiting != nil, "the request must reach the service")
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the self-test reaches the service") { await service.waiting != nil }
         // The test waits for minutes on probes and holds no admission: a CLI disconnect meanwhile must not see "in flight".
         #expect(await dispatcher.operationsInFlight == 0)
         await service.release()
@@ -116,9 +112,8 @@ private struct StatusPublicationTests {
         }))
         _ = try await call(transport, .subscribeEvents(includeLogs: false))
         let start = Task { try await call(transport, .startIntent(profileID: service.profile, transport: nil, hasSecrets: false)) }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the request reaches the service") { await service.waiting != nil }
         await dispatcher.setRecovering(true)
         await dispatcher.heartbeat()
         var events = delivered.stream.makeAsyncIterator()
@@ -224,6 +219,23 @@ private struct StatusPublicationTests {
         )
         let transport = try await handshaken(dispatcher)
         #expect(try await call(transport, .status) == .error(.notAuthorised(.notOwner)))
+        await transport.invalidate()
+    }
+
+    @Test
+    func `a measured status read qualifies only the sample it sends`() async throws {
+        let service = DispatcherService()
+        var measured = TunnelStatus.idle
+        measured.sequence = 7
+        measured.measuredAt = Date(); measured.measuredAtContinuous = XPCClock.continuousSeconds
+        let measurement = StatusMeasurement(status: measured, ownerUID: 501)
+        let dispatcher = DaemonDispatcher(
+            service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1, measureStatus: { measurement },
+        )
+        let transport = try await handshaken(dispatcher)
+        guard case let .status(status) = try await call(transport, .status) else { Issue.record("No status"); return }
+        #expect(status.sequence == 7)
+        #expect(await service.qualifications == 1)
         await transport.invalidate()
     }
 }

@@ -71,6 +71,29 @@ expect "check refuses an extension identifier that is not under the app's" 1 "tu
 broken point Extensions/WGEXTunnel-iOS/Info.plist 's/com.apple.networkextension.packet-tunnel/com.apple.widget-extension/'
 expect "check refuses an extension that is not a packet tunnel" 1 "is not a com.apple.networkextension.packet-tunnel" -- "${CHECK[@]}" --root "$WORK/point"
 
+# Malformed input is one more problem in the list, never a traceback that hides the others.
+malformed() { # malformed <name> <file> <content> <text>: that file replaced, beside an unrelated fault in the other target
+  local dir="$WORK/$1" rc=0 out
+  fixture "$dir"
+  printf '%s' "$3" >"$dir/$2"
+  sed 's/group\.\$(WGEX_BUNDLE_ID_BASE)/group.example.other/' "$dir/Apps/WGEXiOS/WGEXiOS.entitlements" >"$dir/edited"
+  mv "$dir/edited" "$dir/Apps/WGEXiOS/WGEXiOS.entitlements"
+  out="$("${CHECK[@]}" --root "$dir" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] || fail "$1: exit $rc, wanted 1: $out"
+  grep -qF -- "$4" <<<"$out" || fail "$1: missing '$4' in: $out"
+  grep -qF -- "WGEXiOS application groups" <<<"$out" || fail "$1: the other problem is not reported: $out"
+  ! grep -qF Traceback <<<"$out" || fail "$1: traceback: $out"
+  echo "ok: $1 is reported with the other problems"
+}
+ext_info=Extensions/WGEXTunnel-iOS/Info.plist
+malformed arrayroot "$ext_info" '<plist version="1.0"><array/></plist>' "Info.plist is not a property list dictionary"
+malformed truncated "$ext_info" '<?xml version="1.0"?><plist version="1.0"><dict>' "Info.plist is missing or is not a property list"
+malformed nsextension "$ext_info" '<plist version="1.0"><dict><key>NSExtension</key><string>x</string></dict></plist>' \
+  "names no NSExtensionPrincipalClass"
+malformed entitlementtypes Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements \
+  '<plist version="1.0"><dict><key>com.apple.developer.networking.networkextension</key><integer>1</integer><key>keychain-access-groups</key><array><integer>1</integer></array></dict></plist>' \
+  "lacks the packet-tunnel-provider"
+
 # --- device.sh: arguments and the dry-run plan, in a throwaway git repository so a dirty tree can be made ------------------
 mkdir -p "$WORK/repo/Tools" "$WORK/repo/Config"
 cp -R "$ROOT/Tools/device" "$WORK/repo/Tools/"
@@ -94,6 +117,12 @@ expect "clean tree: build prints the build number" 0 "build number 1" -- "${DEVI
 expect "clean tree: build prints the build command without running it" 0 "+ bash Config/Scripts/build.sh ios-device debug" -- \
   "${DEVICE[@]}" build --dry-run
 expect "clean tree: build writes the build file" 0 "--revision $(git -C "$WORK/repo" rev-parse HEAD) --tree clean" -- "${DEVICE[@]}" build --dry-run
+local_config="$WORK/repo/Config/Local.xcconfig"
+echo 'CURRENT_PROJECT_VERSION[config=Release] = 8' >"$local_config"
+expect "a Release-only setting leaves the Debug preview at the base value" 0 "build number 1 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+echo 'CURRENT_PROJECT_VERSION[config=Debug] = 7' >>"$local_config"
+expect "the preview reads a local Debug setting" 0 "build number 7 " -- "${DEVICE[@]}" build --allow-dirty --dry-run
+rm "$local_config"
 touch "$WORK/repo/uncommitted"
 expect "dirty tree: build refuses" 1 "uncommitted changes" -- "${DEVICE[@]}" build --dry-run
 expect "dirty tree: --allow-dirty says so" 0 "(dirty tree)" -- "${DEVICE[@]}" build --allow-dirty --dry-run
@@ -143,14 +172,40 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["steps"]; assert 
   "$WORK/r1/record-iphone.json" || fail "resume did not continue at A4"
 echo "ok: resume continues after the last answer"
 expect "resume refuses another revision" 1 "belongs to revision" -- rec "$WORK/r1" "" --sha ffffffff
+cp "$WORK/r1/record-iphone.json" "$WORK/r1.json"
+cp "$WORK/r1/record-iphone.md" "$WORK/r1.md"
+for revision in 0 0123ab "0123abcd$(printf '0%.0s' {1..33})" 0123ABCD 0123abz ""; do
+  expect "resume refuses the malformed revision '$revision'" 1 "not a revision" -- rec "$WORK/r1" "" --sha "$revision"
+done
+{ cmp -s "$WORK/r1.json" "$WORK/r1/record-iphone.json" && cmp -s "$WORK/r1.md" "$WORK/r1/record-iphone.md"; } ||
+  fail "a refused revision rewrote the record"
+expect "a shorter valid revision resumes" 3 "Resuming" -- rec "$WORK/r1" q --sha 0123abc
 mkdir -p "$WORK/bad"
 printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
 
+# A step recorded twice is refused: rebuilding the list would keep one answer and drop the other.
+for place in before after; do
+  mkdir -p "$WORK/twice-$place"
+  cp "$WORK/r1/record-iphone.json" "$WORK/r1/record-iphone.md" "$WORK/twice-$place/"
+  python3 -I -c 'import json, sys
+record = json.load(open(sys.argv[1]))
+at = next(i for i, step in enumerate(record["steps"]) if step["id"] == "A2")
+record["steps"].insert(at + (sys.argv[2] == "after"), {"id": "A2", "result": "pass", "note": ""})
+json.dump(record, open(sys.argv[1], "w"))' "$WORK/twice-$place/record-iphone.json" "$place"
+  cp "$WORK/twice-$place/record-iphone.json" "$WORK/twice-$place.json"
+  cp "$WORK/twice-$place/record-iphone.md" "$WORK/twice-$place.md"
+  expect "a second A2 $place the failed one is refused" 1 "more than once: A2" -- rec "$WORK/twice-$place" "q"
+  cmp -s "$WORK/twice-$place.json" "$WORK/twice-$place/record-iphone.json" || fail "the record with a repeated step was rewritten"
+  cmp -s "$WORK/twice-$place.md" "$WORK/twice-$place/record-iphone.md" || fail "the Markdown beside a repeated step was rewritten"
+done
+
 # Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
-built() { # built <out>: one short sitting on the build at $app
-  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$1" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21
+built() { # built <out> [extra arguments]: one short sitting on the build at $app
+  local out="$1"
+  shift
+  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$out" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21 "$@"
 }
 expect "a record refuses an app that its build file does not describe" 1 "is not the one that 'just device build' made" -- built "$WORK/b1"
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree dirty >/dev/null
@@ -158,6 +213,12 @@ expect "a record reads the build file" 3 "Saved." -- built "$WORK/b1"
 grep -qF "| Candidate revision | \`$first\` (working tree had uncommitted changes) |" "$WORK/b1/record-iphone.md" || fail "the build's revision or tree state is not in the record"
 grep -qF '| Version and build | 2026.12.0 (7) |' "$WORK/b1/record-iphone.md" || fail "the build's version is not in the record"
 expect "the same build resumes" 3 "Resuming" -- built "$WORK/b1"
+for field in version build; do
+  expect "a $field that is not the built app's is refused" 1 "is not the $field of the built app" -- \
+    built "$WORK/b3" "--$field" 8
+  [[ ! -e "$WORK/b3/record-iphone.json" ]] || fail "a refused $field was saved"
+done
+expect "the built app's own version and build are accepted" 3 "Saved." -- built "$WORK/b4" --version 2026.12.0 --build 7
 make_app three
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree clean >/dev/null
 expect "another build of the same revision does not resume" 1 "belongs to another build" -- built "$WORK/b1"
@@ -168,14 +229,34 @@ expect "a record without a build file or --sha is refused" 1 "state it with --sh
 grep -qF '(working tree not checked)' "$WORK/r1/record-iphone.md" || fail "a revision given by hand must read as not checked"
 echo "ok: a revision given by hand reads as not checked"
 
+v6=0
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"
-expect "private-looking notes are refused" 3 "looks like a key, an address or an endpoint" -- \
-  rec "$WORK/r2" "$(printf 'f\n%s\nf\n192.0.2.7 timed out\nf\nvpn.example.net:51820\nf\nEndpoint = x\nq\n' "$key")"
-if grep -rqE "$key|192\.0\.2\.7|example\.net|Endpoint" "$WORK/r2"; then fail "private data reached the record"; fi
+# One sitting per sample: a refused note is asked again, so a second sample would be taken as an answer to that question.
+number=0
+for sample in "$key" "192.0.2.7 timed out" "vpn.example.net:51820" "Endpoint = x"; do
+  number=$((number + 1))
+  out="$WORK/private-$number"
+  expect "private-looking note $number is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\n%s\nsafe replacement %s\nq\n' "$sample" "$number")"
+  python3 -I -c 'import json, sys
+notes = [step["note"] for step in json.load(open(sys.argv[1]))["steps"] if step["result"] == "fail"]
+assert notes == [sys.argv[2]], notes' "$out/record-iphone.json" "safe replacement $number" || fail "sample $number: the replacement is not the saved note"
+  grep -qF "safe replacement $number |" "$out/record-iphone.md" || fail "sample $number: the replacement is not in the Markdown"
+  if grep -rqF -- "$sample" "$out"; then fail "sample $number reached the record"; fi
+done
 echo "ok: nothing private was stored"
 expect "a model that is not plain text is refused" 1 "not acceptable" -- \
   "${RECORD[@]}" --device ipad --out "$WORK/r3" --sha 0123abcd --version 1 --build 1 --no-devicectl --model 'x;rm' --os 'iOS 27'
+
+# Compressed, bracketed and labelled IPv6 addresses are refused too; only the replacement note is kept. A time of day stays.
+for address in '2001:db8::1' '[2001:db8::1]:51820' 'peer:2001:db8::1.' 'fe80::1%en0'; do
+  out="$WORK/v6-$((++v6))"
+  expect "a note naming $address is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\nno reply from %s today\nfailed at 12:30\nq\n' "$address")"
+  grep -q '| FAIL | failed at 12:30 |' "$out/record-iphone.md" || fail "the replacement note is not in the record"
+  if grep -rqE 'db8|fe80' "$out"; then fail "an IPv6 address reached the record"; fi
+done
 
 # devicectl: only the marketing name and OS are used; the device name and UDID never reach the record.
 cat >"$WORK/devices.json" <<'JSON'

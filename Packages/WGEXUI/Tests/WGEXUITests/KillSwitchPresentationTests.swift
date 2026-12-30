@@ -71,11 +71,20 @@ private struct IOSEffectiveFlagsTests {
         }
 
         @Test
-        func `an unmeasured status does not touch the cache`() {
+        func `only a measured status from an available report may clear the cache`() {
             let model = shell()
             model.preferences.global.lockdown = true
-            model.receive(TunnelStatus.unreported, at: Self.date)
-            #expect(model.preferences.global.lockdown)
+            var status = TunnelStatus.idle
+            status.lockdownActive = false
+            model.receive(status, at: Self.date)
+            #expect(model.preferences.global.lockdown, "unmeasured")
+            status.measuredAt = Self.date
+            status.reportingUnavailable = true
+            model.receive(status, at: Self.date)
+            #expect(model.preferences.global.lockdown, "reporting unavailable")
+            status.reportingUnavailable = false
+            model.receive(status, at: Self.date)
+            #expect(model.preferences.global.lockdown == false)
         }
 
         /// N2: a new app against a daemon that predates the field gets no `lockdownActive` key. That is "unknown", never

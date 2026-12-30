@@ -69,17 +69,19 @@ public enum SecretsWireLayout {
         }
         let privateKeyOffset = try reader.skip(keyLength)
         var peers: [SecretBundle.PeerEntry] = []
+        var peerPositions: [PublicKey: Int] = [:]
         for _ in try 0 ..< (reader.readUInt16()) {
             let publicKey = try reader.readPublicKey()
-            guard !peers.contains(where: { $0.publicKey == publicKey }) else {
+            guard peerPositions.updateValue(peers.count, forKey: publicKey) == nil else {
                 throw .duplicatePeer
             }
             try peers.append(SecretBundle.PeerEntry(publicKey: publicKey, keyOffset: reader.skip(keyLength)))
         }
         var carriers: [SecretBundle.CarrierEntry] = []
+        var carrierPositions: [TransportID: Int] = [:]
         for _ in try 0 ..< (reader.readUInt16()) {
             let id = try reader.readTransportID()
-            guard !carriers.contains(where: { $0.id == id }) else {
+            guard carrierPositions.updateValue(carriers.count, forKey: id) == nil else {
                 throw .duplicateCarrier
             }
             let length = try Int(reader.readUInt16())
@@ -88,7 +90,10 @@ public enum SecretsWireLayout {
         guard reader.isAtEnd else {
             throw .trailingBytes
         }
-        return SecretBundle.Index(privateKeyOffset: privateKeyOffset, peers: peers, carriers: carriers)
+        return SecretBundle.Index(
+            privateKeyOffset: privateKeyOffset, peers: peers, carriers: carriers,
+            peerPositions: peerPositions, carrierPositions: carrierPositions,
+        )
     }
 }
 

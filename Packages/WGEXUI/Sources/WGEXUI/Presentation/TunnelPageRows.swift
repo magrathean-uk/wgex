@@ -250,7 +250,8 @@ package nonisolated enum TunnelPageRows {
     }
 
     package static func keyRow(_ id: String, _ label: String, _ key: PublicKey) -> TunnelPageRow {
-        TunnelPageRow(id, label, shortKey(key.base64), copy: key.base64, monospaced: true, entries: [key.base64])
+        let text = key.base64
+        return TunnelPageRow(id, label, shortKey(text), copy: text, monospaced: true, entries: [text])
     }
 
     /// "b5XqT0…F2s=": keys are shortened on screen and copied in full (SPEC 5.2).

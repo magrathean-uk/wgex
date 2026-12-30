@@ -144,9 +144,9 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
             return (resolvers, supplementalResolvers)
         }
 
-        /// The smallest MTU among the named interfaces, 1500 when none is found.
+        /// The MTU of the underlay (`UnderlayMonitorModel.underlayMTU`), from the link layer of the named interfaces.
         fileprivate static func mtu(of names: [String]) throws -> UInt16 {
-            var mtu: UInt16 = 1500
+            var observed: [UInt16] = []
             var list: UnsafeMutablePointer<ifaddrs>?
             guard getifaddrs(&list) == 0 else { throw DaemonFailure.hostSystem(errno) }
             defer { freeifaddrs(list) }
@@ -156,10 +156,10 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 if names.contains(String(cString: item.pointee.ifa_name)),
                    item.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), let raw = item.pointee.ifa_data
                 {
-                    mtu = min(mtu, UInt16(clamping: raw.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu))
+                    observed.append(UInt16(clamping: raw.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu))
                 }
             }
-            return mtu
+            return UnderlayMonitorModel.underlayMTU(observed: observed)
         }
 
         /// The global IPv4 and IPv6 addresses of the named interfaces, as `pfctl -k` takes them. IPv6 link-local addresses are left

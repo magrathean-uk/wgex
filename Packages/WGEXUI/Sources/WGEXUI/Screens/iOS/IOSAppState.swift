@@ -127,6 +127,8 @@
         var listWasEmptyWhenRead: Bool { get }
         /// The kill switch offered at the first tunnel added outside the migration; nil until the person has answered.
         var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
+        /// Tunnels whose chosen kill switch was tried in this launch. It is never saved: a later launch tries again.
+        var killSwitchAttempted: Set<UUID> { get set }
         /// The first-connect self-test while it runs; nil otherwise.
         var selfTestProgress: IOSSelfTestProgress? { get }
         /// The tunnel under test while `selfTestProgress` is set.
@@ -169,7 +171,21 @@
             guard let running = activeProfileID, running != id, isTunnelOn(running),
                   let current = profiles.first(where: { $0.id == running }), let next = profiles.first(where: { $0.id == id })
             else { return nil }
-            return IOSSwitchRequest(runningName: current.name, incomingName: next.name, savesIncoming: false)
+            return IOSSwitchRequest(runningName: current.name, incomingName: next.name, savesIncoming: false, runningID: running)
+        }
+
+        /// The person agreed to `approved`, so to turning off the tunnel it names and no other. When another one is on by now,
+        /// nothing is stopped or started and the question to ask instead is returned. A tunnel that is on already is left as it
+        /// is. `proceeding` runs when the answer is taken, such as to close the sheet that asked.
+        func switchTunnel(to id: UUID, approved: IOSSwitchRequest, proceeding: () -> Void = {}) async -> IOSSwitchRequest? {
+            if let running = activeProfileID, running != id, running != approved.runningID, isTunnelOn(running) {
+                return switchQuestion(for: id)
+            }
+            proceeding()
+            if !isTunnelOn(id) {
+                await setTunnel(id, on: true)
+            }
+            return nil
         }
 
         var restorationPending: Bool { false }

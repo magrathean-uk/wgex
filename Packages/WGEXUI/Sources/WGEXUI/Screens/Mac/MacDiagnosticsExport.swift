@@ -22,9 +22,16 @@
         public private(set) var savedURL: URL?
         /// True when the saved archive's manifest says some details are missing; the result message must then say so.
         public private(set) var savedWithMissingDetails = false
+        /// True once the file is being written, which cannot be called off: the sheet stays until the result shows.
+        public private(set) var isWriting = false
         /// The result line for a saved archive: complete, or saved with some details missing.
         public var savedMessage: String {
             savedWithMissingDetails ? MacStrings.diagnosticsSavedPartial : MacStrings.diagnosticsSaved
+        }
+
+        /// The closing button's title, which is also its spoken and Voice Control name.
+        public var closeTitle: String {
+            phase == .saved ? MacStrings.done : MacStrings.cancel
         }
 
         @ObservationIgnored private let reveal: (URL) -> Void
@@ -32,6 +39,7 @@
         @ObservationIgnored private let chooseDestination: (String) async -> URL?
         @ObservationIgnored private let write: @Sendable (Data, URL) throws -> Void
         @ObservationIgnored private let copy: (any Error) -> String
+        @ObservationIgnored private var running: Task<Void, Never>?
 
         /// `fetch` is `MacShellOperations.exportDiagnostics`; `chooseDestination` shows the save panel for a default name.
         public init(
@@ -68,25 +76,50 @@
             phase == .working
         }
 
-        /// The one entry point the sheet calls. A second call while one runs is ignored.
+        /// The sheet's Export button. The task is kept so that `abandon` can call it off; a second press joins the first.
+        @discardableResult public func start() -> Task<Void, Never> {
+            if let running {
+                return running
+            }
+            let task = Task {
+                await export()
+                running = nil
+            }
+            running = task
+            return task
+        }
+
+        /// The sheet was dismissed: an export that has not begun to write asks for no destination and writes nothing.
+        public func abandon() {
+            running?.cancel()
+        }
+
+        /// One export. A second call while one runs is ignored. Cancelling the calling task stops it before the write.
         public func export(at date: Date = Date()) async {
-            guard !isWorking else { return }
+            guard !isWorking, !Task.isCancelled else { return }
             phase = .working
             savedURL = nil
             savedWithMissingDetails = false
             let archive: Data
             do { archive = try await fetch(includeLogs) } catch {
-                phase = .failed(copy(error)); return
+                phase = Task.isCancelled ? .cancelled : .failed(copy(error)); return
             }
-            guard let url = await chooseDestination(MacDiagnosticsFile.suggestedName(at: date)) else {
+            guard !Task.isCancelled, let url = await chooseDestination(MacDiagnosticsFile.suggestedName(at: date)),
+                  !Task.isCancelled
+            else {
                 phase = .cancelled; return
             }
             // File I/O (including fsync) runs off the main actor so the window stays responsive.
             let write = write
+            isWriting = true
+            defer { isWriting = false }
             do {
-                try await Task.detached { try write(archive, url) }.value
+                let partial = try await Task.detached {
+                    try write(archive, url)
+                    return MacDiagnosticsFile.isPartial(archive)
+                }.value
                 savedURL = url
-                savedWithMissingDetails = MacDiagnosticsFile.isPartial(archive)
+                savedWithMissingDetails = partial
                 phase = .saved
             } catch {
                 phase = .failed(MacStrings.theDiagnosticsCouldNotBeSaved)
@@ -141,24 +174,25 @@
         /// Reads `partial` from the archive's own manifest (a stored ZIP, so the entry is plain JSON). An archive that cannot
         /// be read this way is reported as complete only when it has no readable manifest to say otherwise.
         public static func isPartial(_ archive: Data) -> Bool {
-            let bytes = [UInt8](archive)
-            func read(_ offset: Int, _ count: Int) -> Int? {
-                guard offset >= 0, offset + count <= bytes.count else { return nil }
-                return (0 ..< count).reduce(0) { $0 | Int(bytes[offset + $1]) << ($1 * 8) }
-            }
-            var cursor = 0
-            while read(cursor, 4) == 0x0403_4B50, let size = read(cursor + 18, 4), let nameCount = read(cursor + 26, 2),
-                  let extra = read(cursor + 28, 2)
-            {
-                let start = cursor + 30 + nameCount + extra
-                guard start + size <= bytes.count else { return false }
-                if String(decoding: bytes[cursor + 30 ..< cursor + 30 + nameCount], as: UTF8.self) == "manifest.json" {
-                    let object = try? JSONSerialization.jsonObject(with: Data(bytes[start ..< start + size]))
-                    return (object as? [String: Any])?["partial"] as? Bool ?? false
+            archive.withUnsafeBytes { bytes in
+                func read(_ offset: Int, _ count: Int) -> Int? {
+                    guard offset >= 0, offset + count <= bytes.count else { return nil }
+                    return (0 ..< count).reduce(0) { $0 | Int(bytes[offset + $1]) << ($1 * 8) }
                 }
-                cursor = start + size
+                var cursor = 0
+                while read(cursor, 4) == 0x0403_4B50, let size = read(cursor + 18, 4), let nameCount = read(cursor + 26, 2),
+                      let extra = read(cursor + 28, 2)
+                {
+                    let start = cursor + 30 + nameCount + extra
+                    guard start + size <= bytes.count else { return false }
+                    if bytes[cursor + 30 ..< cursor + 30 + nameCount].elementsEqual("manifest.json".utf8) {
+                        let object = try? JSONSerialization.jsonObject(with: Data(bytes[start ..< start + size]))
+                        return (object as? [String: Any])?["partial"] as? Bool ?? false
+                    }
+                    cursor = start + size
+                }
+                return false
             }
-            return false
         }
 
         /// Default save-panel name with a UTC stamp.

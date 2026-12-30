@@ -41,11 +41,14 @@ public actor DaemonClient: TunnelBackend {
     private var daemonInstanceID: UUID?
     private var lastHello: HelloReply?
     package var stopped = false
-    package var epoch = 0
+    package var epoch = 0 { didSet { renewal.end() } }
     private var connectionTask: Task<HelloReply, any Error>?
     /// M04-T38: the in-flight `connectionTask` takes connection setup's status read (`observing`).
     private var connectionTaskObserves = false
+    /// The newest attempt to set a connection up: the only one that may close the shared transport when it fails.
+    package var transportAttempt: UUID?
     package var reconnectTask: Task<Void, Never>?
+    package var renewal = SubscriptionRenewal()
     package var pendingIntent = UUID()
     /// M04-T37 fix round 1: the unregister lease the daemon last granted, on the connection that granted it.
     package var unregisterLease: UnregisterLease?
@@ -288,7 +291,7 @@ public actor DaemonClient: TunnelBackend {
         await transport.invalidate()
     }
 
-    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); eventPump?.close() }
+    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); renewal.task?.cancel(); eventPump?.close() }
 }
 
 extension DaemonClient {
@@ -316,7 +319,16 @@ extension DaemonClient {
         daemonDocuments.removeValue(forKey: id)
     }
 
+    /// After every wait of an attempt: an interruption or a disconnect ends it, and a newer one may own the transport and the
+    /// client's state by then.
+    private func requireCurrent(_ attemptEpoch: Int) throws {
+        guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
+    }
+
     private func establish(epoch attemptEpoch: Int, observing: Bool) async throws -> HelloReply {
+        try requireCurrent(attemptEpoch)
+        let attempt = UUID()
+        transportAttempt = attempt
         do {
             let pump = OrderedEventPump { [weak self] bytes in await self?.receive(bytes, epoch: attemptEpoch) }
             eventPump?.close(); eventPump = pump
@@ -328,9 +340,10 @@ extension DaemonClient {
                 },
                 invalidated: { [weak self] in await self?.interrupted(epoch: attemptEpoch) },
             ))
+            try requireCurrent(attemptEpoch)
             let hello = try await greet()
+            try requireCurrent(attemptEpoch)
             try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
-            guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
             if daemonInstanceID != hello.instanceID {
                 daemonInstanceID = hello.instanceID
                 sequenceFloor = 0
@@ -340,14 +353,11 @@ extension DaemonClient {
             connected = true
             connectionStartedAt = Date()
             beginStalenessClock()
-            do {
-                _ = try await exchange(.subscribeEvents(includeLogs: false))
-                recoverySubscriptionPending = false
-            } catch DaemonError.recovering {
-                recoverySubscriptionPending = true
-            }
+            let subscribed = try await subscribeUnlessRecovering()
+            try requireCurrent(attemptEpoch)
+            recoverySubscriptionPending = !subscribed
             let status = observing ? try await initialStatus() : nil
-            guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
+            try requireCurrent(attemptEpoch)
             if let status {
                 acceptStatus(status)
             }
@@ -356,8 +366,10 @@ extension DaemonClient {
             publishConnection(.connected(daemonBuild: hello.daemonBuild))
             return hello
         } catch {
-            connected = false
-            await transport.invalidate()
+            if transportAttempt == attempt {
+                connected = false
+                await transport.invalidate()
+            }
             throw error
         }
     }
@@ -403,10 +415,7 @@ extension DaemonClient {
         case let .status(status): acceptStatus(status)
         case .subscriptionLost:
             labLog("subscription lost")
-            do {
-                _ = try await exchange(.subscribeEvents(includeLogs: false))
-                try await refreshStatus()
-            } catch { /* Interruption owns retry; the staleness clock remains independent. */ }
+            renewSubscription()
         case let .wifiNetworkRequested(interfaceName):
             for observer in wifiRequestObservers.values {
                 observer.yield(interfaceName)
@@ -432,14 +441,15 @@ public extension DaemonClient {
         wifiRequestObservers.removeValue(forKey: id)
     }
 
-    /// Arms on-demand; secrets travel in the separate argument as for start, or through the app handoff from the CLI.
-    func armOnDemand(_ id: UUID) async throws {
-        _ = try await connect()
+    /// Arms on-demand; secrets travel in the separate argument as for start, or through the app handoff from the CLI. With
+    /// `connection` it is sent only on that one and connects to nothing.
+    func armOnDemand(_ id: UUID, onConnection connection: Int? = nil) async throws {
+        if connection == nil { _ = try await connect() }
         guard lastHello?.daemonBuild == build else { throw DaemonError.disconnected }
         var secrets = try await secretData(id)
         defer { secrets.resetBytes(in: 0 ..< secrets.count) }
         guard case .ok = try await exchange(
-            .armOnDemand(profileID: id, hasSecrets: !secrets.isEmpty),
+            .armOnDemand(profileID: id, hasSecrets: !secrets.isEmpty), on: connection,
             secrets: secrets.isEmpty ? nil : secrets,
         ) else { throw DaemonError.malformedMessage }
     }
@@ -494,14 +504,14 @@ public extension DaemonClient {
         }
     }
 
-    /// Startup intent carries secrets separately, exactly like startIntent.
-    func setStartBeforeLogin(_ id: UUID, enabled: Bool) async throws {
-        _ = try await connect()
+    /// Startup intent carries secrets separately, exactly like startIntent. `connection` as in `armOnDemand`.
+    func setStartBeforeLogin(_ id: UUID, enabled: Bool, onConnection connection: Int? = nil) async throws {
+        if connection == nil { _ = try await connect() }
         guard lastHello?.daemonBuild == build else { throw DaemonError.disconnected }
         var secrets = enabled ? try await secretData(id) : Data()
         defer { secrets.resetBytes(in: 0 ..< secrets.count) }
         guard case .ok = try await exchange(
-            .setStartBeforeLoginIntent(profileID: id, enabled: enabled),
+            .setStartBeforeLoginIntent(profileID: id, enabled: enabled), on: connection,
             secrets: secrets.isEmpty ? nil : secrets,
         ) else { throw DaemonError.malformedMessage }
     }
@@ -514,13 +524,13 @@ public extension DaemonClient {
     /// Stops the current intent unless a cutover trial is armed.
     func stopCurrentUnlessCutoverArmed(switchingTo: UUID? = nil) async throws {
         pendingIntent = UUID()
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         _ = try await exchange(.stopCurrent(reason: .userRequested), unlessCutoverArmed: true, switchingTo: switchingTo)
     }
 
     /// Disarms on-demand, stopping the profile if it is intended, unless a cutover trial is armed for it.
     func disarmOnDemandUnlessCutoverArmed(_ id: UUID) async throws {
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         guard case .ok = try await exchange(.disarmOnDemand(profileID: id), unlessCutoverArmed: true) else {
             throw DaemonError.malformedMessage
         }
@@ -555,14 +565,15 @@ public extension DaemonClient {
     /// refuses with `cutoverTrialChanged` when that trial was confirmed, replaced or is gone.
     func endCutoverTrial(_ trial: UUID) async throws {
         pendingIntent = UUID()
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         guard case .ok = try await exchange(.abortCutover, onlyCutoverTrial: trial) else { throw DaemonError.malformedMessage }
     }
 
     /// M04-T37 fix round 1: the app's guarded requests connect without connection setup's status read, so a failed read
     /// never stops a Disconnect or Cancel the daemon could serve; the daemon itself refuses them while a trial is armed.
     /// M04-T38: nor does the failed read of an observing reconnect in flight; the request connects on its own after it.
-    private func readyForGuardedRequest() async throws {
+    /// `wgex down` and an explicit status refresh connect this way too.
+    package func readyWithoutStatusRead() async throws {
         if !connected {
             _ = try await connect(observing: false)
         }

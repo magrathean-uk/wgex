@@ -222,3 +222,37 @@ func TestMaintenanceGenerationAdvance(t *testing.T) {
 		t.Fatal("stale operation continued")
 	}
 }
+
+func TestGenerationAdvanceDropsReadings(t *testing.T) {
+	for _, step := range []string{"", "engine:rebind"} {
+		t.Run(step, func(t *testing.T) {
+			c, l, f, m, q := maintenanceFixture(t)
+			defer l.Close()
+			f.fail = step
+			now := time.Unix(100, 0)
+			if err := m.Rebind(context.Background(), q, now); (err == nil) != (step == "") {
+				t.Fatal(err)
+			}
+			before, due := m.Status()
+			if before == MaintenanceUnknown || c.Protected() != (step == "") {
+				t.Fatal("no reading to drop", before)
+			}
+			if err := l.Do(context.Background(), func(*Lane) {}); err != nil {
+				t.Fatal(err)
+			}
+			if same, _ := m.Status(); same != before {
+				t.Fatal("unchanged generation dropped the reading", same)
+			}
+			if err := l.Do(context.Background(), func(s *Lane) { _, _ = s.Advance() }); err != nil {
+				t.Fatal(err)
+			}
+			if p, next := m.Status(); c.Protected() || p != MaintenanceUnknown || !next.IsZero() {
+				t.Fatal(p, next)
+			}
+			count := len(calls(f))
+			if ran, err := m.Retry(context.Background(), due.Add(time.Hour)); ran || err != nil || len(calls(f)) != count {
+				t.Fatal("retried a superseded request", ran, err)
+			}
+		})
+	}
+}

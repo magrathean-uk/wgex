@@ -27,7 +27,7 @@ private struct OnDemandCLITests {
     @Test
     func `on-demand on and off send arm without secrets and disarm`() async {
         let (service, _, _, client) = clientFixture()
-        let cli = WGEXCLICore(client: client, service: OnDemandCLIService())
+        let cli = WGEXCLICore(client: client, service: OnDemandCLIService(), catalog: .empty)
         let id = service.id
         #expect(await cli.run(["on-demand", id.uuidString, "on"]) == CLIResult(exitCode: 0, output: "armed\n"))
         #expect(await cli.run(["on-demand", id.uuidString, "off", "--json"]) == CLIResult(
@@ -53,7 +53,7 @@ private struct OnDemandCLITests {
             decision: .hold(.ssidUnavailable), evaluatedAtContinuous: 5,
         )
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: OnDemandCLIService())
+        let cli = WGEXCLICore(client: client, service: OnDemandCLIService(), catalog: .empty)
         let json = await cli.run(["status", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
         let onDemand = try #require(fields["onDemand"] as? [String: Any])
@@ -78,7 +78,7 @@ private struct OnDemandCLITests {
             armedProfileID: id, activated: true, network: .ethernet, ssid: .notRequired, decision: .connect,
         )
         await service.setStatus(status)
-        let cli = WGEXCLICore(client: client, service: OnDemandCLIService())
+        let cli = WGEXCLICore(client: client, service: OnDemandCLIService(), catalog: .empty)
         let json = await cli.run(["status", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
         let onDemand = try #require(fields["onDemand"] as? [String: Any])
@@ -96,13 +96,12 @@ private struct OnDemandCLITests {
         )
         let client = DaemonClient(transport: RecordingClientTransport(dispatcher), clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
         let requests = await client.wifiNetworkRequests()
+        // Connecting subscribes; no second subscription.
         _ = try await client.connect()
-        _ = try await client.request(.subscribeEvents(includeLogs: false))
         await dispatcher.publish(.wifiNetworkRequested(interfaceName: "en0"), profileID: nil)
-        for await name in requests {
-            #expect(name == "en0")
-            break
-        }
+        // A silent stream ends with nil when the time limit cancels the test, a finished one at once.
+        var iterator = requests.makeAsyncIterator()
+        #expect(await iterator.next() == "en0")
         await client.disconnect()
     }
 }

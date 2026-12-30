@@ -31,6 +31,8 @@ public actor ProviderController {
     private var activeRevision: UInt64?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// How many callers wait for the lifecycle lock; tests order their events by it.
+    package var lifecycleWaiterCount: Int { waiters.count }
     private var sleepInstant: TimeInterval?
     internal var sleeping = false
     private var lastHandshake: Date?
@@ -42,6 +44,8 @@ public actor ProviderController {
     internal var missingEndpoints: Set<PublicKey>?
     /// Failed or partial lookups in a row on this path; sets the wait before the next one.
     internal var failedLookups = 0
+    /// The number of the newest endpoint lookup; the result or failure of an older one is discarded.
+    internal var latestLookup: UInt64 = 0
     private var eventTask: Task<Void, Never>?
     private var pathTask: Task<Void, Never>?
     /// The endpoint lookup under way for the path stream or a retry, and the timer that starts the next retry.
@@ -131,6 +135,8 @@ public actor ProviderController {
             try check(token)
             try await configureEngine(loaded, keys: keys, endpoints: endpoints, token: token)
             try await startMonitoring()
+            // The monitors were awaited: a stop, a newer start or a cancellation may have arrived meanwhile.
+            try check(token)
             activeRevision = token
             connected = true
             status.phase = .active(generation); status.protection = .unknown
@@ -290,7 +296,7 @@ internal extension ProviderController {
                     continue
                 }
                 first = false
-                await self?.takePath(path)
+                await self?.takePath(path, generation: current)
             }
         }
     }
@@ -403,7 +409,8 @@ internal extension ProviderController {
     }
 
     private func reassertTimedOut(generation current: Generation) async {
-        guard current == generation, case .reasserting = status.phase else { return }
+        // A sleep that had already ended when a newer reassertion cancelled it still arrives here, as a cancelled task.
+        guard !Task.isCancelled, current == generation, case .reasserting = status.phase else { return }
         reassertTask = nil
         status.phase = .active(current)
         log("Reassert timed out")

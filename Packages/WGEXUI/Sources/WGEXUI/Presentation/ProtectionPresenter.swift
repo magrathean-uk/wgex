@@ -61,7 +61,8 @@ public nonisolated extension ProtectionPresentation {
     }
 
     private mutating func applyReporter(_ status: TunnelStatus) {
-        guard status.serviceResponding else { return }
+        // An old report says nothing about whether the service answers now.
+        guard status.serviceResponding, !isStale else { return }
         reporterDetail = MacStrings.serviceResponding
     }
 

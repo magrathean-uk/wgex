@@ -109,13 +109,14 @@ def handoff_covered(windows, since, until, tolerance):
 
 
 def handshake_after(since, sample):
-    """The lab peer's latest handshake is not older than `since` (the peer's own clock read before Finish update was pressed)
-    and not in the future: the tunnel handshakes after the hand-off. sample is {now, epochs}, from the same peer call."""
+    """The lab peer's latest handshake is later than `since` (the peer's own clock, read once the Finish update press had
+    returned) and not in the future. Both are whole seconds, so a handshake in the second of `since` may be older than the press
+    and does not count. sample is {now, epochs}, from the same peer call."""
     sample = _snapshot(sample)
     epochs = sample.get("epochs") if isinstance(sample.get("epochs"), list) else []
     now = sample.get("now")
     return (type(since) is int and type(now) is int and since <= now
-            and any(type(epoch) is int and since <= epoch <= now + 5 for epoch in epochs))
+            and any(type(epoch) is int and since < epoch <= now + 5 for epoch in epochs))
 
 
 def update_checks(observation):

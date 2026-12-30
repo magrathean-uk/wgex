@@ -6,103 +6,6 @@ import WGEXCore
 import WGEXDaemonProtocol
 import WGEXEngineInterface
 
-private actor CompositionPFSystem: PacketFilterSystem {
-    enum Fault: Sendable, CaseIterable { case none, readback, stockAnchor, deadCanary }
-    var fault: Fault
-    var canary = 1
-    var loaded = ""
-    var calls: [[String]] = []
-    let journal: any PFTokenJournalling
-    var tokenBeforeLoad = false
-    var liveTokens: [String] = []
-    var refuseCaptive = false
-    func refuseCaptivePolicy() {
-        refuseCaptive = true
-    }
-
-    init(fault: Fault, journal: any PFTokenJournalling) {
-        self.fault = fault; self.journal = journal
-        if let token = try? journal.readToken() {
-            liveTokens = [token]
-        }
-    }
-
-    func probe() {
-        if fault != .deadCanary {
-            canary += 1
-        }
-    }
-
-    func failReadback() {
-        fault = .readback
-    }
-
-    func restoreReadback() {
-        fault = .none
-    }
-
-    func enable(deadline: TimeInterval, beforeExec: @escaping @Sendable (Int32) throws -> Void) async throws -> PFCommandResult {
-        try beforeExec(123)
-        return try run(arguments: ["-E"], input: Data(), deadline: deadline)
-    }
-
-    private func scripted(_ arguments: [String], input: Data) -> PFCommandResult? {
-        if refuseCaptive, arguments.contains("-f"), String(decoding: input, as: UTF8.self).contains("port 80 user") {
-            return PFCommandResult(status: 2)
-        }
-        if arguments.contains("-T"), arguments.last == "show" {
-            return PFCommandResult(stdout: pfTableOutput(loaded))
-        }
-        return nil
-    }
-
-    private func referenceCommand(_ arguments: [String]) throws -> PFCommandResult? {
-        switch arguments {
-        case ["-E"]:
-            liveTokens.append("99")
-            return try PFCommandResult(stderr: PFTranscripts.read("enable", token: "99"))
-        case ["-X", "99"]:
-            guard let index = liveTokens.firstIndex(of: "99") else { throw DaemonFailure.pfToken }
-            liveTokens.remove(at: index)
-        case ["-s", "References"]: return try PFCommandResult(
-                stdout: PFTranscripts.references(liveTokens.map { .init(pid: 123, token: $0) }),
-                stderr: PFTranscripts.preamble,
-            )
-        default: return nil
-        }
-        return PFCommandResult(stderr: PFTranscripts.preamble)
-    }
-
-    func run(arguments: [String], input: Data, deadline: TimeInterval) throws -> PFCommandResult {
-        calls.append(arguments)
-        if let scripted = scripted(arguments, input: input) {
-            return scripted
-        }
-        if let reference = try referenceCommand(arguments) {
-            return reference
-        }
-        switch arguments {
-        case ["-s", "rules"]:
-            return try PFCommandResult(stdout: fault == .stockAnchor ? "" : PFTranscripts.stdout("rules"), stderr: PFTranscripts.preamble)
-        case ["-o", "none", "-a", "com.apple/wgex", "-f", "-"]:
-            loaded = String(decoding: input, as: UTF8.self); canary = 0
-            tokenBeforeLoad = try journal.readToken() == "99"
-        case ["-a", "com.apple/wgex", "-sr"]:
-            return PFCommandResult(stdout: fault == .readback ? "pass quick all\n" : loaded, stderr: PFTranscripts.preamble)
-        case ["-a", "com.apple", "-s", "Anchors", "-v"]:
-            return try PFCommandResult(stdout: PFTranscripts.stdout("anchors"), stderr: PFTranscripts.preamble)
-        case ["-s", "info"]: return try PFCommandResult(stdout: PFTranscripts.enabledInfo(true), stderr: PFTranscripts.preamble)
-        case ["-a", "com.apple/wgex", "-vsr"]:
-            return PFCommandResult(
-                stdout: verbosePF(fault == .readback ? "pass quick all\n" : loaded, counter: UInt64(canary)),
-                stderr: PFTranscripts.preamble,
-            )
-        default: break
-        }
-        return PFCommandResult(stderr: PFTranscripts.preamble)
-    }
-}
-
 private struct CompositionEngineVerifier: ProtectionVerifying {
     func verify(_ expectation: ProtectionExpectation) async throws {
         _ = try await expectation.engine.statistics()
@@ -248,44 +151,27 @@ private struct DaemonCompositionPFTests {
             .write(to: URL(fileURLWithPath: root).appendingPathComponent(name))
     }
 
-    @Test(arguments: [CompositionPFSystem.Fault.readback, .stockAnchor, .deadCanary])
+    @Test(arguments: CompositionPFSystem.Fault.allCases)
     func `real enforcer failures propagate unknown without a protection claim`(fault: CompositionPFSystem.Fault) async throws {
         let harness = try ControllerHarness()
+        await harness.ports.setInterfaceName("utun7")
         let shared = DaemonPFTokenJournal(journal: harness.journal)
         let system = CompositionPFSystem(fault: fault, journal: shared)
         let enforcer = try PolicyEnforcer(
             runner: PFCtl(system: system),
             journal: shared,
             context: PFContext(underlay: PFInterface("en0"), consoleUID: 501),
-            canaryProbe: {},
+            canaryProbe: { await system.probe() },
         )
         let controller = makeController(harness, enforcer: enforcer)
-        let composition = DaemonComposition(
-            controller: controller,
-            daemonVersion: "test",
-            daemonBuild: 1,
-            minimumClientBuild: 1,
-            authorisation: .init(isConsoleUser: { _ in true }),
-            statusJournal: StatusPublicationJournal(directory: harness.directory),
-        )
-        let transport = InMemoryXPCTransport(
-            daemon: composition.dispatcher,
-            peer: VerifiedPeerIdentity(
-                uid: 501,
-                pid: 7,
-                auditSessionID: 10,
-                codeSigningVerdict: .requirementSatisfied,
-            ),
-        )
-        try await transport.connect(callbacks: .init())
-        func call(_ request: Request, secrets: Data? = nil) async throws -> Reply {
-            try await WireCodec.decode(Reply.self, from: transport.send(Envelope(body: request).encoded(), secrets: secrets))
+        let reply = try await Self.startReply(harness, controller)
+        // The healthy control: the same start path with nothing injected is active and protected.
+        if fault == CompositionPFSystem.Fault.none {
+            guard case .started = reply else { Issue.record("Healthy start failed: \(reply)"); return }
+            await Self.expectProtected(controller, enforcer)
+            return
         }
-        _ = try await call(.hello(clientVersion: "test", clientBuild: 1))
-        #expect(try await call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
-        var wire = try ControllerHarness.bundle().wireBytes().withUnsafeBytes { Data($0) }
-        defer { wire.resetBytes(in: 0 ..< wire.count) }
-        let reply = try await call(.startIntent(profileID: harness.profile.id, transport: nil, hasSecrets: true), secrets: wire)
+        await Self.expectObserved(fault, by: system)
         guard case let .error(.protectionUnknown(reason)) = reply else { Issue.record("No unknown reason"); return }
         #expect(reason.contains("cannot enforce")); #expect(reason.contains("Restart your Mac"))
         #expect(await controller.status.protection == .unknown)
@@ -410,6 +296,53 @@ private struct DaemonCompositionPFTests {
 }
 
 private extension DaemonCompositionPFTests {
+    /// Installs and starts the harness profile over the wire, as the app does.
+    static func startReply(_ harness: ControllerHarness, _ controller: TunnelController) async throws -> Reply {
+        let composition = DaemonComposition(
+            controller: controller,
+            daemonVersion: "test",
+            daemonBuild: 1,
+            minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }),
+            statusJournal: StatusPublicationJournal(directory: harness.directory),
+        )
+        let transport = InMemoryXPCTransport(
+            daemon: composition.dispatcher,
+            peer: VerifiedPeerIdentity(
+                uid: 501,
+                pid: 7,
+                auditSessionID: 10,
+                codeSigningVerdict: .requirementSatisfied,
+            ),
+        )
+        try await transport.connect(callbacks: .init())
+        func call(_ request: Request, secrets: Data? = nil) async throws -> Reply {
+            try await WireCodec.decode(Reply.self, from: transport.send(Envelope(body: request).encoded(), secrets: secrets))
+        }
+        _ = try await call(.hello(clientVersion: "test", clientBuild: 1))
+        #expect(try await call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
+        var wire = try ControllerHarness.bundle().wireBytes().withUnsafeBytes { Data($0) }
+        defer { wire.resetBytes(in: 0 ..< wire.count) }
+        return try await call(.startIntent(profileID: harness.profile.id, transport: nil, hasSecrets: true), secrets: wire)
+    }
+
+    static func expectProtected(_ controller: TunnelController, _ enforcer: PolicyEnforcer) async {
+        if case .active = await controller.status.phase {} else { Issue.record("Healthy start is not active") }
+        #expect(await controller.status.protection == .protected)
+        #expect(await enforcer.verification() == .protected)
+    }
+
+    /// Each fault is met where it sits, so none passes on the strength of another.
+    static func expectObserved(_ fault: CompositionPFSystem.Fault, by system: CompositionPFSystem) async {
+        let calls = await system.calls
+        switch fault {
+        case .readback: #expect(calls.contains(["-a", "com.apple/wgex", "-sr"]))
+        case .stockAnchor: #expect(calls.contains(["-s", "rules"]))
+        case .deadCanary: #expect(await system.probes > 0 && calls.contains(["-a", "com.apple/wgex", "-vsr"]))
+        case .none: break
+        }
+    }
+
     /// Another program's earlier rule (308) is reported; the tunnel still comes up, and no kill switch is claimed.
     @Test
     func `a start with an earlier rule connects, with protection unknown and the reason`() async throws {
@@ -422,7 +355,10 @@ private extension DaemonCompositionPFTests {
             context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: { await system.probe() },
         )
         let controller = makeController(harness, enforcer: enforcer, measurePolicyInVerifier: true)
-        _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        let verdicts = try await labVerifierLines {
+            _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        }
+        #expect(verdicts?.contains("verifier: unknown") != false && verdicts?.contains("verifier: protected") != true)
         guard case .active = await controller.status.phase else {
             await Issue.record("the start was refused: \(controller.status.phase)"); return
         }
