@@ -78,8 +78,12 @@
                 presenting: switching,
             ) { switching in
                 Button(switching.request.confirmTitle) {
-                    confirmed()
-                    Task { await model.setTunnel(switching.id, on: true) }
+                    Task {
+                        let again = await model.switchTunnel(to: switching.id, approved: switching.request, proceeding: confirmed)
+                        if let again {
+                            self.switching = IOSTunnelSwitching(id: switching.id, request: again)
+                        }
+                    }
                 }
                 Button(MacStrings.cancel, role: .cancel) {}
             } message: { switching in

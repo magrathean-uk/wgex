@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #if os(macOS)
+    import Foundation
     import WGEXCore
     import WGEXDaemonClient
     import WGEXDaemonProtocol
@@ -33,6 +34,10 @@
                 switch error {
                 case .invalid, .unsupported, .tooLarge: return MacErrorCopy(.importSource)
                 }
+            }
+            // The app's own files are there and cannot be read.
+            if let error = error as? CocoaError, [.fileReadNoPermission, .fileReadUnknown].contains(error.code) {
+                return MacErrorCopy(.store)
             }
             return MacErrorCopy(error: error)
         }

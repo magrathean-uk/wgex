@@ -534,4 +534,53 @@
             """
         }
     }
+
+    /// #198: the list and the tunnel page ask before a switch; another tunnel can come up while the question is open.
+    @MainActor
+    private extension IOSTunnelListTests {
+        @Test
+        func `agreeing to turn one tunnel off does not turn off another that came up since`() async throws {
+            let rig = try await rig(["Home", "Office", "Work"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id, work = model.profiles[2].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            let asked = try #require(model.switchQuestion(for: office))
+            var external = TunnelStatus.idle
+            external.phase = .active(Generation(rawValue: 7))
+            external.protection = .protected
+            external.activeProfileID = work
+            rig.fake.publish(external)
+            try await TunnelListSupport.until { model.isTunnelOn(work) }
+            var proceeded = false
+            let again = try #require(await model.switchTunnel(to: office, approved: asked) { proceeded = true })
+            #expect(again.runningName == "Work" && again.incomingName == "Office" && !again.savesIncoming)
+            #expect(!proceeded && model.isTunnelOn(work))
+            #expect(starts(rig.fake) == [.start(home, transport: nil)])
+            // The answer to the new question names the tunnel that is on, and switches once.
+            #expect(await model.switchTunnel(to: office, approved: again) { proceeded = true } == nil)
+            #expect(proceeded)
+            #expect(starts(rig.fake) == [.start(home, transport: nil), .stop(work), .start(office, transport: nil)])
+            await rig.finish()
+        }
+
+        @Test
+        func `agreeing to a switch that has already happened does nothing`() async throws {
+            let rig = try await rig(["Home", "Office"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            let asked = try #require(model.switchQuestion(for: office))
+            var external = TunnelStatus.idle
+            external.phase = .active(Generation(rawValue: 7))
+            external.protection = .protected
+            external.activeProfileID = office
+            rig.fake.publish(external)
+            try await TunnelListSupport.until { model.isTunnelOn(office) }
+            #expect(await model.switchTunnel(to: office, approved: asked) == nil)
+            #expect(starts(rig.fake) == [.start(home, transport: nil)])
+            await rig.finish()
+        }
+    }
 #endif
