@@ -35,8 +35,8 @@ public extension ProviderController {
 internal extension ProviderController {
     /// The path stream's entry. It returns as soon as the lookup has been started, so a newer path is read at once and
     /// replaces a lookup that still waits for the network that was just left.
-    func takePath(_ next: ProviderPath) async {
-        guard let lookup = await beginPathChange(next) else { return }
+    func takePath(_ next: ProviderPath, generation current: Generation) async {
+        guard let lookup = await beginPathChange(next, of: current) else { return }
         startLookup(lookup)
     }
 
@@ -90,11 +90,12 @@ private extension ProviderController {
         }
     }
 
-    /// Records the path and says which lookup it needs; nil when nothing has changed or there is no network.
-    func beginPathChange(_ next: ProviderPath) async -> PathLookup? {
+    /// Records the path and says which lookup it needs; nil when nothing has changed or there is no network. `current` is
+    /// the run whose monitor saw the path: one that waited through a reload is older than what the new monitor says.
+    func beginPathChange(_ next: ProviderPath, of current: Generation? = nil) async -> PathLookup? {
         await acquire()
         defer { release() }
-        guard isActive, let engine, let profile else { return nil }
+        guard isActive, current == nil || current == generation, let engine, let profile else { return nil }
         let previous = path
         path = next
         guard next.satisfied else {
