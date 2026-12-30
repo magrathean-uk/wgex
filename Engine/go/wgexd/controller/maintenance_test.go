@@ -223,7 +223,7 @@ func TestMaintenanceGenerationAdvance(t *testing.T) {
 	}
 }
 
-func TestGenerationAdvanceDropsCompletedReadings(t *testing.T) {
+func TestGenerationAdvanceDropsReadings(t *testing.T) {
 	for _, step := range []string{"", "engine:rebind"} {
 		t.Run(step, func(t *testing.T) {
 			c, l, f, m, q := maintenanceFixture(t)

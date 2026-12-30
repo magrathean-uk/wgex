@@ -1291,7 +1291,10 @@ case "$2" in profile.name) echo wgex-lab-default ;; profile.protection.killSwitc
 PLUTIL
 chmod +x "$work/ks-bin/plutil"
 # As in the guest, the guard stands in front of the script: here a stub that allows everything.
-{ echo 'guest_guard() { :; }'; cat "$base/guest/settings-check.sh"; } >"$work/ks-settings-check.sh"
+{
+  echo 'guest_guard() { :; }'
+  cat "$base/guest/settings-check.sh"
+} >"$work/ks-settings-check.sh"
 ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash "$work/ks-settings-check.sh" killswitch wgex-lab-default)
 run_ok 'the guest reads a saved kill switch' env FAKE_SAVED=true "${ks_read[@]}"
 output_has 'the guest prints the saved value' '^killSwitch=true$'
