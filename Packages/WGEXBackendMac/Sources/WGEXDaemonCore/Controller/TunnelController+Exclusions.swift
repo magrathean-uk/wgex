@@ -126,6 +126,7 @@ package extension TunnelController {
         let next = await withoutLocalNetwork(planned, identity: identity)
         try check(generation)
         try await replaceTunnelRoutes(next, generation: generation)
+        exclusionRoutesOwed = nil
         publish()
     }
 
@@ -134,19 +135,25 @@ package extension TunnelController {
     func releaseServerAnswers(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]], generation: Generation) async throws {
         guard exclusionState.profileID == profile.id else { return }
         let ranges = exclusionState.ranges, unresolved = exclusionState.unresolved.count
-        guard exclusionState.release(Self.exclusionEndpoints(profile, candidates: candidates)) else { return }
-        publishExclusionReport()
-        if exclusionState.unresolved.count > unresolved, let due = exclusionState.tunnelLookupAt {
-            exclusionState.tunnelLookupAt = min(due, clock.now + .seconds(Self.exclusionRetrySeconds))
+        if exclusionState.release(Self.exclusionEndpoints(profile, candidates: candidates)) {
+            publishExclusionReport()
+            if exclusionState.unresolved.count > unresolved, let due = exclusionState.tunnelLookupAt {
+                exclusionState.tunnelLookupAt = min(due, clock.now + .seconds(Self.exclusionRetrySeconds))
+            }
+            // The same address can be excluded as a number too: then only the report changed.
+            if exclusionState.ranges != ranges {
+                exclusionRoutesOwed = generation
+            }
         }
-        // The same address can be excluded as a number too: then only the report changed.
-        guard exclusionState.ranges != ranges else { return }
+        // Also reached by a retry after a failed replacement, which finds nothing left to release.
+        guard exclusionRoutesOwed == generation else { return }
         // A captive window keeps its withdrawn routes, and a start plans its own once the interface exists.
         guard journal.snapshot().captiveWindow == nil, let identity = resource(generation).identity else { return }
         let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
         let next = await withoutLocalNetwork(planned, identity: identity)
         try check(generation)
         try await replaceTunnelRoutes(next, generation: generation)
+        exclusionRoutesOwed = nil
     }
 
     /// The tick's step for a tunnel that sets DNS servers: once the tunnel is active and a lookup is due, asks the tunnel's
@@ -181,19 +188,22 @@ package extension TunnelController {
             nextLookup = min(nextLookup, max(expiry, clock.now + .seconds(Self.exclusionMinimumGapSeconds)))
         }
         next.tunnelLookupAt = nextLookup
-        let changed = next.ranges != exclusionState.ranges
+        // Routes still owed from a lookup that failed to apply count as a change.
+        let changed = next.ranges != exclusionState.ranges || exclusionRoutesOwed == generation
         guard changed else {
             exclusionState = next
             publishExclusionReport(); publish()
             return
         }
         exclusionState = next
+        exclusionRoutesOwed = generation
         publishExclusionReport()
         let planned = Self.routes(profile, interfaceName: identity.name, excluding: next.ranges)
         let routes = await withoutLocalNetwork(planned, identity: identity)
         try check(generation)
         try await replaceTunnelRoutes(routes, generation: generation)
         try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: generation)
+        exclusionRoutesOwed = nil
         publish()
     }
 
@@ -232,7 +242,8 @@ package extension TunnelController {
     }
 
     /// Installs the new routes before removing the stale ones, so no destination is ever without a tunnel route between
-    /// the two (every route is a utun route with its own destination and prefix). The canary route is kept as it is.
+    /// the two (every route is a utun route with its own destination and prefix). The canary route is kept as it is. The
+    /// journal names an added route before it is installed, so a repeat after a failure installs them all, not the difference.
     func replaceTunnelRoutes(_ next: [RouteSpec], generation: Generation) async throws {
         var resources = resource(generation)
         let canary = resources.canaryRoute?.routes ?? []
@@ -241,10 +252,12 @@ package extension TunnelController {
         let installed = Set(current), wanted = Set(next)
         let added = next.filter { !installed.contains($0) }
         let stale = current.filter { !wanted.contains($0) }
-        guard !added.isEmpty || !stale.isEmpty else { return }
+        let owed = exclusionRoutesOwed == generation
+        guard owed || !added.isEmpty || !stale.isEmpty else { return }
+        exclusionRoutesOwed = generation
         resources.routes = canary + current + added
         try updateResource(resources, generation: generation)
-        try await ports.routes.install(added, generation: generation)
+        try await ports.routes.install(owed ? next : added, generation: generation)
         try check(generation)
         if !stale.isEmpty {
             try await ports.routes.removeRoutes(stale, of: generation)
