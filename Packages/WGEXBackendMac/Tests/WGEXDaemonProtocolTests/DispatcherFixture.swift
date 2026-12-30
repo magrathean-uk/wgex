@@ -4,8 +4,8 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 package actor DispatcherService: DaemonService {
-    package let profile = UUID()
-    package let otherProfile = UUID()
+    package let profile: UUID
+    package let otherProfile: UUID
     package var calls: [Request] = []
     package var contexts: [DaemonRequestContext] = []
     package var active: UUID?
@@ -24,7 +24,9 @@ package actor DispatcherService: DaemonService {
         reporterLosses += 1
     }
 
-    package init() {
+    package init(profile: UUID = UUID(), otherProfile: UUID = UUID()) {
+        self.profile = profile
+        self.otherProfile = otherProfile
         active = profile
     }
 

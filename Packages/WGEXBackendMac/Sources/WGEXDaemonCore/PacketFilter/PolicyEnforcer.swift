@@ -298,16 +298,17 @@ internal extension PolicyEnforcer {
         do { text = try PacketFilterRenderer.render(phase: .error, modifiers: safeModifiers, context: context) }
         catch { return [error] }
         var errors: [any Error] = []
-        attemptStatefulPasses(text)
+        let rules = PFProposedRules(text)
+        attemptStatefulPasses(rules)
         for _ in 0 ..< attempts {
             do { try await runner.load(text, verifyNAT: nat.involved); errors = []; break }
             catch { errors.append(error) }
         }
         guard errors.isEmpty else { return errors }
         labRecordLoaded(text)
-        commitStatefulPasses(text)
+        commitStatefulPasses(rules)
         nat.record(text, sources: [])
-        loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = PacketFilterReadback.canonicalFilter(text)
+        loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = rules.filter
         recoveryStep(.rendered)
         if checkingEvaluation {
             errors += await evaluationErrors()
@@ -410,8 +411,9 @@ internal extension PolicyEnforcer {
         let natRules = PacketFilterRenderer.natRules(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
         nat.use(natRules)
         let splitUnderlay = PFPolicyModel.splitIPv4Underlay(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
+        let rules = PFProposedRules(text)
         let reloaded = try await loadTransition(
-            text, natSources: natRules.map(\.source), splitIPv4Underlay: splitUnderlay,
+            rules, natSources: natRules.map(\.source), splitIPv4Underlay: splitUnderlay,
             physicalDNS: PacketFilterRenderer.physicalResolvers(phase: phase, modifiers: effectiveModifiers, context: effectiveContext),
             outsideIPv6: PFPolicyModel.outsideIPv6Pass(phase: phase, modifiers: effectiveModifiers, context: context),
         )
@@ -427,7 +429,7 @@ internal extension PolicyEnforcer {
             emptyPending = false; retainingNAT = false
             try? persistNATRecovery()
         }
-        try await completeApply(policy, text: text, reloaded: reloaded)
+        try await completeApply(policy, rules: rules, reloaded: reloaded)
     }
 
     /// The one ordering to the empty anchor (M08-T19 R2), taken by every `.disconnected` apply: both stop paths, the
@@ -456,7 +458,8 @@ internal extension PolicyEnforcer {
         }
         stockCheckedForApply = false
         try await verifyRestoredToken()
-        let reloaded = try await loadTransition("", natSources: [], readingNAT: translated)
+        let rules = PFProposedRules("")
+        let reloaded = try await loadTransition(rules, natSources: [], readingNAT: translated)
         try await updateStateKills(phase: .disconnected, context: context, modifiers: modifiers, enforcing: false)
         try await releaseOwnedToken()
         if emptyPending || retainingNAT {
@@ -464,7 +467,7 @@ internal extension PolicyEnforcer {
             try? persistNATRecovery()
         }
         earlierPassSeen = false; evaluationLostSeen = false // nothing is claimed with the empty anchor
-        try await completeApply(policy, text: "", reloaded: reloaded)
+        try await completeApply(policy, rules: rules, reloaded: reloaded)
     }
 
     /// A release that took effect leaves no reference, whatever failed after it (M08-T19b): the enforcer keeps the token
@@ -481,9 +484,10 @@ internal extension PolicyEnforcer {
         token = nil
     }
 
-    private func completeApply(_ policy: PacketFilterPolicy, text: String, reloaded: Bool) async throws {
+    private func completeApply(_ policy: PacketFilterPolicy, rules: PFProposedRules, reloaded: Bool) async throws {
+        let text = rules.text
         loadedPolicy = policy; loadedText = text; loadedFailSafe = false
-        loadedCanonical = PacketFilterReadback.canonicalFilter(text)
+        loadedCanonical = rules.filter
         verificationStatus = text.isEmpty ? .unprotected : evaluationLostSeen ? .unknown : .rulesVerified
         if !text.isEmpty, let canaryProbe {
             do {
@@ -502,9 +506,10 @@ internal extension PolicyEnforcer {
 
     /// A positive canary measures both the calling stock anchor and the loaded ordered rules.
     func loadTransition(
-        _ text: String, natSources: [PFAddress], readingNAT: Bool = false, splitIPv4Underlay: PFInterface? = nil,
+        _ rules: PFProposedRules, natSources: [PFAddress], readingNAT: Bool = false, splitIPv4Underlay: PFInterface? = nil,
         physicalDNS: [PFResolver] = [], outsideIPv6: PFOutsideIPv6Pass? = nil,
     ) async throws -> Bool {
+        let text = rules.text
         if !text.isEmpty, canaryProbe != nil, text == appliedText {
             recoveryStep(.kept)
             return false
@@ -513,7 +518,7 @@ internal extension PolicyEnforcer {
         let previousSplitInterfaces = text == appliedText ? [] : splitIPv4StateInterfaces
         appliedText = nil; loadedText = nil
         nat.attempt(natSources); dnsStates.attempt(physicalDNS); outsideIPv6States.attempt(outsideIPv6)
-        attemptStatefulPasses(text)
+        attemptStatefulPasses(rules)
         // Journalled before the commit that may install them, so a crash leaves them for the restart to kill.
         try persistNATRecovery(); try persistDNSRecovery()
         // A disconnect's empty load reads `-sn` back too: it must show the nat ruleset flushed (M08-T15 section 2).
@@ -533,7 +538,7 @@ internal extension PolicyEnforcer {
             try await runner.load(text, verifyNAT: verifyNAT)
         }
         labRecordLoaded(text)
-        commitStatefulPasses(text)
+        commitStatefulPasses(rules)
         try await killReplacedNATStates(text, sources: natSources)
         try await killSplitIPv4States(on: previousSplitInterfaces)
         try await killWithdrawnIPv6States(recording: outsideIPv6)

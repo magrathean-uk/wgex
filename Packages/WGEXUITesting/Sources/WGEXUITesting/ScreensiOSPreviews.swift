@@ -193,11 +193,19 @@
         }
 
         private let screen: Screen
-        @State private var model: IOSPreviewModel
+        /// Nil for the editor, which has a model of its own.
+        @State private var model: IOSPreviewModel?
 
         public init(_ screen: Screen) {
             self.screen = screen
-            _model = State(initialValue: IOSPreviewModel(active: screen != .tunnelInactive, onboarded: screen != .onboarding))
+            _model = State(initialValue: Self.makeShell(screen))
+        }
+
+        package static func makeShell(_ screen: Screen) -> IOSPreviewModel? {
+            switch screen {
+            case .editor, .editorFull, .editorErrors, .editorLong, .editorLargeText, .editorSheet: nil
+            default: IOSPreviewModel(active: screen != .tunnelInactive, onboarded: screen != .onboarding)
+            }
         }
 
         /// The pages and the Add a Tunnel sheet take the shell's accent tint, as they do inside the app's window.
@@ -206,6 +214,28 @@
         }
 
         @ViewBuilder private var page: some View {
+            if let model {
+                shellPage(model)
+            } else {
+                editorPage
+            }
+        }
+
+        @ViewBuilder private var editorPage: some View {
+            switch screen {
+            // The harness's full-screen navigation stack draws an empty band above its bar that a presented sheet does not
+            // have, so the iPhone editor pictures present the editor as the app does.
+            case .editor where isPad: IOSEditorSample(try? EditorPreviewScenario.valid.makeModel())
+            case .editor, .editorFull, .editorSheet: IOSEditorSheetSample { try? EditorPreviewScenario.valid.makeModel() }
+            case .editorErrors: IOSEditorSheetSample { try? EditorPreviewScenario.errors.makeModel() }
+            case .editorLong: IOSEditorSheetSample { try? EditorLongValuesFixture.makeModel() }
+            case .editorLargeText: IOSEditorSheetSample(typeSize: .accessibility2) { try? EditorLongValuesFixture.makeModel() }
+            default: EmptyView()
+            }
+        }
+
+        // swiftlint:disable:next cyclomatic_complexity
+        @ViewBuilder private func shellPage(_ model: IOSPreviewModel) -> some View {
             switch screen {
             case .home, .split: IOSShellScreen(model: model)
             case .tunnelActive: NavigationStack { IOSTunnelPage(model: model, profileID: model.profiles[0].id) }
@@ -217,13 +247,7 @@
             case .onboarding: IOSOnboardingScreen(model: model)
             case .partsList: IOSPartsListSample(model: model)
             case .partsForm: IOSPartsFormSample(model: model)
-            // The harness's full-screen navigation stack draws an empty band above its bar that a presented sheet does not
-            // have, so the iPhone editor pictures present the editor as the app does.
-            case .editor where isPad: IOSEditorSample(try? EditorPreviewScenario.valid.makeModel())
-            case .editor, .editorFull, .editorSheet: IOSEditorSheetSample { try? EditorPreviewScenario.valid.makeModel() }
-            case .editorErrors: IOSEditorSheetSample { try? EditorPreviewScenario.errors.makeModel() }
-            case .editorLong: IOSEditorSheetSample { try? EditorLongValuesFixture.makeModel() }
-            case .editorLargeText: IOSEditorSheetSample(typeSize: .accessibility2) { try? EditorLongValuesFixture.makeModel() }
+            case .editor, .editorFull, .editorErrors, .editorLong, .editorLargeText, .editorSheet: EmptyView()
             case .secretRevealed: IOSRevealedSecretSample()
             case .secretRevealedLarge: IOSRevealedSecretSample().dynamicTypeSize(.xxLarge)
             }

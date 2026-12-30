@@ -22,10 +22,19 @@
             case editSheetText
             /// The whole Edit sheet, tall enough for every group: on the fixture tunnel, and with long values.
             case editSheetFull, editSheetLong
+
+            fileprivate var isEditSheet: Bool {
+                switch self {
+                case .editSheet, .editSheetErrors, .editSheetText, .editSheetFull, .editSheetLong: true
+                default: false
+                }
+            }
         }
 
         private let screen: Screen
-        @State private var model: MacShellModel
+        /// Nil for the Edit sheet, which has a model of its own.
+        @State private var model: MacShellModel?
+        private let editorDate: Date
         @State private var review: ImportReviewModel?
 
         public init(
@@ -33,6 +42,14 @@
             connection: MacDaemonConnectionState? = nil,
         ) {
             self.screen = screen
+            editorDate = PreviewFixtures.referenceDate.addingTimeInterval(verdict == .stale ? 120 : 0)
+            _model = State(initialValue: Self.makeShell(screen, verdict: verdict, connection: connection))
+        }
+
+        package static func makeShell(
+            _ screen: Screen, verdict: ProtectionVerdict = .protected, connection: MacDaemonConnectionState? = nil,
+        ) -> MacShellModel? {
+            guard !screen.isEditSheet else { return nil }
             let backend = FakeTunnelBackend()
             let service = FakeServiceController(initial: .enabled)
             let now = PreviewFixtures.referenceDate
@@ -66,7 +83,7 @@
             case .empty: model.profiles = []; model.selectedProfileID = nil
             default: break
             }
-            _model = State(initialValue: model)
+            return model
         }
 
         private static func status(_ verdict: ProtectionVerdict, at now: Date) -> TunnelStatus {
@@ -127,15 +144,30 @@
         }
 
         public var body: some View {
+            if let model {
+                shellScreen(model)
+            } else {
+                editSheet.environment(\.wgexDisplayDate, editorDate)
+            }
+        }
+
+        @ViewBuilder private var editSheet: some View {
+            switch screen {
+            case .editSheet: MacEditSheetPreview(.valid)
+            case .editSheetErrors: MacEditSheetPreview(.errors)
+            case .editSheetText: MacEditSheetPreview(.valid, opensAsText: true)
+            case .editSheetFull: MacEditSheetPreview(.valid, height: MacEditSheetPreview.fullHeight)
+            case .editSheetLong: MacEditSheetPreview(try? EditorLongValuesFixture.makeModel(), height: MacEditSheetPreview.fullHeight)
+            default: EmptyView()
+            }
+        }
+
+        private func shellScreen(_ model: MacShellModel) -> some View {
             Group {
                 switch screen {
                 case .menu: MacMenuBarView(model: model)
                 case .window, .empty, .windowSettings: MacMainWindowView(model: model).frame(width: 1100, height: 860)
-                case .editSheet: MacEditSheetPreview(.valid)
-                case .editSheetErrors: MacEditSheetPreview(.errors)
-                case .editSheetText: MacEditSheetPreview(.valid, opensAsText: true)
-                case .editSheetFull: MacEditSheetPreview(.valid, height: MacEditSheetPreview.fullHeight)
-                case .editSheetLong: MacEditSheetPreview(try? EditorLongValuesFixture.makeModel(), height: MacEditSheetPreview.fullHeight)
+                case .editSheet, .editSheetErrors, .editSheetText, .editSheetFull, .editSheetLong: EmptyView()
                 case .onboarding: MacOnboardingView(model: model)
                 case .settings: MacSettingsView(model: model)
                 case .importSource: MacImportSheet()

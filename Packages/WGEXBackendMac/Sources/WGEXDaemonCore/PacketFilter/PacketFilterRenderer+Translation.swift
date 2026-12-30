@@ -20,6 +20,11 @@ extension PacketFilterRenderer {
         }
     }
 
+    /// `systemDNSUnderlayResolvers` by address, each address's interfaces in their listed order.
+    package static func systemDNSInterfaces(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFAddress: [PFResolver]] {
+        Dictionary(grouping: systemDNSUnderlayResolvers(phase: phase, modifiers: modifiers, context: context), by: \.address)
+    }
+
     /// Every resolver the connected policy passes on the physical link for any user: the system resolvers above and the
     /// profile's own servers on the local network or outside AllowedIPs. pf keeps these states floating, so the enforcer
     /// kills them by destination once a load drops a resolver.

@@ -95,11 +95,17 @@ public actor DaemonDispatcher: XPCDaemonTransport {
     }
 
     public func receive(connectionID: UUID, envelope: Data, secrets: Data?) async -> Data {
+        await answer(connectionID, byteCount: envelope.count, secrets: secrets) { try Envelope.decode(envelope) }
+    }
+
+    private func answer(_ connectionID: UUID, byteCount: Int, secrets: Data?, envelope: () throws -> Envelope) async -> Data {
         let transient = secrets ?? Data()
         defer { SecretsWireLayout.wipeReceived(transient) }
         let reply: Reply
         do {
-            reply = try await dispatch(connectionID, envelope: envelope, secrets: transient)
+            // The rate limit is charged before the message is looked at.
+            let connection = try consumeToken(connectionID)
+            reply = try await dispatch(connectionID, connection, envelope(), byteCount: byteCount, secrets: transient)
         } catch let error as DaemonFailure {
             reply = .error(error.wireError())
         } catch let error as DaemonError {
@@ -126,10 +132,11 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         return connection
     }
 
-    private func dispatch(_ id: UUID, envelope data: Data, secrets: Data) async throws -> Reply {
-        let connection = try consumeToken(id)
-        var envelope = try Envelope.decode(data)
-        try validatePayload(envelope, byteCount: data.count, secrets: secrets)
+    private func dispatch(
+        _ id: UUID, _ connection: Connection, _ received: Envelope, byteCount: Int, secrets: Data,
+    ) async throws -> Reply {
+        var envelope = received
+        try validatePayload(envelope, byteCount: byteCount, secrets: secrets)
         if let reply = try handshake(envelope.body, connectionID: id) {
             return reply
         }
@@ -274,6 +281,13 @@ public actor DaemonDispatcher: XPCDaemonTransport {
             return await .status(service.qualifyStatus(status, profileID: service.activeProfileID()).status)
         }
         return reply
+    }
+}
+
+package extension DaemonDispatcher {
+    /// For the XPC listener, which has already decoded and version-checked the `byteCount` bytes it received.
+    func receive(connectionID: UUID, decoded: Envelope, byteCount: Int, secrets: Data?) async -> Data {
+        await answer(connectionID, byteCount: byteCount, secrets: secrets) { decoded }
     }
 }
 

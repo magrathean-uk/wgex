@@ -213,6 +213,7 @@ private struct PFRuleBuilder {
     }
 
     mutating func dns(phase: PFPhase) {
+        let physical = PacketFilterRenderer.systemDNSInterfaces(phase: phase, modifiers: modifiers, context: context)
         for resolver in context.resolvers {
             for proto in [PFRule.ProtocolName.udp, .tcp] {
                 add(
@@ -226,7 +227,7 @@ private struct PFRuleBuilder {
                     state: true,
                     label: "wgex-resolver",
                 )
-                systemDNS(resolver, proto: proto, phase: phase)
+                systemDNS(resolver, proto: proto, phase: phase, physical: physical[resolver] ?? [])
                 if modifiers.captiveWindow {
                     // System DNS may be emitted by mDNSResponder rather than the console uid.
                     add(.pass, .outbound, on: underlay, proto: proto, to: .literal(resolver.text), port: 53, state: true)
@@ -254,10 +255,8 @@ private struct PFRuleBuilder {
     /// The system-resolver exception of a connected profile without DNS servers, or with System DNS or Split DNS: ports 53
     /// and 853 on the tunnel, and on the link unless the resolver is IPv6 and IPv6 outside the tunnel is blocked
     /// (`systemDNSUnderlayResolvers`).
-    mutating func systemDNS(_ resolver: PFAddress, proto: PFRule.ProtocolName, phase: PFPhase) {
+    mutating func systemDNS(_ resolver: PFAddress, proto: PFRule.ProtocolName, phase: PFPhase, physical: [PFResolver]) {
         guard phase == .connected, !modifiers.captiveWindow, context.useSystemDNS else { return }
-        let physical = PacketFilterRenderer.systemDNSUnderlayResolvers(phase: phase, modifiers: modifiers, context: context)
-            .filter { $0.address == resolver }
         for port: UInt16 in [53, 853] {
             for pair in physical {
                 add(.pass, .outbound, on: pair.interface, proto: proto, to: .literal(resolver.text), port: port, state: true)

@@ -267,7 +267,17 @@ public final class MobileProfileRepository {
         quarantined.subtract(listed.map(\.id))
         if listed.isEmpty, !quarantined.isEmpty, !protectedDataAvailable { return .unavailable(.profilesUnreadable) }
         if !(listed.isEmpty && journal.isEmpty), await keychainDenied(listed) { return .unavailable(.keychainUnavailable) }
+        let pending = await finishPendingWork(in: &journal, manager: manager)
+        guard let visible = try? await store.list() else { return .unavailable(.profilesUnreadable) }
+        let unreadable = quarantined.sorted { $0.uuidString < $1.uuidString }
+        return await .ready(profiles: visible, unreadable: unreadable, pending: pending, keyMissing: keysMissing(visible))
+    }
+
+    /// Without unfinished work the journal is not written, so a clean launch leaves the file alone. With some it is always
+    /// written at the end, so that a write which failed on the way is tried again.
+    private func finishPendingWork(in journal: inout Journal, manager: Manager) async -> Pending {
         var pending = Pending()
+        guard !journal.isEmpty else { return pending }
         // A save of a tunnel that is being deleted ends with the deletion.
         for intent in journal.pendingSaves where !journal.deleting.contains(where: { $0.id == intent.profileID }) {
             do { try await resolve(intent, in: &journal, manager: manager) }
@@ -284,9 +294,7 @@ public final class MobileProfileRepository {
         try? await retire(&journal)
         try? writeJournal(journal)
         pending.retiringItems = journal.retiring.count
-        guard let visible = try? await store.list() else { return .unavailable(.profilesUnreadable) }
-        let unreadable = quarantined.sorted { $0.uuidString < $1.uuidString }
-        return await .ready(profiles: visible, unreadable: unreadable, pending: pending, keyMissing: keysMissing(visible))
+        return pending
     }
 
     /// A locked or denied Keychain answers `.locked`, `.system` or `.unavailable`; a missing item is just a missing key.
@@ -570,31 +578,9 @@ extension MobileProfileRepository {
         return publicCopy(stored) == saved
     }
 
-    /// What the system manager is handed: the profile without its kept original text, which stays in the app's own document.
-    private static func wire(_ profile: TunnelProfile) -> TunnelProfile {
-        var copy = profile
-        copy.original = nil
-        return copy
-    }
-
     fileprivate static func publicCopy(_ profile: TunnelProfile?) -> TunnelProfile? {
         guard var profile else { return nil }
         profile.original = nil
         return profile
-    }
-
-    private static func references(_ profile: TunnelProfile) -> [Data] {
-        var result: [Data] = []
-        let all = [profile.secrets.privateKey] + Array(profile.secrets.presharedKeys.values)
-            + Array(profile.secrets.carrierCredentials.values)
-        for case let .keychain(reference) in all where !result.contains(reference) {
-            result.append(reference)
-        }
-        return result
-    }
-
-    private static func retired(previous: TunnelProfile?, saved: TunnelProfile) -> [Data] {
-        let kept = Set(references(saved))
-        return (previous.map(references) ?? []).filter { !kept.contains($0) }
     }
 }
