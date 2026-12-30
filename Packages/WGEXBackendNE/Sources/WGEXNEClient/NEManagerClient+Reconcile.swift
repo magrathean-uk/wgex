@@ -39,6 +39,7 @@ internal extension NEManagerClient {
             return try await confirmStart(record, operation: operation)
         }
         restarting = record.id
+        unheard = nil
         defer { restarting = nil }
         generation = generation.next()
         publish(.connecting, for: record.id)
@@ -51,7 +52,27 @@ internal extension NEManagerClient {
         if published?.manager == record.id, published?.status == .connecting {
             statuses[record.id] = .connected
             report(.connected, of: record.id)
+            unheard = record.id
         }
+    }
+
+    /// Whether the stream only now says that the restarted session is coming up, after the system was read as connected:
+    /// taken as news it would start another session and drop what the provider has said. The system is read once more, so
+    /// a tunnel that really is coming up again is not left shown as up.
+    func isLateStart(_ status: VPNStatus, of id: UUID) -> Bool {
+        guard unheard == id else { return false }
+        guard status == .connecting else {
+            unheard = nil
+            return false
+        }
+        Task { [weak self] in await self?.recheckConnected(id) }
+        return true
+    }
+
+    private func recheckConnected(_ id: UUID) async {
+        await acquire()
+        defer { release() }
+        await settle(id, assumed: .connected, unread: .connecting)
     }
 
     /// A manager that a successful load no longer lists is gone: nothing more of it is reported or waited for, and the report

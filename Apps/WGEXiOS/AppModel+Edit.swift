@@ -74,7 +74,9 @@ internal extension AppModel {
         }
         do {
             let previous = try await storedProfile(profile.id)
-            let stored = try await persist(profile, model: saved)
+            // The kill switch may have been saved behind the editor, by a save that was in flight when it opened.
+            let edited = submitting?.keepingSavedKillSwitch(profile, stored: previous) ?? profile
+            let stored = try await persist(edited, model: saved)
             markOlderSession(stored.id)
             // A new policy arms or disarms the manager. Existing policies only retry pending activation, so an ordinary
             // save never re-arms a tunnel the user turned off.

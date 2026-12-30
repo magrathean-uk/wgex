@@ -296,7 +296,7 @@ internal extension ProviderController {
                     continue
                 }
                 first = false
-                await self?.takePath(path)
+                await self?.takePath(path, generation: current)
             }
         }
     }

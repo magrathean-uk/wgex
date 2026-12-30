@@ -16,6 +16,8 @@ public actor TunnelController {
     public nonisolated let previousShutdownWasClean: Bool
     internal var rotation = EndpointRotationState()
     internal var exclusionState = ExclusionResolutionState()
+    /// The generation whose tunnel routes may not yet follow `exclusionState`: set until a replacement has succeeded.
+    internal var exclusionRoutesOwed: Generation?
     internal var maintenanceState = MaintenanceState()
     internal var startup = StartupState()
     internal var cutover = CutoverBookkeeping()

@@ -100,6 +100,32 @@
             #expect(daemon == ["Office", "Office", "Office"] && documents == ["Office", "Office"])
         }
 
+        @Test func `a failed change from a stale copy puts the service and the login item back to what is stored`() async {
+            let cached = TunnelProfile(name: "Home")
+            var stored = cached
+            stored.macOptions = MacStartupOption.login.profileOptions
+            var daemon: [MacStartupOption] = []
+            var login: [Bool] = []
+            var documents: [TunnelProfile] = []
+            var fail = true
+            let controller = MacStartupController(
+                saveDaemon: { _, option in daemon.append(option) },
+                setLoginItem: { login.append($0) },
+                saveDocument: {
+                    if fail {
+                        fail = false
+                        throw TunnelError.permissionDenied
+                    }
+                    documents.append($0)
+                },
+                loadProfiles: { [stored] },
+            )
+            await #expect(throws: TunnelError.permissionDenied) { try await controller.save(cached, option: .off) }
+            #expect(daemon == [.off, .login])
+            #expect(login == [false, true])
+            #expect(documents == [stored])
+        }
+
         @Test func `login item system errors have login recovery copy`() async {
             let controller = MacStartupController(
                 saveDaemon: { _, _ in }, setLoginItem: { _ in throw ServiceError.system(code: 5) }, saveDocument: { _ in },

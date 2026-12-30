@@ -45,6 +45,8 @@ public actor NEManagerClient: TunnelBackend {
     private var observer: Task<Void, Never>?
     /// The manager this client is restarting: its new session already has its generation.
     internal var restarting: UUID?
+    /// The restarted manager whose connection was read from the system before the status stream showed it.
+    internal var unheard: UUID?
     /// What each running tunnel last took, kept from the moment a changed profile is saved over it until the change is
     /// applied or the tunnel goes down, so a retried install re-applies a change that failed instead of skipping it.
     internal var unapplied: [UUID: VPNManagerRecord] = [:]
@@ -461,6 +463,7 @@ internal extension NEManagerClient {
         // Only managers this client loaded count: another VPN's tunnel never takes the report or the statistics.
         guard profileIDs[id] != nil, event.sequence > sequences[id, default: 0] else { return }
         sequences[id] = event.sequence
+        if isLateStart(event.status, of: id) { return }
         guard statuses[id] != event.status else { return }
         let previous = statuses[id]
         statuses[id] = event.status

@@ -168,7 +168,9 @@ internal extension TunnelController {
             throw error
         }
         if let armed, armed != id {
-            try await completeReleases(of: [armed], for: admission)
+            // The other profile's cleanup is no reason to refuse this connect: its release stays owed and is replayed.
+            do { try await completeReleases(of: [armed], for: admission) }
+            catch { operationLog("on-demand release after a manual connect failed") }
         }
     }
 

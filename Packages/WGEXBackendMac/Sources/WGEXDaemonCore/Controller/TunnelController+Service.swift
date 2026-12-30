@@ -392,12 +392,13 @@ extension TunnelController: DaemonService {
             } else {
                 try await registry.removeProfile(id, purgeSecrets: purge, connectionUID: context.peer.uid, admission: admission)
             }
-            diagnostics.retire(id)
             do { try hooks?.revoke(id) } catch {
                 // A leftover record cannot run for a profile that is gone, but it must not vanish silently.
                 tunnelLog(id, "hooks consent record could not be removed after the tunnel was removed")
                 operationLog("hooks consent revoke failed")
             }
+            // After the last line about the tunnel: a retired log takes no more.
+            diagnostics.retire(id)
             dropFinishedCutoverOutcome(of: id)
             await forgetUnusedEndpointAddresses()
             await refreshArmedSelection()

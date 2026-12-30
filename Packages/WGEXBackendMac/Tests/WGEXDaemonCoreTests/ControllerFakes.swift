@@ -271,6 +271,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     package func install(_ routes: [RouteSpec], generation: Generation) async throws(DaemonFailure) {
+        do { try trace.checkFault("routes.refused") } catch { throw .portSystem(code: 5) }
         var current = routeItems[generation] ?? []
         for route in routes where !current.contains(route) {
             current.append(route)

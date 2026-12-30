@@ -34,6 +34,14 @@ public struct IOSProtectionDraft: Equatable, Sendable {
         policy
     }
 
+    /// What the page saves over `stored`. It offers no kill switch, so an edited draft never writes back the one it opened
+    /// with: the app may have turned it on since.
+    public func committed(over stored: ProtectionPolicy?) -> ProtectionPolicy {
+        var result = committed
+        if let stored { result.killSwitch = stored.killSwitch }
+        return result
+    }
+
     /// False while the policy would be refused at save, as an install refuses it (Split DNS with no domains, an invalid
     /// domain): the Save control is disabled for it. Only errors the saved policy does not already have count.
     public var isValid: Bool {

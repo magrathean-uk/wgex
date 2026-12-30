@@ -372,3 +372,54 @@ private struct ApplyCompletionTests {
         #expect(outcome([.disconnected, .invalid]) == .failed)
     }
 }
+
+// MARK: A stream that is behind the restart it was not asked about
+
+private extension ApplyCompletionTests {
+    @Test
+    func `a connecting status the stream delivers after a restart was confirmed starts no new session`() async throws {
+        let (system, client, _, original) = try await connected(.connectsAtOnce)
+        var updates = Updates(client)
+        let before = try await #require(generation(updates.until { isActive($0, original) }))
+        let profile = flagsEdited(original)
+        try await client.install(profile)
+        let restarted = await updates.until { isActive($0, profile) && generation($0) == before.next() }
+        let mark = updates.seen.count
+        await system.replay(profile.id, .connecting)
+        await system.emit(profile.id, .reasserting)
+        _ = await updates.until { isReasserting($0) }
+        await system.emit(profile.id, .connected)
+        let after = await updates.until { isActive($0, profile) }
+        #expect(generation(after) == generation(restarted))
+        #expect(updates.seen.dropFirst(mark).allSatisfy { isActive($0, profile) || isReasserting($0) })
+        await client.shutdown()
+    }
+
+    @Test
+    func `a tunnel coming up again before the stream showed its restart is still reported as coming up`() async throws {
+        let (system, client, _, original) = try await connected(.connectsAtOnce)
+        var updates = Updates(client)
+        let before = try await #require(generation(updates.until { isActive($0, original) }))
+        let profile = flagsEdited(original)
+        try await client.install(profile)
+        let restarted = await updates.until { isActive($0, profile) && generation($0) == before.next() }
+        await system.emit(profile.id, .connecting)
+        let again = await updates.until { isPreparing($0) }
+        #expect(try #require(generation(again)) > #require(generation(restarted)))
+        await client.shutdown()
+    }
+}
+
+private func isPreparing(_ status: TunnelStatus) -> Bool {
+    if case .preparing = status.phase {
+        return true
+    }
+    return false
+}
+
+private func isReasserting(_ status: TunnelStatus) -> Bool {
+    if case .reasserting = status.phase {
+        return true
+    }
+    return false
+}

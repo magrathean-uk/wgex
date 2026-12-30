@@ -361,6 +361,29 @@ private struct ProviderPathRetryTests {
     }
 
     @Test
+    func `a path the old monitor saw before a reload is not applied after it`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        // The monitor's opening update is only the baseline; the one below has to be a change.
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 4))
+        await drain()
+        await h.system.setHoldReasserting(true)
+        let change = Task { try await h.path(9) }
+        await eventually { await h.system.reassertingParked == 1 }
+        let reload = Task { try await h.start() }
+        await h.queued(1)
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 7))
+        await h.queued(2)
+        await h.system.releaseReasserting()
+        try await change.value
+        try await reload.value
+        await drain()
+        #expect(await h.count(bump7) == 0)
+        #expect(try await !h.lines().contains { $0.contains("Path changed: interface 7") })
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
     func `a failed lookup is repeated with a growing wait until it succeeds, without another path update`() async throws {
         let h = try PathHarness()
         try await h.start()
