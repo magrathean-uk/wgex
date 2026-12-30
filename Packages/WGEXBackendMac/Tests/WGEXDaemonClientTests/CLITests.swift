@@ -482,8 +482,8 @@ private extension CLIFailureCategoriesTests {
         let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(arguments)
         #expect(result.exitCode == 5)
         #expect(!result.output.contains("protection="))
-        let reads = await transport.requests.dropFirst(before).map(\.kind).filter { $0 == .status || $0 == .statusTelemetry }
-        #expect(reads == Array(repeating: .statusTelemetry, count: 4))
+        let reads = await transport.requests.dropFirst(before).filter { $0.kind == .status }
+        #expect(reads == Array(repeating: Request.statusTelemetry, count: 4))
         await client.disconnect()
     }
 
@@ -491,7 +491,7 @@ private extension CLIFailureCategoriesTests {
     func `a status that answers on the fourth read is shown`() async throws {
         let (_, _, transport, client) = clientFixture()
         _ = try await client.connect()
-        await transport.queue(Array(repeating: .error(.recovering), count: 3), for: .statusTelemetry)
+        await transport.queue(Array(repeating: .error(.recovering), count: 3), for: .status)
         let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status"])
         #expect(result.exitCode == 0)
         await client.disconnect()

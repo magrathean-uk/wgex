@@ -264,7 +264,9 @@ private struct ControllerEndpointTests {
         harness.clock.advance(.seconds(10)); try await controller.tick()
         #expect(await controller.selectedEndpoints != selected, "the silent server is still rotated")
     }
+}
 
+private extension ControllerEndpointTests {
     /// A tunnel with nothing to send would otherwise wait for its first traffic; one that has sent already shakes hands itself.
     @Test(arguments: [UInt64(0), 148])
     func `a start asks a server for a handshake only when nothing was sent to it yet`(sent: UInt64) async throws {

@@ -275,7 +275,9 @@ private struct UpdateHandoffTests {
         unregister: .milliseconds(100), registration: .milliseconds(150), statusPoll: .milliseconds(10),
         bootout: .milliseconds(100), registerAttempts: 3, registerRetryPause: .milliseconds(10),
     )
+}
 
+private extension UpdateHandoffTests {
     /// Bounds far longer than any test waits, so finishing quickly shows that nothing waited for them.
     private static let patient = UpdateHandoffLimits(
         unregister: .seconds(60), registration: .seconds(60), statusPoll: .milliseconds(10),

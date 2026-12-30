@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import Testing
+import WGEXCore
 import WGEXUI
 
 private struct MacAnnouncementTests {

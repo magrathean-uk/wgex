@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
 import WGEXCore
 import WGEXNEProvider
 
 /// Answers each resolve from a per-call script: pass, fail, park until released (ignoring cancellation), or find an
 /// address for the named peers only.
-actor ScriptedResolver: ProviderEndpointResolving {
-    enum Step { case pass, fail, park, only([PublicKey]), answer([PublicKey: Endpoint]) }
+internal actor ScriptedResolver: ProviderEndpointResolving {
+    internal enum Step { case pass, fail, park, only([PublicKey]), answer([PublicKey: Endpoint]) }
 
-    private(set) var calls = 0
+    internal private(set) var calls = 0
     private var script: [Int: Step] = [:]
     private var parked: [Int: CheckedContinuation<[PublicKey: Endpoint], any Error>] = [:]
 
-    func script(call: Int, _ step: Step) {
+    internal func script(call: Int, _ step: Step) {
         script[call] = step
     }
 
-    func isParked(_ call: Int) -> Bool {
+    internal func isParked(_ call: Int) -> Bool {
         parked[call] != nil
     }
 
-    func release(call: Int, failing: Bool = false, finding endpoints: [PublicKey: Endpoint] = [:]) {
+    internal func release(call: Int, failing: Bool = false, finding endpoints: [PublicKey: Endpoint] = [:]) {
         guard let continuation = parked.removeValue(forKey: call) else { return }
         if failing {
             continuation.resume(throwing: TunnelError.backendUnavailable)
@@ -29,7 +30,7 @@ actor ScriptedResolver: ProviderEndpointResolving {
         }
     }
 
-    func resolve(_: TunnelProfile, interfaceIndex _: UInt32?) async throws -> [PublicKey: Endpoint] {
+    internal func resolve(_: TunnelProfile, interfaceIndex _: UInt32?) async throws -> [PublicKey: Endpoint] {
         calls += 1
         let call = calls
         switch script[call] ?? .pass {
@@ -39,7 +40,7 @@ actor ScriptedResolver: ProviderEndpointResolving {
         }
     }
 
-    func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
+    internal func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
         let found: [PublicKey: Endpoint]
         switch script[calls + 1] {
         case let .only(keys)?:

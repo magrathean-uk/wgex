@@ -89,7 +89,7 @@ private struct DNSConfiguratorTests {
             )
             await session.addTemporary(key: key, value: foreign)
         } else {
-            try await session.remove(key: key)
+            await session.remove(key: key)
         }
         try await dns.remove(generation: harness.generation)
         await session.addTemporary(key: key, value: published)

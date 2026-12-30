@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 
 @Suite(.timeLimit(.minutes(1)))
 private struct ResilientMaintenanceTests {
@@ -28,11 +30,11 @@ private struct ResilientMaintenanceTests {
         fault.on.withLock { $0 = true }
         await #expect(throws: HostTestError.self) { try await harness.controller.setGlobalSettings(settings) }
         #expect(harness.journal.snapshot().settings == .defaults)
-        #expect(await harness.controller.currentSettings == .defaults)
+        #expect(await harness.controller.currentSettings() == .defaults)
         fault.on.withLock { $0 = false }
         try await harness.controller.setGlobalSettings(settings)
         #expect(harness.journal.snapshot().settings == settings)
-        #expect(await harness.controller.currentSettings == settings)
+        #expect(await harness.controller.currentSettings() == settings)
     }
 
     @Test(arguments: [false, true])

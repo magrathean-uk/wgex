@@ -259,7 +259,9 @@ private struct WgQuickOriginalExportTests {
         let second = try #require(exported.range(of: "PublicKey = \(CodecFixtures.key("server.pub"))"))
         #expect(first.lowerBound < second.lowerBound)
     }
+}
 
+private extension WgQuickOriginalExportTests {
     @Test
     func `the largest tunnel takes an interface edit, removed peers and added peers in place`() throws {
         func interface(_ extra: String) throws -> String {

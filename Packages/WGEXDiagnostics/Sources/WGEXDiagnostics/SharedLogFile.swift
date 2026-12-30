@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
 import Foundation
 
 /// A bounded log file shared by the app and the tunnel extension (the App Group container at run time).
@@ -26,7 +28,7 @@ public final class SharedLogFile: Sendable {
     /// The system call that takes the bytes; a test replaces it to fail a write as a full disk does.
     private let write: Write
 
-    typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+    internal typealias Write = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
 
     public convenience init(
         directory: URL,
@@ -37,7 +39,7 @@ public final class SharedLogFile: Sendable {
         self.init(directory: directory, name: name, capBytes: capBytes, redactor: redactor) { Darwin.write($0, $1, $2) }
     }
 
-    init(
+    internal init(
         directory: URL,
         name: String = "wgex-shared.log",
         capBytes: Int = SharedLogFile.defaultCapBytes,

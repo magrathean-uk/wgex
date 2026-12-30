@@ -209,7 +209,12 @@ public actor ProfileStore {
     }
 
     private func readDocument(_ url: URL) throws -> ProfileDocument {
-        guard let file = try Self.ifPresent({ try FileHandle(forReadingFrom: url) }) else { throw ProfileStoreError.notFound }
+        guard let file = try Self.ifPresent({ try FileHandle(forReadingFrom: url) }) else {
+            // Foundation can report a folder in the document's place as a missing file, and a deletion takes "not found" as done.
+            var entry = stat()
+            guard stat(url.path, &entry) != 0 else { throw ProfileStoreError.system(EISDIR) }
+            throw ProfileStoreError.notFound
+        }
         defer { try? file.close() }
         let data = try file.read(upToCount: Self.maximumProfileBytes + 1) ?? Data()
         guard data.count <= Self.maximumProfileBytes else { throw ProfileStoreError.invalidDocument }

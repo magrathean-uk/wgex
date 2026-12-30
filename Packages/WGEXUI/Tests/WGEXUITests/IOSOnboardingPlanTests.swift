@@ -55,14 +55,20 @@ private struct IOSOnboardingPlanTests {
 
     @Test func `A left scan page delivers nothing, a cancelled Back takes it up again and one result ends it`() {
         var attempt = IOSScanAttempt()
-        #expect(!attempt.comeBack(), "the first appearance resumes nothing")
+        let first = attempt.comeBack()
+        #expect(!first, "the first appearance resumes nothing")
         attempt.leave()
-        #expect(!attempt.accepts && !attempt.finish())
-        #expect(attempt.comeBack())
-        #expect(attempt.finish())
-        #expect(!attempt.accepts && !attempt.finish(), "one result only")
+        let leftFinish = attempt.finish()
+        #expect(!attempt.accepts && !leftFinish)
+        let resumed = attempt.comeBack()
+        #expect(resumed)
+        let delivered = attempt.finish()
+        #expect(delivered)
+        let again = attempt.finish()
+        #expect(!attempt.accepts && !again, "one result only")
         attempt.leave()
-        #expect(!attempt.comeBack(), "a delivered attempt stays ended")
+        let afterDelivery = attempt.comeBack()
+        #expect(!afterDelivery, "a delivered attempt stays ended")
     }
 
     @Test func `Setup explains before any step that can install`() {

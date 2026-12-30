@@ -64,6 +64,7 @@ public actor SystemRouteSocket: RouteMessageExchanging {
                 return try RouteMessageCodec.parse(Data(reply))
             }
             let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            var unrelated = 0
             while ContinuousClock.now < deadline {
                 try Task.checkCancellation()
                 guard let bytes = try operations.read(fd) else {
@@ -74,8 +75,10 @@ public actor SystemRouteSocket: RouteMessageExchanging {
                 {
                     return reply
                 }
-                // Someone else's message, and the reply may be queued behind it: read on, letting other work on the actor run.
-                await Task.yield()
+                // Someone else's message, and the reply may be queued behind it: read on. Other work gets a turn now and then, not
+                // after every message, which on a busy machine would spend the deadline on waiting for turns.
+                unrelated += 1
+                if unrelated.isMultiple(of: 512) { await Task.yield() }
             }
             throw DaemonFailure.portTimedOut
         #else

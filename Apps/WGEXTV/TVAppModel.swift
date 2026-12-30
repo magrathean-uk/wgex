@@ -35,7 +35,8 @@ internal final class TVAppModel {
         ProfileComposition(strategy: .identities(secrets))
     }
 
-    private let container: URL
+    /// Readable so that the package tests can remove the temporary store.
+    internal let container: URL
     private let storageAvailable: Bool
     @ObservationIgnored private var started = false
     @ObservationIgnored private var pendingSave: ProfileEditorModel?

@@ -240,7 +240,9 @@
             #expect(source.contains(".keyboardShortcut(\"i\", modifiers: [.command, .shift])"))
             #expect(!source.contains(".keyboardShortcut(\"i\")"))
         }
+    }
 
+    private extension MacCommandTargetTests {
         // MARK: #34 one owner in the menu
 
         private func menuShell(active: Bool = true, refuses: Bool = false) throws -> (MacShellModel, TunnelProfile, TunnelProfile) {
@@ -316,9 +318,7 @@
             #expect(rows.filter(\.checked).map(\.id) == [a.id.uuidString])
             #expect(!rows.contains { $0.title.hasPrefix("Switching") })
         }
-    }
 
-    private extension MacCommandTargetTests {
         @Test func `row identifiers are unique and owner specific in every situation`() throws {
             for pending in [false, true] {
                 for active in [false, true] {

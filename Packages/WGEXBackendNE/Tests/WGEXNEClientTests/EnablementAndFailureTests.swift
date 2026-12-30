@@ -273,7 +273,9 @@ private struct EnablementAndFailureTests {
         #expect(current.map { isActive($0, first) } == true)
         await client.shutdown()
     }
+}
 
+private extension EnablementAndFailureTests {
     @Test
     func `the category of a disconnect error carries no text and unknown errors are generic`() {
         let table: [(String, Int, TunnelError)] = [

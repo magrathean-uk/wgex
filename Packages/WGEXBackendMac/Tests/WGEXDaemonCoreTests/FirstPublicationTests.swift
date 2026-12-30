@@ -358,9 +358,10 @@ private struct FirstPublicationTests {
         reporting.advance(StartupFence.statusHold)
         _ = try await connecting.value
         #expect(await client.currentConnectionState() == .connected(daemonBuild: 10))
-        // A stop waits for the first publication within its 30 s budget, then is answered recovering, unserved.
+        // A stop waits for the first publication at most 30 s of its longer budget, then is answered recovering, unserved.
         let stopping = Task { try await client.request(.stop(profileID: rig.harness.profile.id, reason: .userRequested)) }
-        let stopHold = RequestDeadline.duration(for: .stop(profileID: rig.harness.profile.id, reason: .userRequested)) - .seconds(1)
+        let stopHold = Duration.seconds(29)
+        #expect(stopHold < RequestDeadline.duration(for: .stop(profileID: rig.harness.profile.id, reason: .userRequested)))
         try await untilPending(reporting, stopHold)
         reporting.advance(stopHold)
         await #expect(throws: DaemonError.recovering) { try await stopping.value }

@@ -261,7 +261,9 @@ private struct ExportScenarioTests {
         #expect(app.snapshot().entries.count == 200)
         #expect(!String(decoding: app.export(), as: UTF8.self).contains("PARTIAL"))
     }
+}
 
+private extension ExportScenarioTests {
     // MARK: Cancellation
 
     @Test(.timeLimit(.minutes(1)))
@@ -307,9 +309,7 @@ private struct ExportScenarioTests {
     }
 
     // MARK: Restart
-}
 
-private extension ExportScenarioTests {
     @Test
     func `after a restart the archive holds only new lines and names when the collector started`() async throws {
         let first = DaemonDiagnosticsAdapter(startedAt: Self.base)

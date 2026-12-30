@@ -101,7 +101,7 @@
             guard allowed else { return }
             if promptShowing { answerWhilePrompting(); return }
             if draining { again = true; return }
-            Task { await drain() }
+            queueDrain()
         }
 
         /// While a prompt is on screen nothing else is shown or queued: whatever arrives is answered busy at once.
@@ -341,6 +341,16 @@
                 with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
                 subtype: 0, data1: 0, data2: 0,
             ) { NSApp.postEvent(wake, atStart: true) }
+        }
+    }
+
+    private extension MacCLIRequestServer {
+        /// The queued pass reads the model, which the server does not own, so the task keeps it until the pass ends.
+        func queueDrain() {
+            Task { [model] in
+                await drain()
+                withExtendedLifetime(model) {}
+            }
         }
     }
 

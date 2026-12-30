@@ -207,7 +207,8 @@ private struct IOSOnDemandEditorTests {
         model.iosOnDemand = IOSOnDemandForm(wifi: true, match: .only, networks: names.map { .init(name: $0) })
         var session = EditorTextSession()
         try session.open(model, hidingKeys: true)
-        #expect(session.apply(to: model))
+        let applied = session.apply(to: model)
+        #expect(applied)
         #expect(!model.canSave)
         session.saveBlocked(model)
         let named = session.problems.filter { $0.contains(IOSOnDemandStrings.section) }
@@ -215,7 +216,8 @@ private struct IOSOnDemandEditorTests {
         #expect(named.first?.hasSuffix(issue.message) == true)
 
         model.iosOnDemand.networks = [.init(name: "Home")]
-        #expect(session.apply(to: model))
+        let reapplied = session.apply(to: model)
+        #expect(reapplied)
         #expect(model.canSave)
         #expect(!session.problems.contains { $0.contains(IOSOnDemandStrings.section) })
     }
