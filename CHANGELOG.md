@@ -49,6 +49,9 @@ without leading zeros), as the [release steps](docs/release.md#per-release) desc
 
 ### Fixed
 
+- Mac: an `MTU` above 1420 in a configuration is used on a network whose frames are large enough for it. Without an `MTU` line it stays at 1420 or less.
+- Mac: the first-connection test no longer fails a quiet tunnel that carries only IPv6. It sends its one-byte datagram into a range of that tunnel.
+- iPhone and iPad: a VPN configuration that you deleted or changed in Settings during a save is no longer created again or replaced when WGEX was ended before it had undone that save.
 - iPhone and iPad: if another tunnel came up while the tunnel list or a tunnel page asked to turn one off, agreeing no longer turns off the new one; WGEX asks again with its name.
 - Mac: preferences that cannot be read at launch are no longer overwritten with the defaults shown meanwhile. Nothing is saved until they can be read again, and a damaged preferences file is kept as `mac-preferences.json.unreadable`.
 - Exported key files (single tunnel and archive) no longer keep access-control entries inherited from the folder they are saved in, so their 0600 mode means owner-only.

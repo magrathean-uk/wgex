@@ -83,6 +83,44 @@ private struct OutsideChangeUndoTests {
         try await expect(saved, configurations: [saved.id: "Theirs"])
     }
 
+    /// The undo cannot write the document, as when the process ends before it does. The next launch finishes it from the journal.
+    @Test(arguments: [true, false])
+    func `an undo left to the next launch does not touch their configuration either`(deleted: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await create()
+        let documents = root.appendingPathComponent("profiles").path
+        let theirs = deleted ? [:] : [saved.id: "Theirs"]
+        let error = deleted ? TunnelError.profileNotFound(saved.id) : .revisionConflict
+        configurations.next = ({
+            $0 = theirs
+            try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: documents)
+        }, error)
+        await #expect(throws: error) { try await edit(saved) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: documents)
+        // The undo did fail: the edit is still the stored document.
+        #expect(try await ProfileStore(container: root).load(saved.id).name == "Edited")
+        try await expect(saved, configurations: theirs)
+    }
+
+    /// A journal written before `leavesManager` existed has no such key.
+    @Test
+    func `a journal without the newer field is still finished`() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await create()
+        let documents = root.appendingPathComponent("profiles").path
+        configurations.next = ({
+            $0[saved.id] = "Edited"
+            try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: documents)
+        }, .backendUnavailable)
+        await #expect(throws: TunnelError.backendUnavailable) { try await edit(saved) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: documents)
+        let journal = try Data(contentsOf: root.appendingPathComponent("mobile-profile-transactions.json"))
+        #expect(!String(decoding: journal, as: UTF8.self).contains("leavesManager"))
+        #expect(configurations.held == [saved.id: "Edited"])
+        _ = await repository().restore(manager: configurations.adapter)
+        try await expect(saved, configurations: [saved.id: "Saved"])
+    }
+
     @Test
     func `any other failure still puts the previous version back`() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

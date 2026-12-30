@@ -100,6 +100,9 @@ public final class MobileProfileRepository {
         var rollingBack = false
         /// The manager may still hold the failed revision; the next undo reinstalls the previous one (or removes it).
         var managerPending = false
+        /// True when the save failed because someone else had changed or deleted the system's configuration: no undo touches the
+        /// manager then, in this process or a later one. Optional, so that a journal written before this field existed still decodes.
+        var leavesManager: Bool?
     }
 
     private let store: ProfileStore
@@ -412,7 +415,7 @@ extension MobileProfileRepository {
     /// The common undo. The document is written only when the stored one is exactly what this save wrote. The manager goes
     /// back before the new items are deleted, so it never points at an item that is gone. Throws when a part must be retried.
     private func undo(
-        _ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager, leavesManager: Bool = false,
+        _ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager,
     ) async throws {
         intent.rollingBack = true
         let target = restoring ?? intent.previous
@@ -424,7 +427,7 @@ extension MobileProfileRepository {
                 do { try await store.delete(intent.profileID) }
                 catch ProfileStoreError.notFound { /* Already gone. */ }
             }
-            intent.managerPending = !leavesManager
+            intent.managerPending = intent.leavesManager != true
         }
         let now = try await storedDocument(intent.profileID)
         if intent.managerPending {
@@ -464,13 +467,14 @@ extension MobileProfileRepository {
         // The failed save may already have changed the manager, so the undo must put the previous state back; this is
         // journalled before the first write so a crash in between still repairs the manager.
         let leavesManager = Self.leftToOthers(error)
+        intent.leavesManager = leavesManager ? true : nil
         intent.managerPending = intent.saved != nil && !leavesManager
         if var journal = try? readJournal() {
             journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
             journal.pendingSaves.append(intent)
             try? writeJournal(journal)
         }
-        do { try await undo(&intent, restoring: previous, manager: manager, leavesManager: leavesManager) }
+        do { try await undo(&intent, restoring: previous, manager: manager) }
         catch {
             if var journal = try? readJournal() {
                 journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
