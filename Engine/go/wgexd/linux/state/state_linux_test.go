@@ -278,8 +278,9 @@ func TestUnsyncedWriteIsSyncedWhenTheStoreOpens(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer again.Close()
-	if synced() != 2 {
-		t.Fatalf("synced %d directories, want records and secrets", synced())
+	// The parent, the root once for each folder in it, then records and secrets themselves.
+	if synced() != 5 {
+		t.Fatalf("synced %d times, want 5", synced())
 	}
 	if got, e := again.Read(c, "journal.log"); e != nil || string(got) != "step" {
 		t.Fatalf("read %q %v", got, e)
