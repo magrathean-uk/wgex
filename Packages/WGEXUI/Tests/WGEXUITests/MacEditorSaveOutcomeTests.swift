@@ -125,6 +125,24 @@
             #expect(try rig.app.repository.pendingRepairs().isEmpty)
         }
 
+        @Test func `an editor open while the app turned startup off can still save`() async throws {
+            let rig = rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let original = try await saved(rig) { $0.macOptions = MacStartupOption.boot.profileOptions }
+            let editor = try await editor(rig, original)
+            rig.app.editor = editor
+            editor.draft.dns = "10.9.9.9"
+            // What the app does when another tunnel starts before login by now.
+            var off = original
+            off.macOptions = MacStartupOption.off.profileOptions
+            try await rig.app.profileStore.save(off)
+            rig.app.shell.reportStartBeforeLoginTurnedOff(original)
+            try await editor.save(using: rig.app.saveEditor)
+            let stored = try await rig.app.profileStore.load(original.id)
+            #expect(stored.interface.dns.map(\.stringRepresentation) == ["10.9.9.9"])
+            #expect(stored.macOptions == MacStartupOption.off.profileOptions)
+        }
+
         // MARK: Exclusions of a running tunnel
 
         @Test(arguments: [true, false])

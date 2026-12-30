@@ -103,9 +103,9 @@
         func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
             let hookEditor = editor
-            // An app save of the kill switch may be in flight: wait for it, then take its value unless this edit changed it.
+            // An app save of the kill switch may be in flight: wait for it, then take what the app saved and this edit left alone.
             await waitForProtectionSaves()
-            let profile = reloadingSavedKillSwitch(profile)
+            let profile = reloadingAppChanges(profile)
             let previous = editedVersion(of: shell.profiles.first { $0.id == profile.id }, in: hookEditor)
             let option = MacStartupOption(options: profile.macOptions)
             // An incomplete tunnel has nothing to start or arm (DEC-088); the editor already refuses these choices.
@@ -225,25 +225,36 @@
             await withCheckedContinuation { protectionSaveWaiters.append($0) }
         }
 
-        /// The kill switch is the one setting the app saves behind an open editor. An editor whose copy predates that save and
-        /// whose user did not touch the kill switch takes the saved value, so its own save cannot turn blocking back off.
-        func reloadingSavedKillSwitch(_ profile: TunnelProfile) -> TunnelProfile {
+        /// The app saves two settings behind an open editor: the kill switch, and a start-before-login choice it had to turn off.
+        /// An editor whose copy predates such a save and whose user did not touch the setting takes the saved value, so its own
+        /// save cannot turn blocking back off, or startup back on.
+        func reloadingAppChanges(_ profile: TunnelProfile) -> TunnelProfile {
             guard let editor, editor.profileID == profile.id,
-                  let stored = shell.profiles.first(where: { $0.id == profile.id }),
-                  profile.protection.killSwitch == editor.openedKillSwitch,
-                  stored.protection.killSwitch != editor.openedKillSwitch else { return profile }
+                  let stored = shell.profiles.first(where: { $0.id == profile.id }) else { return profile }
             var reloaded = profile
-            reloaded.protection.killSwitch = stored.protection.killSwitch
+            if profile.protection.killSwitch == editor.openedKillSwitch {
+                reloaded.protection.killSwitch = stored.protection.killSwitch
+            }
+            if turnedStartupOff(stored), profile.macOptions == editor.openedProfile.macOptions {
+                reloaded.macOptions = stored.macOptions
+            }
             return reloaded
+        }
+
+        private func turnedStartupOff(_ listed: TunnelProfile) -> Bool {
+            shell.startupTurnedOff.contains(listed.id) && listed.macOptions == MacStartupOption.off.profileOptions
         }
 
         /// The version an edit replaces. A reload can put a newer document of another copy of WGEX in the list while the editor is
         /// open: the save must then name the version the person edited, so that it is refused as a conflict and not written over
-        /// a change they never saw. A kill switch the app saved behind the editor is no conflict (`reloadingSavedKillSwitch`).
+        /// a change they never saw. What the app itself saved behind the editor is no conflict (`reloadingAppChanges`).
         private func editedVersion(of listed: TunnelProfile?, in editor: ProfileEditorModel?) -> TunnelProfile? {
             guard let listed, let editor, editor.profileID == listed.id else { return listed }
             var opened = editor.openedProfile
             opened.protection.killSwitch = listed.protection.killSwitch
+            if turnedStartupOff(listed) {
+                opened.macOptions = listed.macOptions
+            }
             return opened
         }
 

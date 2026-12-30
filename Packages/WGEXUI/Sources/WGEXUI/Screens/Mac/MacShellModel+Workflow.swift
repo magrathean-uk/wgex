@@ -312,6 +312,7 @@
             if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
                 profiles[index].macOptions = MacStartupOption.off.profileOptions
             }
+            startupTurnedOff.insert(profile.id)
             operationMessage = MacStrings.startBeforeLoginTurnedOff(profile.name)
         }
 

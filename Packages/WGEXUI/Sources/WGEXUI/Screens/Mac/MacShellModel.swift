@@ -47,6 +47,8 @@
         /// The service refused this app as older than itself; the Service page says to update the app.
         public private(set) var appTooOld = false
         public internal(set) var operationMessage: String?
+        /// Tunnels whose start-before-login choice the app itself turned off; an editor opened before that is not stale for it.
+        @ObservationIgnored public internal(set) var startupTurnedOff: Set<UUID> = []
         /// Tunnels whose save was interrupted and has not been finished or undone yet (`MacProfileRepository.pendingRepairs`).
         public internal(set) var pendingRepairs: [UUID] = []
         /// Set while a retry runs, and holds the reason the last retry left a repair pending.
