@@ -260,8 +260,8 @@ extension LocalRouteTests {
 
     private enum Repair: CaseIterable { case routeChange, wake }
 
-    /// The install that follows would add the recorded route or swallow its refusal: only the step before it can take a
-    /// route the system now refuses out of the record, which the check after it needs.
+    /// The install swallows a refusal of the local route: only the step before the check can take a route the system now
+    /// refuses out of the record, which the check needs.
     @Test(arguments: Repair.allCases)
     private func `a local route the kernel removed and now refuses leaves the record`(repair: Repair) async throws {
         let stack = try await Self.stack()
@@ -277,6 +277,43 @@ extension LocalRouteTests {
         let phase: TunnelPhase = repair == .wake ? .reasserting(generation, reason: .wake) : .active(generation)
         #expect(await stack.controller.status.phase == phase)
         #expect(try await Self.lines(stack).count == 1)
+        try await Self.stop(stack)
+    }
+
+    /// The kernel drops the route in the middle of the repair, when the install looks for it, and refuses it from then on.
+    @Test(arguments: Repair.allCases)
+    private func `a local route lost during the repair does not fail the check`(repair: Repair) async throws {
+        let stack = try await Self.stack()
+        let generation = try await Self.started(stack)
+        try stack.model.refuseAtNextLookup(of: Self.network)
+        switch repair {
+        case .routeChange: try await stack.controller.networkChanged(trigger: .route)
+        case .wake: try await Self.wake(stack)
+        }
+        #expect(Self.scoped(stack) == Self.halves)
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
+        let phase: TunnelPhase = repair == .wake ? .reasserting(generation, reason: .wake) : .active(generation)
+        #expect(await stack.controller.status.phase == phase)
+        try await Self.stop(stack)
+    }
+
+    /// The periodic retry after a failed repair goes on when the kernel drops and refuses the local route in the middle of it.
+    @Test
+    private func `a local route lost during the retry does not fail it`() async throws {
+        let stack = try await Self.stack()
+        let generation = try await Self.started(stack)
+        try stack.model.drop("0.0.0.0")
+        try stack.model.failAdds(of: "0.0.0.0", error: ENETUNREACH, scoped: true)
+        await #expect(throws: (any Error).self) { try await stack.controller.networkChanged(trigger: .route) }
+        #expect(await stack.controller.maintenanceState.retryAt != nil)
+        try stack.model.failAdds(of: "0.0.0.0", error: nil)
+        try stack.model.refuseAtNextLookup(of: Self.network)
+        stack.host.clock.advance(.seconds(5))
+        try await stack.controller.tick()
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(await stack.controller.maintenanceState.retryAt == nil)
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
+        #expect(Self.scoped(stack) == Self.halves)
         try await Self.stop(stack)
     }
 
