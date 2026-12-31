@@ -4,6 +4,7 @@ hdiutil and sudo that keep their state in files; the host driver runs against a 
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -45,13 +46,24 @@ class GuestFixtureTests(unittest.TestCase):
         self.lab.mkdir(parents=True)
         for name, body in FAKES.items():
             write_tool(self.root / "bin" / name, body)
-        self.addCleanup((self.fake / "elapsed").touch)  # Runs first: lets every timer still waiting end.
 
     def guest(self, *args):
         script = "guest_guard() { :; }\n" + (LAB / "tart/guest/diag.sh").read_text()
         env = {"HOME": str(self.root / "home"), "FAKE": str(self.fake), "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"}
-        done = subprocess.run(["bash", "-s", "--", *args], input=script, env=env, text=True, capture_output=True, timeout=60)
-        return done.returncode, done.stdout
+        process = subprocess.Popen(["bash", "-s", "--", *args], env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self.end_group, process.pid)
+        out, _ = process.communicate(script, timeout=60)
+        return process.returncode, out
+
+    @staticmethod
+    def end_group(group):
+        """Ends a timer that outlived its script while the fakes still exist: without them it would wait for ever and ask the
+        real pfctl."""
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):  # Nothing is left, or only a process that has already ended.
+            pass
 
     def anchor(self):
         path = self.fake / "anchor"
@@ -89,6 +101,13 @@ class GuestFixtureTests(unittest.TestCase):
         self.assertEqual((self.anchor(), self.flushes()), ("", 1))
         self.wait(lambda: not self.runs(pid))
         self.assertFalse((self.lab / f"oversize-{MINE}.pid").exists())
+
+    def test_no_timer_outlives_its_test(self):
+        self.guest("oversize", "on", MINE)
+        pid = self.timer(MINE)
+        self.assertTrue(self.runs(pid))
+        self.doCleanups()
+        self.wait(lambda: not self.runs(pid))
 
     def test_an_occupied_anchor_is_refused_and_the_clean_up_leaves_it(self):
         rules = "block drop quick all\n"
