@@ -23,10 +23,16 @@ package final class ModelStack: Sendable {
         host.journal
     }
 
+    /// The first controller's diagnostics, for the tunnel log.
+    package let diagnostics: any DaemonDiagnosticsProviding
     private let drift: Drift
     private let engineName: String
 
-    package init(drift: Drift = .none, failingVerification: Int? = nil, engineName: String = "utun9") async throws {
+    package init(
+        drift: Drift = .none, failingVerification: Int? = nil, engineName: String = "utun9",
+        diagnostics: any DaemonDiagnosticsProviding = UnavailableDaemonDiagnostics(),
+    ) async throws {
+        self.diagnostics = diagnostics
         host = try ControllerHarness()
         try await host.install()
         await host.ports.setAnswers(["198.51.100.7"])
@@ -37,7 +43,7 @@ package final class ModelStack: Sendable {
         policy = ModelPolicy(base: host.ports, model: model)
         controller = Self.controller(
             host: host, model: model, policy: policy, dns: dns, journal: host.journal, drift: drift, failing: failingVerification,
-            engineName: engineName,
+            engineName: engineName, diagnostics: diagnostics,
         )
     }
 
@@ -53,6 +59,7 @@ package final class ModelStack: Sendable {
     private static func controller(
         host: ControllerHarness, model: DarwinRouteKernelModel, policy: ModelPolicy, dns: AcceptingDNS, journal: DaemonJournal,
         drift: Drift, failing: Int?, engineName: String,
+        diagnostics: any DaemonDiagnosticsProviding = UnavailableDaemonDiagnostics(),
     ) -> TunnelController {
         let table = RouteTable(journal: journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 321)
         let verifier = GatedVerifier(
@@ -69,7 +76,7 @@ package final class ModelStack: Sendable {
             underlay: .init(
                 v4: 4, v6: nil, resolvers: ["192.0.2.53"], interfaceNames: ["en0"], interfaceV4Name: "en0", ipv4Router: "192.0.2.254",
             ),
-            clock: host.clock,
+            clock: host.clock, diagnostics: diagnostics,
         )
     }
 

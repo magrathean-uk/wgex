@@ -36,6 +36,7 @@ public extension TunnelController {
             try await controller.verifyPolicy(refresh: true)
             guard controller.journal.snapshot().captiveWindow == nil,
                   let engine = controller.engines[epoch], controller.resource(epoch).identity != nil else { return }
+            try await controller.reconcileLocalRoute(generation: epoch)
             try await controller.revisitLocalNetworkRoutes(generation: epoch)
             let resources = controller.resource(epoch)
             // Install is ownership-checked and idempotent; foreign replacement is a failure, never a takeover.
@@ -139,6 +140,7 @@ public extension TunnelController {
             }
             try await controller.verifyPolicy(refresh: true)
             if controller.journal.snapshot().captiveWindow == nil {
+                try await controller.reconcileLocalRoute(generation: epoch)
                 let resources = controller.resource(epoch)
                 try await controller.ports.routes.install(resources.routes, generation: epoch)
                 if let dns = resources.dns {

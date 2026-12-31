@@ -415,6 +415,7 @@ package extension TunnelController {
         try updateResource(resources, generation: generation)
         try await ports.routes.install(resources.routes, generation: generation)
         try check(generation)
+        try await reconcileLocalRoute(generation: generation)
         try await reconcileIPv6Halves(profile, identity: identity, generation: generation)
         try entry(.installRoutes, .didApply, generation: generation)
 
@@ -478,6 +479,7 @@ package extension TunnelController {
         try check(epoch)
         try await confirmOwnTunnel(identity, engine: engines[epoch], generation: epoch)
         if journal.snapshot().captiveWindow == nil {
+            try await reconcileLocalRoute(generation: epoch)
             try await reconcileIPv6Halves(profile, identity: identity, generation: epoch)
             try await settleLocalNetworkRoutes(generation: epoch)
         }
@@ -505,9 +507,11 @@ package extension TunnelController {
         let next: OwnedCanaryRoute?
         if underlayChanged {
             let found = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(halves)
-            // On the same interface the IPv6 halves stay as they are; `reconcileIPv6Halves` then compares their own router.
+            // On the same interface the IPv6 halves and the local route stay as they are; `reconcileIPv6Halves` and
+            // `reconcileLocalRoute` then compare their own router and network.
             next = found?.identity == resources.canaryRoute?.identity
-                ? found?.withIPv6Router(resources.canaryRoute?.ipv6Router) : found
+                ? found?.withIPv6Router(resources.canaryRoute?.ipv6Router).withLocalNetwork(resources.canaryRoute?.localNetwork)
+                : found
             try check(epoch)
         } else {
             next = resources.canaryRoute?.withPortRoutes(halves)
@@ -527,8 +531,8 @@ package extension TunnelController {
         if let old = resources.canaryRoute {
             resources.routes.removeAll(where: old.routes.contains)
         }
-        // The IPv6 halves went with the canary; `reconcileIPv6Halves` adds them again where they are still needed.
-        let rebuilt = next?.withIPv6Router(nil)
+        // The IPv6 halves and the local route went with the canary; their own steps add them again where still needed.
+        let rebuilt = next?.withIPv6Router(nil).withLocalNetwork(nil)
         resources.routes += rebuilt?.routes ?? []
         resources.canaryRoute = rebuilt
         try updateResource(resources, generation: epoch)

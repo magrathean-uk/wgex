@@ -309,12 +309,12 @@ class ReplayTests(unittest.TestCase):
             self.assertTrue(result.stdout == b"", "a refused replay prints nothing (values not shown)")
             self.assertEqual(result.stderr, message)
 
-        for value in ("2", "3", True, None, [2], 2.5, 0, 4, -1):
+        for value in ("2", "3", True, None, [2], 2.5, 0, 5, -1):
             with self.subTest(checkpoint=value):
                 (self.directory / "journal.json").write_text(json.dumps({**checkpoint, "schemaVersion": value}))
                 refused(self.replay(log_bytes(bodies)), b"journal invalid version\n")
-        # Version one migrates to two, and version three stays three.
-        for value, expected in ((1, 2), (2, 2), (3, 3)):
+        # Version one migrates to two; versions three and four stay.
+        for value, expected in ((1, 2), (2, 2), (3, 3), (4, 4)):
             with self.subTest(checkpoint=value):
                 (self.directory / "journal.json").write_text(json.dumps({**checkpoint, "schemaVersion": value}))
                 result = self.replay(log_bytes(bodies))
@@ -324,7 +324,7 @@ class ReplayTests(unittest.TestCase):
         for value in ("2", "3", True, None, [2], 2.5):
             with self.subTest(edit=value):
                 refused(self.replay(edited({"set": {"schemaVersion": value}})), b"journal log invalid\n")
-        for value in (0, 4):
+        for value in (0, 5):
             with self.subTest(edit=value):
                 refused(self.replay(edited({"set": {"schemaVersion": value}})), b"journal invalid version\n")
         with self.subTest(edit="removed"):

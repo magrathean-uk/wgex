@@ -165,7 +165,8 @@ public struct CaptiveWindowRecord: Codable, Sendable, Hashable {
 public struct DaemonJournalDocument: Codable, Sendable, Hashable {
     /// Version two requires append-log replay; version-one snapshots migrate before any new append. Version three is a version
     /// two whose resources hold an IPv6 router (`OwnedCanaryRoute.ipv6Router`), so that an older build refuses it instead of
-    /// losing the two routes that go through it (`DaemonJournal.version`).
+    /// losing the two routes that go through it. Version four is one whose resources hold a local network
+    /// (`OwnedCanaryRoute.localNetwork`), refused by an older build for the same reason (`DaemonJournal.version`).
     public var schemaVersion = 2
     public var generation = Generation(rawValue: 0)
     public var pendingSecretDeletions: Set<UUID> = []
@@ -361,7 +362,7 @@ public final class DaemonJournal: DaemonJournalling {
         return (restored, migrate)
     }
 
-    private static let readableVersions = 1 ... 3
+    private static let readableVersions = 1 ... 4
 
     /// Refuses a document of a version this build cannot read, which leaves the files as they are.
     package static func requireReadable(_ version: Int) throws {
@@ -370,7 +371,10 @@ public final class DaemonJournal: DaemonJournalling {
 
     /// The version a document is written with: the lowest one that says everything it holds.
     package static func version(for document: DaemonJournalDocument) -> Int {
-        document.resources.contains { $0.canaryRoute?.ipv6Router != nil } ? 3 : 2
+        if document.resources.contains(where: { $0.canaryRoute?.localNetwork != nil }) {
+            return 4
+        }
+        return document.resources.contains { $0.canaryRoute?.ipv6Router != nil } ? 3 : 2
     }
 
     /// After a checkpoint write whose outcome is ambiguous, re-reads the files through `load` and adopts them, so the

@@ -282,7 +282,11 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
             }) {
                 return found
             }
-            return scoped.first { $0.destination == request.destination && $0.prefix == masked }
+            // A scoped lookup that finds nothing answers with the unscoped entry of the same interface.
+            return scoped.first { $0.destination == request.destination && $0.prefix == masked } ?? state.entries.first {
+                !$0.hidden && request.scope != 0 && $0.scope == 0 && $0.index == request.scope
+                    && $0.destination == request.destination && $0.prefix == masked
+            }
         }
         return scoped.filter { covers($0, request.destination) }.max { width($0) < width($1) }
     }

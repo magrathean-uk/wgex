@@ -135,12 +135,18 @@ extension TunnelController {
     }
 
     private func performPathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {
+        let addressChanged = (self.underlay.v4 == nil) != (underlay.v4 == nil)
         self.underlay = underlay
         appliedPathSatisfied = satisfied
         let evaluation = health.updatePath(satisfied ? .satisfied : .unsatisfied)
         snapshot.health.level = healthLevel(evaluation)
         forgetSilentPeers(evaluation.requests)
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .pathChanged, generation: generation)); publish()
+        // The DHCP pass depends on whether there is an IPv4 address. Without an engine nothing below loads the rules again.
+        let policy = journal.snapshot().pfPolicy
+        if addressChanged, engines[generation] == nil, policy != .disconnected, journal.snapshot().captiveWindow == nil {
+            try await applyGated(policy, generation: generation)
+        }
         guard satisfied else {
             // Whoever opens a sign-in window often joins the network it is for afterwards: a lost path does not end it.
             if signInWindowOpen {
@@ -242,6 +248,10 @@ extension TunnelController {
         ) else { return }
         try await verifyPolicy(refresh: true)
         if let engine = engines[epoch], resource(epoch).identity != nil, journal.snapshot().captiveWindow == nil {
+            // The kernel drops the local route with the link: put it back before its absence reads as a lost route.
+            if resource(epoch).canaryRoute?.localRoute != nil {
+                try await reconcileLocalRoute(generation: epoch)
+            }
             try await verifyOffActor(ProtectionExpectation(
                 resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine, periodic: true,
             ))
