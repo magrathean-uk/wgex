@@ -6,205 +6,6 @@ import WGEXAppComposition
 import WGEXCore
 import WGEXProfileStore
 
-/// Fake Keychain: FakeSecrets plus a lock (every load and store answers `.locked`) and refusable deletions.
-private final class TestKeychain: PersistentReferenceSecretStore {
-    let inner = FakeSecrets()
-    private let locked = Mutex(false)
-    private let refuseDelete = Mutex(false)
-
-    var count: Int {
-        inner.count
-    }
-
-    func setLocked(_ value: Bool) {
-        locked.withLock { $0 = value }
-    }
-
-    func setRefuseDeletes(_ value: Bool) {
-        refuseDelete.withLock { $0 = value }
-    }
-
-    private func check() throws(SecretStoreError) {
-        if locked.withLock({ $0 }) { throw .locked }
-    }
-
-    private func checkDelete() throws(SecretStoreError) {
-        try check()
-        if refuseDelete.withLock({ $0 }) { throw .locked }
-    }
-
-    func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
-        try check(); try await inner.store(secret, for: id)
-    }
-
-    func load(_ id: SecretID) async throws(SecretStoreError) -> SecretBytes {
-        try check(); return try await inner.load(id)
-    }
-
-    func delete(_ id: SecretID) async throws(SecretStoreError) {
-        try checkDelete(); try await inner.delete(id)
-    }
-
-    func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
-        try check(); try await inner.replace(id, with: secret)
-    }
-
-    func exists(_ id: SecretID) async throws(SecretStoreError) -> Bool {
-        try check(); return try await inner.exists(id)
-    }
-
-    func persistentReference(for id: SecretID) async throws(SecretStoreError) -> Data {
-        try check(); return try await inner.persistentReference(for: id)
-    }
-
-    func load(persistentReference: Data) async throws(SecretStoreError) -> SecretBytes {
-        try check(); return try await inner.load(persistentReference: persistentReference)
-    }
-
-    func delete(persistentReference: Data) async throws(SecretStoreError) {
-        try checkDelete(); try await inner.delete(persistentReference: persistentReference)
-    }
-}
-
-/// Fake NETunnelProviderManager adapter: one installed revision per profile.
-@MainActor
-private final class FakeManager {
-    var installed: [UUID: TunnelProfile] = [:]
-    var failInstall = false
-    /// The failed install still left its manager behind (a partial NE save).
-    var leaveManagerOnFailure = false
-    var failRemove = false
-    var cancelInstall = false
-    var installs = 0
-    /// Runs at the start of every install, before it can fail.
-    var onInstall: (() -> Void)?
-
-    var adapter: MobileProfileRepository.Manager {
-        .init(
-            install: { profile in
-                self.installs += 1
-                self.onInstall?()
-                let stored = profile
-                if self.cancelInstall {
-                    self.cancelInstall = false // the undo runs in its own task and is not cancelled
-                    throw CancellationError()
-                }
-                if self.failInstall {
-                    if self.leaveManagerOnFailure { self.installed[profile.id] = stored }
-                    throw TunnelError.backendUnavailable
-                }
-                self.installed[profile.id] = stored
-            },
-            remove: { id in
-                if self.failRemove { throw TunnelError.backendUnavailable }
-                guard self.installed.removeValue(forKey: id) != nil else { throw TunnelError.profileNotFound(id) }
-            },
-        )
-    }
-}
-
-@MainActor
-private final class Rig {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-mobile-\(UUID().uuidString)")
-    let keychain = TestKeychain()
-    let manager = FakeManager()
-
-    deinit { try? FileManager.default.removeItem(at: root) }
-
-    /// A fresh process on the same persisted stores.
-    func launch(crash: ((MobileProfileRepository.SavePoint) throws -> Void)? = nil) -> MobileProfileRepository {
-        MobileProfileRepository(container: root, store: ProfileStore(container: root), keychain: keychain, crashPoint: crash)
-    }
-
-    func stored() async throws -> [TunnelProfile] {
-        try await ProfileStore(container: root).list()
-    }
-
-    /// Saves a fixture profile through `repository` (a fresh launch by default). With `previous` it is an edit of that stored
-    /// profile, as the editor submits it: the stored references with replacement key bytes. Without, a new profile.
-    func save(
-        _ name: String, previous: TunnelProfile? = nil, via repository: MobileProfileRepository? = nil,
-    ) async throws -> TunnelProfile {
-        let repository = repository ?? launch()
-        guard var edited = previous else {
-            let parsed = try fixture(name)
-            return try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil, manager: manager.adapter)
-        }
-        edited.name = name
-        var references = [edited.secrets.privateKey: 0 ..< 32]
-        for reference in edited.secrets.presharedKeys.values { references[reference] = 32 ..< 64 }
-        let secrets = try ParsedSecrets(bytes: SecretBytes(zeroedCount: 64), references: references)
-        return try await repository.save(edited, secrets: secrets, previous: previous, manager: manager.adapter)
-    }
-
-    func create(_ name: String = "Mobile") async throws -> TunnelProfile {
-        try await save(name)
-    }
-
-    func onDemandEdit(_ previous: TunnelProfile, via repository: MobileProfileRepository? = nil) async throws -> TunnelProfile {
-        var edited = previous
-        edited.onDemand = previous.onDemand == .off ? .cellularOnly : .off
-        return try await (repository ?? launch()).saveKeepingKeys(edited, previous: previous, manager: manager.adapter)
-    }
-
-    /// Profile, manager and Keychain agree, and nothing is orphaned: every item belongs to a listed document.
-    func expectAgreement(items: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let profiles = try await stored()
-        let composition = ProfileComposition(strategy: .persistentReferences(keychain))
-        #expect(Set(manager.installed.keys) == Set(profiles.map(\.id)), "manager set", sourceLocation: sourceLocation)
-        for profile in profiles {
-            // The manager is handed the stored document without the kept original, which the rig no longer strips itself. That
-            // the system configuration has no field for it either is asserted where it is built (`ProtocolGoldenTests`).
-            var wire = profile
-            wire.original = nil
-            #expect(manager.installed[profile.id] == wire, "manager revision", sourceLocation: sourceLocation)
-            #expect(manager.installed[profile.id]?.original == nil, "no original reaches the manager", sourceLocation: sourceLocation)
-            #expect(await (try? composition.load(profile)) != nil, "keys load", sourceLocation: sourceLocation)
-        }
-        #expect(keychain.count == items, "no orphaned items", sourceLocation: sourceLocation)
-    }
-
-    func restoreTwice(_ repository: MobileProfileRepository? = nil) async -> MobileProfileRepository.Restoration {
-        let first = repository ?? launch()
-        _ = await first.restore(manager: manager.adapter)
-        return await launch().restore(manager: manager.adapter)
-    }
-}
-
-private func fixture(_ name: String) throws -> ParsedConfiguration {
-    let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    var bytes = try Array(Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/conf/single-peer-full-tunnel.conf")))
-    defer { _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
-    var parsed = try parseWgQuick(&bytes, name: name)
-    parsed.profile.protection.ipv6Policy = .blockOutside
-    return parsed
-}
-
-private typealias SavePoint = MobileProfileRepository.SavePoint
-
-/// What a new tunnel passes; an edit that replaces the keys also retires the old ones.
-private let firstSavePoints: [SavePoint] = [.intentWritten, .keysStored, .documentSaved, .installed, .committed]
-
-/// Runs `operation` in a process that ends at `point`. An operation that never gets there would prove nothing, so that fails.
-@MainActor
-private func terminate(
-    _ rig: Rig, at point: SavePoint, sourceLocation: SourceLocation = #_sourceLocation,
-    _ operation: (MobileProfileRepository) async throws -> Void,
-) async {
-    var reached = false
-    let doomed = rig.launch { if $0 == point { reached = true; throw MobileProfileRepository.SimulatedTermination() } }
-    try? await operation(doomed)
-    #expect(reached, "\(point) was never reached", sourceLocation: sourceLocation)
-}
-
-private func isReady(
-    _ restoration: MobileProfileRepository.Restoration,
-) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
-    if case let .ready(profiles, _, pending, _) = restoration { return (profiles, pending) }
-    return nil
-}
-
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 private struct MobileProfileRepositoryTests {
@@ -560,6 +361,58 @@ private extension MobileProfileRepositoryTests {
         }
         try await rig.expectAgreement(items: 0)
         #expect(!FileManager.default.fileExists(atPath: document.path))
+    }
+
+    @Test(arguments: [0, 3])
+    func `a clean launch leaves the journal file alone and reports the same list`(count: Int) async throws {
+        let rig = Rig()
+        var saved: [TunnelProfile] = []
+        for index in 0 ..< count {
+            try await saved.append(rig.create("Tunnel \(index)"))
+        }
+        try FileManager.default.createDirectory(at: rig.root.appendingPathComponent("profiles"), withIntermediateDirectories: true)
+        let damaged = UUID()
+        if count > 0 {
+            try Data("garbage".utf8).write(to: rig.root.appendingPathComponent("profiles/\(damaged.uuidString).json"))
+        }
+        // An empty journal in a spelling the repository never writes, so that any rewrite shows.
+        let journal = rig.root.appendingPathComponent("mobile-profile-transactions.json")
+        try Data("{}".utf8).write(to: journal)
+        for _ in 0 ..< 2 {
+            guard case let .ready(profiles, unreadable, pending, keyMissing) = await rig.launch().restore(manager: rig.manager.adapter)
+            else { Issue.record("not ready"); return }
+            #expect(profiles == saved.sorted { $0.id.uuidString < $1.id.uuidString })
+            #expect(unreadable == (count > 0 ? [damaged] : []))
+            #expect(pending.isEmpty && keyMissing.isEmpty)
+            #expect(try Data(contentsOf: journal) == Data("{}".utf8))
+        }
+    }
+
+    @Test
+    func `a journal write that fails during recovery is retried even when no work remains`() async throws {
+        let rig = Rig()
+        // A first save retires nothing, so recovery leaves an empty journal and only the last write can still store it.
+        await terminate(rig, at: .installed) { _ = try await rig.save("Fresh", via: $0) }
+        let journal = rig.root.appendingPathComponent("mobile-profile-transactions.json")
+        let folder = rig.root.path
+        func pendingSaves() -> Int? {
+            let object = (try? Data(contentsOf: journal)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            return ((object as? [String: Any])?["pendingSaves"] as? [Any])?.count
+        }
+        var savesAtRepair: Int?
+        rig.manager.onInstall = {
+            // No write can create its temporary file until the folder is writable again.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            // Runs when restore next leaves the main actor: after the write that follows the install, before the last one.
+            Task { @MainActor in
+                savesAtRepair = pendingSaves()
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+            }
+        }
+        let ready = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
+        #expect(ready.pending.isEmpty)
+        #expect(savesAtRepair == 1, "the write during recovery failed")
+        #expect(pendingSaves() == 0, "the last write stored the result")
     }
 
     @Test

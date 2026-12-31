@@ -2,6 +2,40 @@
 import Foundation
 import WGEXCore
 
+/// What the Allowed IPs rows and the Mac exclusion notes take from the tunnel as a whole.
+package nonisolated struct EditorRouteInputs: Equatable {
+    package let dnsServers: [String]
+    package let ipv6Blocked: Bool
+    package let installsNoRoutes: Bool
+    package let hasExclusions: Bool
+    /// The tunnel has DNS servers and carries none of them.
+    package let dnsOutsideTunnel: Bool
+}
+
+package extension ProfileEditorModel {
+    /// Worked out once per draft revision and shared by every row.
+    var routeInputs: EditorRouteInputs {
+        let revision = validationRevision
+        if let cachedRouteInputs, cachedRouteInputs.revision == revision {
+            return cachedRouteInputs.inputs
+        }
+        routeInputBuilds += 1
+        let profile = candidateProfile
+        let ipv6Blocked = profile.effectiveIPv6Policy == .blockOutside
+        let carried = profile.interface.addresses + profile.peers.flatMap(\.allowedIPs)
+        let servers = profile.interface.dns
+        let inputs = EditorRouteInputs(
+            dnsServers: Self.parts(draft.dns), ipv6Blocked: ipv6Blocked, installsNoRoutes: profile.interface.installsNoRoutes,
+            hasExclusions: !profile.exclusions.isEmpty,
+            dnsOutsideTunnel: !servers.isEmpty && servers.allSatisfy { server in
+                !carried.contains { $0.contains(server.address) } && !(server.address.isIPv6 && ipv6Blocked)
+            },
+        )
+        cachedRouteInputs = (revision, inputs)
+        return inputs
+    }
+}
+
 public extension ProfileEditorModel {
     /// Live core diagnostics plus throwing-initialiser failures for unfinished text.
     var diagnostics: [EditorDiagnostic] {

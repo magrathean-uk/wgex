@@ -8,10 +8,7 @@ package extension ProfileEditorModel {
     func exclusionResolvesOnLocalNetwork(_ entry: String) -> Bool {
         guard case .hostName? = try? TunnelExclusions.entry(entry) else { return false }
         if Self.parts(draft.dns).allSatisfy(\.isEmpty) { return true }
-        let profile = candidateProfile, carried = profile.interface.addresses + profile.peers.flatMap(\.allowedIPs)
-        guard !profile.interface.dns.isEmpty else { return false } // Not valid yet; the DNS row says so.
-        return profile.interface.dns.allSatisfy { server in
-            !carried.contains { $0.contains(server.address) } && !(server.address.isIPv6 && profile.effectiveIPv6Policy == .blockOutside)
-        }
+        // False while the DNS field is not valid yet; the DNS row says so.
+        return routeInputs.dnsOutsideTunnel
     }
 }

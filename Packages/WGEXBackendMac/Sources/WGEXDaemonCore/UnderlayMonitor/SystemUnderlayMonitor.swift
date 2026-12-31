@@ -91,18 +91,20 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 guard LabGuard.isLabHost() else { throw DaemonFailure.hostLabRequired }
             #endif
             return try UnderlayStoreReader.read { store in
-                let v4 = UnderlayStoreReader.primary(store, family: "IPv4"), v6 = UnderlayStoreReader.primary(store, family: "IPv6")
+                let reading = UnderlayServiceReading.collect(
+                    keys: { SCDynamicStoreCopyKeyList(store, $0 as CFString) as? [String] ?? [] },
+                    value: { SCDynamicStoreCopyValue(store, $0 as CFString) },
+                    ignoring: ownedDNS,
+                )
+                let v4 = reading.ipv4, v6 = reading.ipv6
                 let names = [v4["PrimaryInterface"], v6["PrimaryInterface"]].compactMap(\.self)
                 let indexes = Dictionary(names.map { ($0, if_nametoindex($0)) }, uniquingKeysWith: { first, _ in first })
-                let services = Set([v4["PrimaryService"], v6["PrimaryService"]].compactMap(\.self))
-                let (resolvers, supplementalResolvers) = UnderlayStoreReader.resolvers(store, services: services, ignoring: ownedDNS)
-                let subnets = UnderlayStoreReader.subnets(store, v4: v4, v6: v6)
                 let snapshot = UnderlayMonitorModel.snapshot(
                     ipv4: v4,
                     ipv6: v6,
                     indexes: indexes,
-                    resolvers: resolvers,
-                    lanSubnets: subnets, supplementalResolvers: supplementalResolvers,
+                    resolvers: reading.resolvers,
+                    lanSubnets: reading.lanSubnets, supplementalResolvers: reading.supplementalResolvers,
                     interfaceAddresses: UnderlayStoreReader.addresses(of: names),
                 )
                 let mtu = try UnderlayStoreReader.mtu(of: names)
@@ -118,32 +120,6 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
     /// A synchronous cached store, protected because startup and notification reads may overlap.
     private enum UnderlayStoreReader {
         private static let store = Mutex<SCDynamicStore?>(nil)
-        /// The DNS servers of the primary services and, apart, of every other service that publishes any.
-        fileprivate static func resolvers(
-            _ store: SCDynamicStore, services: Set<String>, ignoring ownedDNS: Set<String>,
-        ) -> (primary: [String], supplemental: [String]) {
-            let keys = (SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/DNS" as CFString) as? [String] ?? [])
-                .filter { SystemConfigurationNotifications.isRelevant($0, ignoring: ownedDNS) }
-            var resolvers: [String] = [], supplementalResolvers: [String] = []
-            for key in keys.sorted() {
-                let parts = key.split(separator: "/")
-                guard parts.count == 5 else { continue }
-                let service = String(parts[3])
-                let fields = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:]
-                let interface = ["IPv4", "IPv6"].compactMap { family -> String? in
-                    let entity = SCDynamicStoreCopyValue(
-                        store,
-                        "State:/Network/Service/\(service)/\(family)" as CFString,
-                    ) as? [String: Any]
-                    return entity?["InterfaceName"] as? String
-                }.first
-                let primary = services.contains(service)
-                let addresses = UnderlayMonitorModel.resolverAddresses(fields, primary: primary, interface: interface)
-                if primary { resolvers += addresses } else { supplementalResolvers += addresses }
-            }
-            return (resolvers, supplementalResolvers)
-        }
-
         /// The MTU of the underlay (`UnderlayMonitorModel.underlayMTU`), from the link layer of the named interfaces.
         fileprivate static func mtu(of names: [String]) throws -> UInt16 {
             var observed: [UInt16] = []
@@ -191,41 +167,6 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
             range.isIPv6 && range.bytes[0] == 0xFE && range.bytes[1] & 0xC0 == 0x80
         }
 
-        fileprivate static func primary(_ store: SCDynamicStore, family: String) -> [String: String] {
-            let fields = SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString) as? [String: Any] ?? [:]
-            var primary: [String: String] = ["PrimaryInterface", "PrimaryService", "Router"].reduce(into: [:]) { result, key in
-                if let value = fields[key] as? String {
-                    result[key] = value
-                }
-            }
-            if family == "IPv4", let service = primary["PrimaryService"] {
-                let key = "State:/Network/Service/\(service)/IPv4"
-                let value = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any]
-                primary["Router"] = value?["Router"] as? String
-                primary["Address"] = (value?["Addresses"] as? [String])?.first
-            }
-            if family == "IPv6", let service = primary["PrimaryService"] {
-                let key = "State:/Network/Service/\(service)/IPv6"
-                primary["NATAddress"] = UnderlayMonitorModel.ipv6NATAddress(
-                    SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:],
-                )
-            }
-            return primary
-        }
-
-        fileprivate static func subnets(_ store: SCDynamicStore, v4: [String: String], v6: [String: String]) -> [IPAddressRange] {
-            func entity(_ service: String?, _ family: String) -> [String: Any] {
-                guard let service else { return [:] }
-                return SCDynamicStoreCopyValue(store, "State:/Network/Service/\(service)/\(family)" as CFString) as? [String: Any] ??
-                    [:]
-            }
-            let addresses4 = entity(v4["PrimaryService"], "IPv4"), addresses6 = entity(v6["PrimaryService"], "IPv6")
-            return UnderlayMonitorModel.lanSubnets(
-                addresses: addresses4["Addresses"] as? [String] ?? [], masks: addresses4["SubnetMasks"] as? [String] ?? [],
-                addressesV6: addresses6["Addresses"] as? [String] ?? [], prefixes: addresses6["PrefixLength"] as? [Int] ?? [],
-            )
-        }
-
         fileprivate static func read<T: Sendable>(_ body: @Sendable (SCDynamicStore) throws -> T) throws -> T {
             try store.withLock { store in
                 if store == nil {
@@ -234,6 +175,83 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 guard let store else { throw DaemonFailure.hostSystem(SCError()) }
                 return try body(store)
             }
+        }
+    }
+#endif
+
+#if os(macOS)
+    /// What one snapshot takes from the dynamic store. Each service's IPv4 and IPv6 entity is read at most once, present
+    /// or not, so that everything taken from it comes from the same observation. Nothing is kept for the next snapshot.
+    package struct UnderlayServiceReading {
+        package let ipv4: [String: String]
+        package let ipv6: [String: String]
+        /// The DNS servers of the primary services and, apart, of every other service that publishes any.
+        package let resolvers: [String]
+        package let supplementalResolvers: [String]
+        package let lanSubnets: [IPAddressRange]
+
+        package static func collect(
+            keys: (String) -> [String], value: (String) -> Any?, ignoring ownedDNS: Set<String>,
+        ) -> Self {
+            var entities: [String: [String: Any]] = [:]
+            func entity(_ service: String?, _ family: String) -> [String: Any] {
+                guard let service else { return [:] }
+                let key = "State:/Network/Service/\(service)/\(family)"
+                if let known = entities[key] {
+                    return known
+                }
+                let fields = value(key) as? [String: Any] ?? [:]
+                entities[key] = fields
+                return fields
+            }
+            func primary(_ family: String) -> [String: String] {
+                let fields = value("State:/Network/Global/\(family)") as? [String: Any] ?? [:]
+                var primary: [String: String] = ["PrimaryInterface", "PrimaryService", "Router"].reduce(into: [:]) { result, key in
+                    if let field = fields[key] as? String {
+                        result[key] = field
+                    }
+                }
+                if family == "IPv4", let service = primary["PrimaryService"] {
+                    let fields = entity(service, family)
+                    primary["Router"] = fields["Router"] as? String
+                    primary["Address"] = (fields["Addresses"] as? [String])?.first
+                }
+                if family == "IPv6", let service = primary["PrimaryService"] {
+                    primary["NATAddress"] = UnderlayMonitorModel.ipv6NATAddress(entity(service, family))
+                }
+                return primary
+            }
+
+            let v4 = primary("IPv4"), v6 = primary("IPv6")
+            let services = Set([v4["PrimaryService"], v6["PrimaryService"]].compactMap(\.self))
+            let dnsKeys = keys("State:/Network/Service/.*/DNS")
+                .filter { SystemConfigurationNotifications.isRelevant($0, ignoring: ownedDNS) }
+            var resolvers: [String] = [], supplementalResolvers: [String] = []
+            for key in dnsKeys.sorted() {
+                let parts = key.split(separator: "/")
+                guard parts.count == 5 else { continue }
+                let service = String(parts[3])
+                let fields = value(key) as? [String: Any] ?? [:]
+                if services.contains(service) {
+                    // The primary services' servers are not scoped, so no interface is looked up.
+                    resolvers += UnderlayMonitorModel.resolverAddresses(fields, primary: true, interface: nil)
+                } else {
+                    let interface = ["IPv4", "IPv6"].compactMap { entity(service, $0)["InterfaceName"] as? String }.first
+                    supplementalResolvers += UnderlayMonitorModel.resolverAddresses(fields, primary: false, interface: interface)
+                }
+            }
+
+            let subnets = lanSubnets(entity(v4["PrimaryService"], "IPv4"), entity(v6["PrimaryService"], "IPv6"))
+            return Self(
+                ipv4: v4, ipv6: v6, resolvers: resolvers, supplementalResolvers: supplementalResolvers, lanSubnets: subnets,
+            )
+        }
+
+        private static func lanSubnets(_ v4: [String: Any], _ v6: [String: Any]) -> [IPAddressRange] {
+            UnderlayMonitorModel.lanSubnets(
+                addresses: v4["Addresses"] as? [String] ?? [], masks: v4["SubnetMasks"] as? [String] ?? [],
+                addressesV6: v6["Addresses"] as? [String] ?? [], prefixes: v6["PrefixLength"] as? [Int] ?? [],
+            )
         }
     }
 #endif

@@ -65,10 +65,10 @@ package extension View {
 package extension AllowedIPsEditor {
     /// The editor of one server's ranges; the summary line follows the tunnel as the form holds it.
     init(_ ranges: Binding<AllowedIPsModel>, in model: ProfileEditorModel) {
-        let profile = model.candidateProfile
+        let inputs = model.routeInputs
         self.init(
-            model: ranges, dnsServers: ProfileEditorModel.parts(model.draft.dns), ipv6Blocked: profile.effectiveIPv6Policy == .blockOutside,
-            installsNoRoutes: profile.interface.installsNoRoutes, hasExclusions: !profile.exclusions.isEmpty,
+            model: ranges, dnsServers: inputs.dnsServers, ipv6Blocked: inputs.ipv6Blocked,
+            installsNoRoutes: inputs.installsNoRoutes, hasExclusions: inputs.hasExclusions,
         )
     }
 }

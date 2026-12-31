@@ -185,6 +185,7 @@
         private let accepted: Task<UUID, any Error>
         private let afterUpdateReply: @Sendable () -> Void
         private let afterReplies: @Sendable (@escaping @Sendable () -> Void) -> Void
+        private let decodeEnvelope: @Sendable (Data) throws -> Envelope
 
         /// `afterReplies` runs its block once the replies sent so far have left the connection.
         package init(
@@ -192,7 +193,9 @@
             accepted: Task<UUID, any Error>,
             afterUpdateReply: @escaping @Sendable () -> Void,
             afterReplies: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+            decodeEnvelope: @escaping @Sendable (Data) throws -> Envelope = { try Envelope.decode($0) },
         ) {
+            self.decodeEnvelope = decodeEnvelope
             self.afterUpdateReply = afterUpdateReply
             self.afterReplies = afterReplies
             self.daemon = daemon
@@ -223,12 +226,13 @@
 
         private func receive(_ envelope: Data, secrets: Data?, kind: Method, reply: @escaping @Sendable (Data) -> Void) {
             Task {
-                let body: Request
-                do { body = try Envelope.decode(envelope).body } catch {
+                let decoded: Envelope
+                do { decoded = try decodeEnvelope(envelope) } catch {
                     // The client tells another protocol version (an update to finish) from a damaged message.
                     reply(Self.refusal(error as? DaemonError ?? .malformedMessage))
                     return
                 }
+                let body = decoded.body
                 // Prevent bypassing the separate-argument method contract.
                 guard Self.matches(body, method: kind) else {
                     reply(Self.refusal(.malformedMessage))
@@ -238,7 +242,11 @@
                     reply(Self.refusal(.disconnected))
                     return
                 }
-                let bytes = await daemon.receive(connectionID: id, envelope: envelope, secrets: secrets)
+                let bytes: Data = if let dispatcher = daemon as? DaemonDispatcher {
+                    await dispatcher.receive(connectionID: id, decoded: decoded, byteCount: envelope.count, secrets: secrets)
+                } else {
+                    await daemon.receive(connectionID: id, envelope: envelope, secrets: secrets)
+                }
                 reply(bytes)
                 if case .prepareForUpdate = body, (try? WireCodec.decode(Reply.self, from: bytes)) == .ok {
                     afterReplies(afterUpdateReply)

@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import typing
 import unittest
 
 import test_live_replay as replay
@@ -457,10 +458,38 @@ def index_of(lines, needle, start=0):
     return next(i for i, line in enumerate(lines) if i >= start and needle in line)
 
 
+class Baseline(typing.NamedTuple):
+    """What the tests of the undisturbed run read, all immutable so that no test can change it for another."""
+    commands: tuple
+    tail_control_position: str
+    gaps: tuple
+    row_completed: bool
+    unmet_checks: tuple
+    discarded_reads: tuple
+    seconds_after_restart: float
+
+
 class DriverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._baseline = None
+
+    @classmethod
+    def baseline(cls):
+        """One undisturbed run for the class, made by whichever test needs it first. A modified runner is never shared."""
+        if cls._baseline is None:
+            runner, result = run_od()
+            cls._baseline = Baseline(
+                commands=tuple(run8.commands(runner)), tail_control_position=result["tailControlPosition"],
+                gaps=tuple(result["gaps"]), row_completed=result["rowCompleted"],
+                unmet_checks=tuple(item["name"] for item in result["checks"] if not item["met"]),
+                discarded_reads=tuple(run8.check(result, "daemonReplaced")["discardedReads"]),
+                seconds_after_restart=run8.check(result, "protectedAfterDaemonStart")["secondsAfterRestart"])
+        return cls._baseline
+
     def test_the_row_runs_end_to_end_in_the_documented_order_with_one_press_per_step(self):
-        runner, result = run_od()
-        lines = run8.commands(runner)
+        baseline = self.baseline()
+        lines = baseline.commands
         edit = next(i for i, line in enumerate(lines) if replay.actuates(line, 510, 310))
         ticked = next(i for i, line in enumerate(lines) if replay.actuates(line, 530, 310))
         save = next(i for i, line in enumerate(lines) if replay.actuates(line, 550, 310))
@@ -481,14 +510,13 @@ class DriverTests(unittest.TestCase):
         self.assertLess(lockdown[0], toggles[1])
         self.assertLess(toggles[1], cycles[1])
         self.assertEqual(len(cycles), 2)
-        self.assertEqual(result["tailControlPosition"], "lead", "Lockdown stays on, so the lead control stands in for the tail")
-        self.assertEqual(result["gaps"], [])
-        self.assertTrue(result["rowCompleted"])
-        self.assertTrue(all(item["met"] for item in result["checks"]), [item["name"] for item in result["checks"] if not item["met"]])
+        self.assertEqual(baseline.tail_control_position, "lead", "Lockdown stays on, so the lead control stands in for the tail")
+        self.assertEqual(baseline.gaps, ())
+        self.assertTrue(baseline.row_completed)
+        self.assertEqual(baseline.unmet_checks, ())
 
     def test_nothing_is_clicked_while_the_row_waits_for_the_tunnel_on_its_own(self):
-        runner, _ = run_od()
-        lines = run8.commands(runner)
+        lines = self.baseline().commands
         restart = index_of(lines, "gap-actions.sh od-restart")
         cycle = index_of(lines, "verdict-actions.sh en0-loss", restart)
         # The first GUI step after them opens the Protection page for Lockdown.
@@ -498,10 +526,10 @@ class DriverTests(unittest.TestCase):
         self.assertGreater(cycle, restart)
 
     def test_en0_is_only_cycled_by_the_guarded_guest_action_never_by_the_host(self):
-        runner, _ = run_od()
-        for line in run8.commands(runner):
+        lines = self.baseline().commands
+        for line in lines:
             self.assertNotRegex(line, r"ifconfig|networksetup|route |pfctl|launchctl")
-        self.assertEqual(sum("verdict-actions.sh en0-loss" in line for line in run8.commands(runner)), 2)
+        self.assertEqual(sum("verdict-actions.sh en0-loss" in line for line in lines), 2)
 
     def test_a_rule_the_app_does_not_save_is_a_named_gap_and_nothing_is_armed(self):
         runner = OnDemandRunner()
@@ -528,19 +556,17 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(replaced["discardedReads"], ["identityUnavailable", "daemonChanged"])
         self.assertEqual(replaced["postStartPids"], [512])
         # Two reads were discarded, so the replacement daemon's counted reads start later than in the undisturbed run.
-        _, plain = run_od()
-        self.assertEqual(run8.check(plain, "daemonReplaced")["discardedReads"], ["identityUnavailable"])
+        self.assertEqual(self.baseline().discarded_reads, ("identityUnavailable",))
         self.assertGreater(run8.check(result, "protectedAfterDaemonStart")["secondsAfterRestart"],
-                           run8.check(plain, "protectedAfterDaemonStart")["secondsAfterRestart"])
+                           self.baseline().seconds_after_restart)
 
     def test_a_status_the_old_daemon_answered_under_the_new_pid_does_not_count_as_post_start_evidence(self):
         runner = OnDemandRunner()
         runner.mislabelled = True
         _, result = run_od(runner)
         restart_check = run8.check(result, "protectedAfterDaemonStart")
-        _, plain = run_od()
         # The mislabelled read is an activated status at once; had it counted, activation would be the first read after the restart.
-        self.assertGreater(restart_check["secondsAfterRestart"], run8.check(plain, "protectedAfterDaemonStart")["secondsAfterRestart"])
+        self.assertGreater(restart_check["secondsAfterRestart"], self.baseline().seconds_after_restart)
         self.assertEqual(run8.check(result, "daemonReplaced")["postStartPids"], [512])
 
     def test_a_daemon_that_does_not_bring_the_tunnel_back_after_its_restart_fails_the_row(self):

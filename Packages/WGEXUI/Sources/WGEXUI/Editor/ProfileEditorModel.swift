@@ -62,6 +62,9 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// so a revealed row hides instead of showing a key the model no longer holds.
     public private(set) var keyResetRevision = 0
     @ObservationIgnored package var cachedValidation: (revision: Int, diagnostics: [EditorDiagnostic])?
+    @ObservationIgnored package var cachedRouteInputs: (revision: Int, inputs: EditorRouteInputs)?
+    /// How often the route inputs were worked out, for the tests.
+    @ObservationIgnored package var routeInputBuilds = 0
 
     public init(
         profile: TunnelProfile = TunnelProfile(name: ""),

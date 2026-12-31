@@ -4,6 +4,19 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
+/// A proposed rule text with what the load's bookkeeping reads from it, so that it is normalised once.
+internal struct PFProposedRules: Sendable {
+    internal let text: String
+    internal let filter: [String]
+    internal let statefulPasses: Set<String>
+
+    internal init(_ text: String) {
+        self.text = text
+        filter = PacketFilterReadback.canonicalFilter(text)
+        statefulPasses = PolicyEnforcer.statefulPasses(filter: filter)
+    }
+}
+
 /// No state outlives the rule that allowed it. Every stateful pass on the physical interface binds its state to that
 /// interface, so the interface flush removes it. A state pf made floating (a rule set of an older service, loaded before an
 /// update) is not matched by that flush, so whenever the loaded rules get stricter the states sourced from the physical
@@ -16,7 +29,11 @@ internal extension PolicyEnforcer {
     /// the passes to the resolvers asked while connected are left out: the states of a withdrawn resolver are killed by its
     /// address (`PFDNSStateLedger`).
     static func statefulPasses(_ text: String) -> Set<String> {
-        Set(PacketFilterReadback.canonicalFilter(text).filter {
+        statefulPasses(filter: PacketFilterReadback.canonicalFilter(text))
+    }
+
+    static func statefulPasses(filter: [String]) -> Set<String> {
+        Set(filter.filter {
             $0.hasPrefix("pass ") && $0.contains("keep state") && !$0.contains(" on utun")
                 && !$0.contains(" user 0 ") && !$0.contains(" user = 0 ")
                 && !(($0.contains(" port 53 ") || $0.contains(" port 853 ")) && !$0.contains(" user "))
@@ -24,8 +41,8 @@ internal extension PolicyEnforcer {
     }
 
     /// Called right before a load: passes the text adds may be installed even if the load later fails.
-    func attemptStatefulPasses(_ text: String) {
-        let passes = Self.statefulPasses(text)
+    func attemptStatefulPasses(_ rules: PFProposedRules) {
+        let passes = rules.statefulPasses
         if let committed = committedStatefulPasses {
             committedStatefulPasses = committed.union(passes)
         }
@@ -35,12 +52,12 @@ internal extension PolicyEnforcer {
     /// Called once a text is committed. The rules got stricter when a stateful pass of the previous text is gone, and when
     /// this process does not know what was loaded before (a restart after an update, or the empty anchor, under which every
     /// flow passed and made no state worth keeping): the kill is then pending until it has run.
-    func commitStatefulPasses(_ text: String) {
-        guard !text.isEmpty else {
+    func commitStatefulPasses(_ rules: PFProposedRules) {
+        guard !rules.text.isEmpty else {
             committedStatefulPasses = nil; latestStatefulPasses = nil
             return
         }
-        let next = Self.statefulPasses(text)
+        let next = rules.statefulPasses
         // The interface flush is owed whenever the rules got stricter than the last load, whatever is known about addresses.
         let stricter = latestStatefulPasses.map { !$0.isSubset(of: next) } ?? true
         if committedStatefulPasses.map({ !$0.isSubset(of: next) }) ?? true {
