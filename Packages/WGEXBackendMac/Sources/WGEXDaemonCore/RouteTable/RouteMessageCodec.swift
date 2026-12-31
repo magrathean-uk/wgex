@@ -35,6 +35,7 @@ public enum RouteMessageCodec {
 
     public static func build(
         _ operation: RouteOperation, route: RouteSpec, index: UInt32, sequence: Int32, pid: Int32, gateway: String? = nil,
+        localNetwork: Bool = false,
     ) throws -> Data {
         guard let shortIndex = UInt16(exactly: index), index > 0, sequence > 0,
               !route.destination.contains("/"), let range = try? IPAddressRange("\(route.destination)/\(route.prefixLength)"),
@@ -46,7 +47,13 @@ public enum RouteMessageCodec {
         // UP | STATIC | PROTO2. Tunnel routes use AF_LINK; only the TEST-NET-1 canary and the scoped /1 halves
         // (OwnedCanaryRoute) may use a scoped router gateway of their own family (validated below).
         let host = range.prefixLength == range.bytes.count * 8
-        put(0x4801 | (host ? 4 : 0) | (gateway == nil ? 0 : 0x1000002), at: 8, into: &bytes)
+        // The local network route (OwnedCanaryRoute.localRoute) alone is scoped and link level: CLONING and IFSCOPE, and no
+        // GATEWAY. Only a caller that says it is that route gets the shape.
+        if localNetwork {
+            guard gateway == nil, !range.isIPv6, OwnedCanaryRoute.localPrefixes.contains(range.prefixLength)
+            else { throw DaemonFailure.routeInvalidRoute }
+        }
+        put(0x4801 | (host ? 4 : 0) | (gateway == nil ? 0 : 0x1000002) | (localNetwork ? 0x1000100 : 0), at: 8, into: &bytes)
         // A host route has no radix mask. RTM_GET matches the key-mask pair, so a /32 or /128
         // netmask never finds an RTF_HOST entry (M1-17 D13); ADD and DELETE ignore it for RTF_HOST.
         put(host ? 3 : 7, at: 12, into: &bytes)

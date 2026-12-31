@@ -3,8 +3,8 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// The routes that depend on the network this Mac is on: a tunnel route whose place that network holds, and the scoped
-/// IPv6 halves for an endpoint under the tunnel's own routes.
+/// The routes that depend on the network this Mac is on: a tunnel route whose place that network holds, the scoped route
+/// for the local network itself, and the scoped IPv6 halves for an endpoint under the tunnel's own routes.
 package extension TunnelController {
     // MARK: A local network with one of the tunnel's own ranges
 
@@ -64,6 +64,50 @@ package extension TunnelController {
         try await applyPolicy(journal.snapshot().pfPolicy, generation: generation)
     }
 
+    // MARK: The local network's own route
+
+    /// Brings the scoped link-level route for the local network (`OwnedCanaryRoute.localRoute`) to what the underlay needs,
+    /// and adds it again when it is gone although the record holds it: the kernel removes it when the interface goes down.
+    /// It is an addition like the IPv6 halves: when the system does not take it, or holds its own scoped route there, the
+    /// record drops it and the tunnel goes on. A refusal is said once in the tunnel log; the system's own route does the
+    /// same job, so nothing is said about it.
+    func reconcileLocalRoute(generation: Generation) async throws {
+        guard journal.snapshot().captiveWindow == nil, let canary = resource(generation).canaryRoute else { return }
+        let network = underlay.v4 == canary.identity.interfaceIndex
+            ? OwnedCanaryRoute.localNetwork(router: canary.router, subnets: underlay.localSubnets) : nil
+        let next = canary.withLocalNetwork(network)
+        if next == canary {
+            guard let route = canary.localRoute else { return }
+            let owned = await ports.routes.ownedRoutes()
+            try check(generation)
+            guard !owned.contains(route) else { return }
+        } else {
+            if let old = canary.localRoute {
+                try await ports.routes.removeRoutes([old], of: generation)
+                try check(generation)
+            }
+            try recordUnderlayRoutes(next, generation: generation)
+        }
+        guard let route = next.localRoute else { return }
+        do {
+            try await ports.routes.install([route], generation: generation)
+            guard await ports.routes.ownedRoutes().contains(route) else { throw DaemonFailure.portNotOwned }
+            refusedLocalNetwork = nil
+        } catch {
+            try check(generation)
+            try await ports.routes.removeRoutes([route], of: generation)
+            try check(generation)
+            try recordUnderlayRoutes(next.withLocalNetwork(nil), generation: generation)
+            // Every route change tries again; the log says it once for each tunnel and network.
+            let refused = "\(generation.rawValue) \(next.localNetwork ?? "")"
+            if error as? DaemonFailure != .foreignRoute, refusedLocalNetwork != refused, let profileID = intended?.profileID {
+                tunnelLog(profileID, "The route to the local network was not added; the tunnel may stop if the router is forgotten")
+                refusedLocalNetwork = refused
+            }
+        }
+        try check(generation)
+    }
+
     // MARK: Scoped IPv6 halves
 
     /// Whether one of `routes` covers an IPv6 endpoint: the IPv6 half of `needsScopedHalves`.
@@ -92,7 +136,7 @@ package extension TunnelController {
             try await ports.routes.removeRoutes(canary.ipv6Halves, of: generation)
             try check(generation)
         }
-        try recordIPv6Halves(next, generation: generation)
+        try recordUnderlayRoutes(next, generation: generation)
         guard !next.ipv6Halves.isEmpty else { return }
         do {
             try await ports.routes.install(next.ipv6Halves, generation: generation)
@@ -102,14 +146,14 @@ package extension TunnelController {
             try check(generation)
             try await ports.routes.removeRoutes(next.ipv6Halves, of: generation)
             try check(generation)
-            try recordIPv6Halves(next.withIPv6Router(nil), generation: generation)
+            try recordUnderlayRoutes(next.withIPv6Router(nil), generation: generation)
             tunnelLog(profile.id, "The IPv6 route for the tunnel's own packets could not be added; an IPv6 server may not answer")
         }
         try check(generation)
     }
 
     /// Journals `canary` in place of the current record, its routes before the tunnel's.
-    private func recordIPv6Halves(_ canary: OwnedCanaryRoute, generation: Generation) throws {
+    private func recordUnderlayRoutes(_ canary: OwnedCanaryRoute, generation: Generation) throws {
         var resources = resource(generation)
         let old = resources.canaryRoute?.routes ?? []
         resources.routes = canary.routes + resources.routes.filter { !old.contains($0) }

@@ -45,8 +45,10 @@ public extension TunnelController {
                 do { try await controller.ports.dns.verify(resources) }
                 catch { try await controller.ports.dns.apply(dns, generation: epoch) }
             }
+            // Last: the install does not say that the system refused the local route, and the check needs every recorded one.
+            try await controller.reconcileLocalRoute(generation: epoch)
             try await controller.verifyOffActor(ProtectionExpectation(
-                resources: resources, policy: controller.journal.snapshot().pfPolicy, engine: engine,
+                resources: controller.resource(epoch), policy: controller.journal.snapshot().pfPolicy, engine: engine,
             ))
             try controller.check(epoch)
             if case .active = controller.snapshot.phase {
@@ -144,8 +146,9 @@ public extension TunnelController {
                 if let dns = resources.dns {
                     try await controller.ports.dns.apply(dns, generation: epoch)
                 }
+                try await controller.reconcileLocalRoute(generation: epoch)
                 try await controller.verifyOffActor(ProtectionExpectation(
-                    resources: resources, policy: controller.journal.snapshot().pfPolicy, engine: engine,
+                    resources: controller.resource(epoch), policy: controller.journal.snapshot().pfPolicy, engine: engine,
                 ))
             }
         }
@@ -479,6 +482,8 @@ extension TunnelController {
                         .connected(interfaceName: identity.name, endpoints: controller.endpointAddresses),
                         generation: epoch,
                     )
+                    // The check below needs every recorded route, and the kernel may have just dropped the local one.
+                    try await controller.reconcileLocalRoute(generation: epoch)
                     try await controller.verifyOffActor(ProtectionExpectation(
                         resources: controller.resource(epoch), policy: controller.journal.snapshot().pfPolicy, engine: engine,
                     ))

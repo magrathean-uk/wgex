@@ -18,6 +18,8 @@ public actor TunnelController {
     internal var exclusionState = ExclusionResolutionState()
     /// The generation whose tunnel routes may not yet follow `exclusionState`: set until a replacement has succeeded.
     internal var exclusionRoutesOwed: Generation?
+    /// The tunnel and network whose own local route the system last refused, so that the tunnel log says it once.
+    internal var refusedLocalNetwork: String?
     internal var maintenanceState = MaintenanceState()
     internal var startup = StartupState()
     internal var cutover = CutoverBookkeeping()

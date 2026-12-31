@@ -90,6 +90,7 @@ package extension TunnelController {
                 try await ports.dns.apply(dns, generation: epoch)
             }
             try check(epoch)
+            try await reconcileLocalRoute(generation: epoch)
             try await finishReassert(engine: engine, identity: identity, generation: epoch)
         } else {
             // A held teardown gate (M08-T19b R1) is no recovery: maintenance's failure path publishes failed over it.

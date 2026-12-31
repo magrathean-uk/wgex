@@ -284,17 +284,15 @@ private struct PFRuleBuilder {
         neighbourDiscovery()
     }
 
-    /// DHCPv4 replies reach the broadcast address and the interface's own address only, not any local address.
+    /// DHCPv4 replies reach the broadcast address and the interface's own address only, not any local address. Without an
+    /// IPv4 address (no IPv4 canary) a server may answer to the address it offers, so then they pass to any destination.
     private mutating func dhcpReplies() {
-        add(
-            .pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67,
-            to: .literal("255.255.255.255"), port: 68,
-        )
-        if infrastructureInterface != nil {
-            add(
-                .pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67,
-                to: .interfaceAddress(underlay), port: 68,
-            )
+        guard modifiers.canary == .ipv4 else {
+            add(.pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67, port: 68)
+            return
+        }
+        for destination in [PFRule.Address.literal("255.255.255.255"), .interfaceAddress(underlay)] {
+            add(.pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67, to: destination, port: 68)
         }
     }
 

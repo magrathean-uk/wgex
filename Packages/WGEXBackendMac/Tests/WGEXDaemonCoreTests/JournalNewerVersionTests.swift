@@ -14,7 +14,7 @@ private struct JournalNewerVersionTests {
     func `a newer checkpoint is refused before its other fields are decoded`(incompatible: Bool, repairing: Bool) throws {
         let harness = try ControllerHarness()
         try harness.journal.mutate(generation: nil) { $0.settings.captiveWindowSeconds = 60 }
-        var newer = DaemonJournalDocument(); newer.schemaVersion = 4
+        var newer = DaemonJournalDocument(); newer.schemaVersion = 5
         var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(newer)) as? [String: Any])
         if incompatible { fields["entries"] = nil }
         let checkpoint = try JSONSerialization.data(withJSONObject: fields)
@@ -34,7 +34,7 @@ private struct JournalNewerVersionTests {
         let harness = try ControllerHarness()
         _ = try harness.journal.allocate(intent: nil)
         let checkpoint = try #require(try harness.directory.read("journal.json"))
-        var record: [String: Any] = ["sequence": harness.journal.sequence + 1, "durable": true, "set": ["schemaVersion": 4]]
+        var record: [String: Any] = ["sequence": harness.journal.sequence + 1, "durable": true, "set": ["schemaVersion": 5]]
         if unknownStep {
             record["entries"] = [["generation": 1, "step": "aLaterStep", "kind": "didApply"]]
         } else {

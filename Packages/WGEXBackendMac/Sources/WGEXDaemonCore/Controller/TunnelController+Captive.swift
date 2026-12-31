@@ -134,9 +134,10 @@ public extension TunnelController {
         let networkChanged = try await rebuildUnderlayRoutes(identity: identity, generation: generation)
         // The sign-in network may hold one of the tunnel's ranges itself.
         try await settleLocalNetworkRoutes(generation: generation)
-        let resources = resource(generation)
-        try await ports.routes.install(resources.routes, generation: generation)
+        try await ports.routes.install(resource(generation).routes, generation: generation)
         try check(generation)
+        try await reconcileLocalRoute(generation: generation)
+        let resources = resource(generation)
         if let dns = resources.dns {
             try await ports.dns.apply(dns, generation: generation)
         }

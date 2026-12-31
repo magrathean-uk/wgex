@@ -79,7 +79,7 @@ sub uint64 {
 # is refused before the text is compared.
 sub supported_version {
     my ($value) = @_;
-    return uint64($value) && $value =~ /\A[123]\z/;
+    return uint64($value) && $value =~ /\A[1234]\z/;
 }
 
 # Catch-all: a Perl warning can quote the value it is about, so any warning ends the replay with a fixed message.
@@ -184,7 +184,8 @@ while ($offset + 4 <= length $log) {
 }
 # A replayed edit can change the version, so it is checked again before the line below rewrites it.
 die "journal invalid version\n" unless supported_version($document->{schemaVersion});
-# As the daemon writes it: 3 while a resource holds an IPv6 router, otherwise 2.
-$document->{schemaVersion} = $document->{schemaVersion} == 3 ? 3 : 2;
+# As the daemon writes it: 4 while a resource holds a local network, 3 while one holds an IPv6 router, otherwise 2.
+my $version = $document->{schemaVersion};
+$document->{schemaVersion} = $version == 4 ? 4 : $version == 3 ? 3 : 2;
 $document->{journalSequence} = $sequence;
 print $json->encode($document), "\n";

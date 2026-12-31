@@ -242,7 +242,7 @@ private struct StateStorageTests {
         try harness.journal.mutate(generation: nil) { $0.settings.captiveWindowSeconds = 60 }
         let healthy = try DaemonJournal(directory: harness.directory, repairingDamage: true)
         #expect(!healthy.replacedDamagedFiles && !healthy.snapshot().settings.lockdown)
-        var newer = DaemonJournalDocument(); newer.schemaVersion = 4
+        var newer = DaemonJournalDocument(); newer.schemaVersion = 5
         let bytes = try JSONEncoder().encode(newer)
         try harness.directory.replace("journal.json", with: bytes)
         #expect(throws: DaemonFailure.journalInvalidVersion) {

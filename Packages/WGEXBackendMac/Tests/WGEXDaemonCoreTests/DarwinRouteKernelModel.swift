@@ -60,6 +60,7 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         var failingAddScoped: [[UInt8]: Bool] = [:]
         var failingDeletes: [[UInt8]: Int32] = [:]
         var failedAdds = 0
+        var refusedAtLookup: [UInt8]?
         var primaryScope: UInt16?
     }
 
@@ -236,6 +237,12 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
             case RouteOperation.delete.rawValue:
                 error = state.failDeletes ? EPERM : state.failingDeletes[entry.destination] ?? Self.delete(entry, from: &state)
             case RouteOperation.get.rawValue:
+                if entry.scope != 0, state.refusedAtLookup == entry.destination {
+                    state.entries.removeAll { $0.destination == entry.destination && $0.scope != 0 }
+                    state.failingAdds[entry.destination] = ENETUNREACH
+                    state.failingAddScoped[entry.destination] = true
+                    state.refusedAtLookup = nil
+                }
                 if let found = Self.lookup(entry, masked: masked, in: state) {
                     reply = Self.reply(Array(data.prefix(RouteMessageCodec.headerLength)), found)
                 } else {
@@ -282,7 +289,11 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
             }) {
                 return found
             }
-            return scoped.first { $0.destination == request.destination && $0.prefix == masked }
+            // A scoped lookup that finds nothing answers with the unscoped entry of the same interface.
+            return scoped.first { $0.destination == request.destination && $0.prefix == masked } ?? state.entries.first {
+                !$0.hidden && request.scope != 0 && $0.scope == 0 && $0.index == request.scope
+                    && $0.destination == request.destination && $0.prefix == masked
+            }
         }
         return scoped.filter { covers($0, request.destination) }.max { width($0) < width($1) }
     }
@@ -363,13 +374,19 @@ package extension DarwinRouteKernelModel {
     }
 
     /// Makes every later RTM_ADD of `destination` fail synchronously with `error`; `scoped` limits it to interface-scoped
-    /// (true) or unscoped (false) entries, nil fails both.
-    func failAdds(of destination: String, error: Int32, scoped: Bool? = nil) throws {
+    /// (true) or unscoped (false) entries, nil fails both. A nil `error` lets them through again.
+    func failAdds(of destination: String, error: Int32?, scoped: Bool? = nil) throws {
         let bytes = try IPAddressRange(destination).bytes
         state.withLock {
             $0.failingAdds[bytes] = error
             $0.failingAddScoped[bytes] = scoped
         }
+    }
+
+    /// The next lookup of the scoped route to `destination` finds that the kernel has just dropped it and refuses it from now on.
+    func refuseAtNextLookup(of destination: String) throws {
+        let bytes = try IPAddressRange(destination).bytes
+        state.withLock { $0.refusedAtLookup = bytes }
     }
 
     /// Makes every later RTM_DELETE of `destination` fail synchronously with `error`; nil lets them through again.
