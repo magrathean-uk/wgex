@@ -338,10 +338,11 @@ class DriverTests(unittest.TestCase):
         clock = iter(range(0, 10000, 5))
         session.runner = type("Clock", (), dict(monotonic=lambda self: next(clock)))()
         session.ledger, pressed = [], []
-        session.open_settings = lambda: "1"
-        session.select_settings_tab = lambda window, tab: None
+        session.profile_ids = {"full4": "00000000-0000-4000-8000-000000000001"}
+        session.lab = lambda *args: None
+        session.select_profile = lambda profile: None
+        session.click_id = lambda identifier: None
         session.select_startup_option = lambda window, option: pressed.append(option)
-        session.close_settings = lambda window: None
         session.pause = lambda seconds: None
         session.boot_intent = lambda identity: True
         with self.assertRaises(LIVE.RowFailure) as raised:

@@ -24,13 +24,20 @@ CONTROLS = {
     "wgex.main.openCaptiveWindow": ("AXButton", "Open Captive Window…", (310, 300)),
     "wgex.protection.confirmCaptiveWindow": ("AXButton", "Open Captive Window", (320, 300)),
     "wgex.protection.endCaptiveWindow": ("AXButton", "End Captive Window", (330, 300)),
-    "wgex.settings.tab.service": ("AXButton", "Service", (340, 300)),
-    "wgex.settings.tab.protection": ("AXButton", "Protection", (350, 300)),
+    "wgex.settings.tab.general": ("AXStaticText", "General", (380, 300)),
+    "wgex.settings.tab.protection": ("AXStaticText", "Protection", (350, 300)),
+    "wgex.settings.tab.service": ("AXStaticText", "Background Service", (340, 300)),
     "wgex.settings.captiveWindow": ("AXPopUpButton", "Captive window", (360, 300)),
-    "": ("AXRadioButton", LIVE.BOOT_STARTUP_LABEL, (370, 300)),
+    LIVE.STARTUP_ROW: ("AXButton", "", (370, 300)),
     "wgex.protection.allowLocalNetwork": ("AXCheckBox", "Allow local network", (390, 300)),
 }
-POSITIONS = {(x + 10, y + 10): identifier or name for identifier, (_, name, (x, y)) in CONTROLS.items()}
+POSITIONS = {(x + 10, y + 10): identifier for identifier, (_, _, (x, y)) in CONTROLS.items()}
+# The start-up sheet: the radio buttons stand in one column in STARTUP_OPTIONS order, then Done.
+# Where each control lives in the one main window: on the tunnel page, or on a sidebar page. Sidebar rows are always shown.
+TUNNEL_PAGE = ("wgex.main.openCaptiveWindow", "wgex.protection.endCaptiveWindow", LIVE.STARTUP_ROW)
+PROTECTION_PAGE = ("wgex.protection.lockdown", "wgex.settings.captiveWindow")
+STARTUP_RADIOS = [(400, 400, 57, 16), (400, 422, 99, 16), (400, 445, 87, 16)]
+SHEET_DONE_POINT = (410, 490)
 TYPED = "request failed, type: DaemonPortError case: system code: 754"
 UNTYPED = "request failed, type: UnknownError case: withheld code: -1"
 
@@ -47,6 +54,8 @@ class Run8Runner(replay.RecordedRunner):
         self.allow_lan, self.allow_lan_works = True, True
         self.boot_intent = False
         self.boot_choice_works = True
+        # The tunnel page's start-up sheet and the option its radio buttons show as chosen.
+        self.startup_sheet, self.startup_option = False, "off"
         self.popup_value = "5 minutes"
         self.captive_until = None
         self.captive_seconds = 300
@@ -67,14 +76,12 @@ class Run8Runner(replay.RecordedRunner):
         self.en0, self.en0_recovery, self.loss_leak, self.loss_noticed = {}, 1.9, False, True
         self.fail_refusal_down = False
         self.tail_lines = []
-        # M1-10n: the selected Settings tab titles the window (macOS Settings) until Command-W closes it.
-        self.settings_tab = None
-        # The app shows the Lockdown toggle and the sign-in window offer on different pages. None: one window with both, as
-        # recorded in run 8; the Lockdown press leaves the window on "Protection", and selecting a profile opens "tunnel".
-        self.page, self.page_keys_work = None, True
+        # The one main window shows a tunnel (None) or a sidebar page, whose title it takes: Command-comma opens a page, a click
+        # on a sidebar title selects one, and the arrow keys select a tunnel (page_keys_work False: they are swallowed).
+        self.settings_tab, self.page_keys_work = None, True
 
     def title(self):
-        return self.settings_tab or ("Protection" if self.page == "Protection" else super().title())
+        return self.settings_tab or super().title()
 
     def toggle_shown(self):
         """The Allow LAN toggle's AX value as the main window dump shows it (M1-10t: the driver reads it before every press);
@@ -98,12 +105,17 @@ class Run8Runner(replay.RecordedRunner):
     def dump(self):
         lines = [f"AXWindow | name={self.title()} | value= | desc= | id= | pos=0,0 size=800x600 en="]
         lines.append("AXTabGroup | name=Settings | value= | desc= | id=wgex.settings.surface | pos=0,0 size=10x10 en=true")
-        # The startup radio buttons carry no identifier; their group does (M1-10j element path with a child label).
-        lines.append(f"AXRadioGroup | name= | value= | desc=Connection at startup | id={LIVE.BOOT_STARTUP_GROUP} | pos=365,295 size=30x30 en=true")
+        if self.startup_sheet:
+            # As on the guest: only the group has an identifier; a radio button is known by its place.
+            lines.append(f"AXRadioGroup | name=Connect automatically | value=missing value | desc=radio group | id={LIVE.BOOT_STARTUP_GROUP} | pos=400,400 size=99x61 en=true")
+            for option, (x, y, width, height) in zip(LIVE.STARTUP_OPTIONS, STARTUP_RADIOS):
+                lines.append(f"AXRadioButton | name=missing value | value={int(option == self.startup_option)} | desc=radio button | id= | pos={x},{y} size={width}x{height} en=true")
+            x, y = SHEET_DONE_POINT
+            lines.append(f"AXButton | name=missing value | value=missing value | desc=button | id={LIVE.SHEET_DONE} | pos={x - 10},{y - 10} size=20x20 en=true")
         for identifier, (role, name, (x, y)) in CONTROLS.items():
             if self.lockdown and identifier == "wgex.main.openCaptiveWindow" and not self.offers_under_lockdown:
                 continue  # the app offers no sign-in window under Lockdown
-            if identifier == {"Protection": "wgex.main.openCaptiveWindow", "tunnel": "wgex.protection.lockdown"}.get(self.page):
+            if (identifier in TUNNEL_PAGE and self.settings_tab) or (identifier in PROTECTION_PAGE and self.settings_tab != "Protection"):
                 continue  # on the other page
             value = self.popup_value if role == "AXPopUpButton" else ""
             if identifier == "wgex.protection.allowLocalNetwork":
@@ -157,18 +169,24 @@ class Run8Runner(replay.RecordedRunner):
         args = argv[2:] if argv[:1] == ["just"] else []
         if args[:2] == ["gui", "dump"]:
             base = super().run(argv, data, timeout, env).stdout.decode().splitlines()
-            if self.page == "Protection":
+            if self.settings_tab:
                 base = [line for line in base if "| id=wgex.main.action |" not in line]
             return self.reply(argv, ("\n".join(base + self.dump()[1:]) + "\n").encode())
         if args[:2] in (["gui", "click"], ["gui", "press"]):
             # gui press APP WINDOW IDENTIFIER press X Y ROLE [LABEL] actuates the control at its fallback point (M1-10j).
             target = POSITIONS.get(replay.press_point(args))
             if target == "wgex.protection.lockdown" and self.toggle_works:
-                self.lockdown, self.page = not self.lockdown, "Protection"
+                self.lockdown = not self.lockdown
             elif target == "wgex.protection.allowLocalNetwork" and self.allow_lan_works:
                 self.allow_lan = not self.allow_lan
-            elif target == LIVE.BOOT_STARTUP_LABEL and self.boot_choice_works:
-                self.boot_intent = True
+            elif target == LIVE.STARTUP_ROW:
+                self.startup_sheet = True
+            elif self.startup_sheet and replay.press_point(args) == SHEET_DONE_POINT:
+                self.startup_sheet = False
+            elif self.startup_sheet and args[-1] in [LIVE.frame_argument(frame) for frame in STARTUP_RADIOS]:
+                self.startup_option = LIVE.STARTUP_OPTIONS[[LIVE.frame_argument(frame) for frame in STARTUP_RADIOS].index(args[-1])]
+                if self.boot_choice_works:
+                    self.boot_intent = self.startup_option == "boot"
             elif target == "wgex.protection.confirmCaptiveWindow":
                 if self.connected:
                     self.captive_until = self.clock + self.captive_seconds
@@ -176,12 +194,12 @@ class Run8Runner(replay.RecordedRunner):
                     self.tail_lines.append(f"2026-10-30 10:00:00.000 {self.refusal_line}")
             elif target == "wgex.protection.endCaptiveWindow":
                 self.captive_until = None
-            elif target in ("wgex.settings.tab.service", "wgex.settings.tab.protection"):
+            elif args[1] == "click" and str(target).startswith("wgex.settings.tab."):
                 self.settings_tab = CONTROLS[target][1]
-        if args[:2] == ["gui", "keys"] and args[4] == "wgex.main.profiles" and self.page and self.page_keys_work:
-            self.page = "tunnel"
-        if args[:2] == ["gui", "run"] and any('keystroke "w" using command down' in arg for arg in args):
+        if args[:2] == ["gui", "keys"] and args[4] == "wgex.main.profiles" and self.page_keys_work:
             self.settings_tab = None
+        if args[:2] == ["gui", "run"] and any('keystroke "," using command down' in arg for arg in args):
+            self.settings_tab = self.settings_tab or "General"
         if args[:2] == ["gui", "run"] and any('keystroke "1 minute"' in arg for arg in args):
             self.popup_value, self.captive_seconds = "1 minute", 60
         if args[:2] == ["ssh", "--"]:
@@ -317,13 +335,18 @@ class BootSecretsTests(unittest.TestCase):
         runner.boot_secret_mode = True
         return runner
 
-    def test_startup_boot_is_chosen_in_settings_and_daemon_held_secrets_pass_without_an_app(self):
+    def test_startup_boot_is_chosen_on_the_tunnel_page_and_daemon_held_secrets_pass_without_an_app(self):
         runner, result = run_row("BOOT-SECRETS", self.runner())
         lines = commands(runner)
         boot = next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh reboot"))
-        choice = next(i for i, c in enumerate(lines) if replay.actuates(c, 380, 310))
-        self.assertLess(choice, boot)
-        self.assertTrue(any("keystroke \",\" using command down" in c for c in lines[:choice]))
+        row = next(i for i, c in enumerate(lines) if replay.actuates(c, 380, 310))
+        choice = next(i for i, c in enumerate(lines) if replay.actuates(c, 443, 453))
+        done = next(i for i, c in enumerate(lines) if replay.actuates(c, *SHEET_DONE_POINT))
+        self.assertLess(row, choice)
+        self.assertLess(choice, done)
+        self.assertLess(done, boot)
+        self.assertEqual((runner.startup_option, runner.startup_sheet), ("boot", False))
+        self.assertFalse(any("keystroke \",\" using command down" in c for c in lines), "Settings is not opened")
         self.assertFalse(any(c.endswith("verdict-actions.sh down") for c in lines[choice:boot]), "an explicit down deletes the bundle")
         self.assertTrue(check(result, "daemonSecretsBeforeApp")["met"])
         self.assertFalse(result["bootObservation"]["appRunningAfterBoot"])
@@ -418,7 +441,7 @@ class LockdownDumpRunner(Run8Runner):
         self.reads, self.served, self.title_read = reads, 0, False
 
     def run(self, argv, data=None, timeout=100, env=None):
-        if argv[:4] != ["just", "lab", "gui", "dump"] or self.page != "tunnel":
+        if argv[:4] != ["just", "lab", "gui", "dump"] or not self.lockdown or self.settings_tab:
             return super().run(argv, data, timeout, env)
         if not self.title_read:
             self.title_read = True
@@ -484,7 +507,7 @@ class CaptiveTests(unittest.TestCase):
         runner = Run8Runner()
         runner.offers_under_lockdown = True
         _, result = run_row("M5.3-10", runner, accepted=False)
-        self.assertEqual((runner.page, check(result, "noWindowUnderLockdown")["offered"]), ("tunnel", True))
+        self.assertEqual((runner.settings_tab, check(result, "noWindowUnderLockdown")["offered"]), (None, True))
         runner = Run8Runner()
         runner.page_keys_work = False
         _, result = run_row("M5.3-10", runner, accepted=False)
@@ -495,8 +518,8 @@ class CaptiveTests(unittest.TestCase):
         runner, _ = run_row("M5.3-10")
         up = [c for c in commands(runner) if " gui keys WGEX 1 wgex.main.profiles up " in c][-1]
         dump = runner.run(["just", "lab", "gui", "dump", "WGEX", "1"]).stdout.decode()
-        self.assertEqual(LIVE.settings_rows(dump + dump), 2, "each page once")
-        self.assertEqual(int(up.split(" up ")[1].split()[0]), len(LIVE.sidebar_rows(dump)) + 2)
+        self.assertEqual(LIVE.settings_rows(dump + dump), 3, "each page once")
+        self.assertEqual(int(up.split(" up ")[1].split()[0]), len(LIVE.sidebar_rows(dump)) + 3)
 
     def test_a_complete_read_without_the_offer_passes(self):
         complete = "ax-walk: elements=31 truncated=0 errors=0"

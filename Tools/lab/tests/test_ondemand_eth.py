@@ -320,7 +320,11 @@ OD_CONTROLS = {
     "wgex.editor.onDemandEthernet": ("AXCheckBox", "Ethernet", 520, 300),
     "wgex.editor.save": ("AXButton", "Save", 540, 300),
     TOGGLE: ("AXCheckBox", "On-demand", 560, 300),
+    LIVE.ONDEMAND_ROW: ("AXButton", "Connect on demand", 580, 300),
+    LIVE.SHEET_DONE: ("AXButton", "Done", 600, 300),
 }
+# The Connect on demand sheet holds the toggle and its Done; the Edit button and the row are on the tunnel page.
+OD_SHEET = (TOGGLE, LIVE.SHEET_DONE)
 OD_POSITIONS = {(x + 10, y + 10): identifier for identifier, (_, _, x, y) in OD_CONTROLS.items()}
 
 
@@ -330,6 +334,7 @@ class OnDemandRunner(run8.Run8Runner):
     def __init__(self):
         super().__init__()
         self.rule, self.ethernet_ticked, self.armed = False, False, False
+        self.od_sheet = False
         self.save_works, self.arm_works, self.disarm_works = True, True, True
         self.restart_comes_back, self.reconnect_after_removal = True, False
         self.pid, self.new_pid, self.restart_probes, self.restarted = 336, 512, None, False
@@ -343,6 +348,8 @@ class OnDemandRunner(run8.Run8Runner):
     def dump(self):
         lines = super().dump()
         for identifier, (role, name, x, y) in OD_CONTROLS.items():
+            if (identifier in OD_SHEET and not self.od_sheet) or (identifier == LIVE.ONDEMAND_ROW and self.settings_tab):
+                continue
             value = ("1" if self.ethernet_ticked else "0") if identifier == "wgex.editor.onDemandEthernet" else \
                     ("1" if self.armed else "0") if identifier == TOGGLE else ""
             lines.append(f"{role} | name={name} | value={value} | desc= | id={identifier} | pos={x},{y} size=20x20 en=true")
@@ -418,6 +425,10 @@ class OnDemandRunner(run8.Run8Runner):
             elif target == "wgex.editor.save" and self.save_works:
                 self.rule = self.ethernet_ticked
                 self.rule_known = True
+            elif target == LIVE.ONDEMAND_ROW:
+                self.od_sheet = True
+            elif target == LIVE.SHEET_DONE:
+                self.od_sheet = False
             elif target == TOGGLE:
                 if not self.armed and self.arm_works and self.rule:
                     self.armed, self.connected, self.blocked, self.status_calls = True, True, False, 0
@@ -480,8 +491,9 @@ class DriverTests(unittest.TestCase):
         lines = run8.commands(runner)
         restart = index_of(lines, "gap-actions.sh od-restart")
         cycle = index_of(lines, "verdict-actions.sh en0-loss", restart)
-        lockdown = next(i for i, line in enumerate(lines) if replay.actuates(line, 310, 310))
-        self.assertEqual([line for line in lines[restart:lockdown] if re.search(r"just lab gui (?:click|press)", line)], [],
+        # The first GUI step after them opens the Protection page for Lockdown.
+        protection = next(i for i, line in enumerate(lines) if i > restart and 'keystroke ","' in line)
+        self.assertEqual([line for line in lines[restart:protection] if re.search(r"just lab gui (?:click|press)", line)], [],
                          "no GUI press from the daemon restart through the en0 return")
         self.assertGreater(cycle, restart)
 

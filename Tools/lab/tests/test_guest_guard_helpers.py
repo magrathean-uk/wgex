@@ -5,8 +5,10 @@ request, and the tunnel list the product itself prints. What is proven is the lo
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 GUARD = Path(__file__).resolve().parents[1] / "tart/guest/guard.sh"
@@ -156,6 +158,71 @@ class GuardHelpers(Harness):
         self.set_wgex("")
         self.fake_wgex.write_text("#!/bin/bash\nexit 16\n")
         self.assertEqual(self.call("guest_tunnel_field wgex-lab-default id").returncode, 1)
+
+
+class ProcessPath(Harness):
+    """What a daemon runs, from real processes started as launchd starts it: a relative argv inside the bundle's folder."""
+    RELATIVE = "Contents/MacOS/fixd"
+
+    def start(self, folder):
+        """A copy of /bin/sleep at RELATIVE under root/folder, started from that folder through a symlink to it."""
+        program = self.root / folder / self.RELATIVE
+        program.parent.mkdir(parents=True)
+        shutil.copy("/bin/sleep", program)
+        subprocess.run(["codesign", "-f", "-s", "-", str(program)], capture_output=True, timeout=60, check=True)
+        link = self.root / f"{folder}-link"
+        link.symlink_to(self.root / folder)
+        process = subprocess.Popen([self.RELATIVE, "60"], cwd=link)
+
+        def stop():
+            process.kill()
+            process.wait(timeout=10)
+
+        self.addCleanup(stop)
+        return process, program
+
+    def path_of(self, process):
+        return self.call(f"guest_process_path {process.pid}")
+
+    def test_the_path_is_the_kernels_absolute_one_where_ps_shows_the_relative_argv(self):
+        started = [self.start("first"), self.start("second")]
+        for process, program in started:
+            result = self.path_of(process)
+            self.assertEqual((result.returncode, result.stdout), (0, f"{program}\n"), result.stderr)
+        for process, _ in started:
+            shown = self.call(f"/bin/ps -p {process.pid} -o comm=")
+            if "/bin/ps: Operation not permitted" in shown.stderr:  # a sandbox may refuse ps, which is setuid root
+                self.skipTest("the kernel paths passed; /bin/ps cannot be run here to show the relative text")
+            self.assertEqual(shown.stdout.strip(), self.RELATIVE, shown.stderr)
+
+    def test_a_renamed_folder_shows_its_new_path_and_a_deleted_file_none(self):
+        process, _ = self.start("first")
+        time.sleep(2)  # macOS kills an ad hoc signed program whose folder is renamed while it is still starting
+        (self.root / "first").rename(self.root / "renamed")
+        moved = self.root / "renamed" / self.RELATIVE
+        self.assertEqual(self.path_of(process).stdout, f"{moved}\n")
+        moved.unlink()
+        result = self.path_of(process)
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+
+    def test_the_daemon_facts_give_the_kernels_path_and_the_ps_text_only_when_there_is_none(self):
+        process, program = self.start("first")
+        (self.app / "Contents/MacOS").mkdir()
+        (self.app / "Contents/MacOS/fixd").touch()
+        (self.app / "Contents/Info.plist").write_text(PLIST % "<key>CFBundleVersion</key><string>7</string>")
+        (self.app / "Contents/Library/LaunchDaemons/com.magrathean.test.plist").write_text(
+            PLIST % f"<key>BundleProgram</key><string>{self.RELATIVE}</string>")
+        self.fake("sudo", f'echo "    pid = {process.pid}"\n')
+        self.fake("ps", f'case "$*" in *comm=*) echo {self.RELATIVE} ;; *) echo 00:05 ;; esac\n')
+
+        def exe():
+            result = self.call("guest_daemon_facts com.magrathean.test")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line for line in result.stdout.splitlines() if line.startswith("exe=")]
+
+        self.assertEqual(exe(), [f"exe={program}"])
+        program.unlink()
+        self.assertEqual(exe(), [f"exe={self.RELATIVE}"])
 
 
 class RestartOrder(Harness):

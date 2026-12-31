@@ -811,8 +811,9 @@ def driven(guest, **overrides):
     patches = dict(uninstall_action=guest.action, guest_file=lambda data, name: guest.calls.append(("stage", name)),
                    select_profile=lambda profile: None, set_startup_login=set_login, connect=guest.connect, await_status=guest.await_status,
                    generate=generate, observe=observe, quit_app=lambda: guest.calls.append(("quit",)) or setattr(guest, "app", False),
-                   read_dump=guest.dump, click_id=guest.click, lab=guest.lab, open_settings=lambda: "1",
-                   select_settings_tab=lambda *a: guest.calls.append(("tab",) + a[1:]), close_settings=lambda *a: None,
+                   read_dump=guest.dump, click_id=guest.click,
+                   click_first=lambda choices, window="1": guest.click(choices[0][1], window=window), lab=guest.lab, open_settings=lambda: "1",
+                   select_settings_tab=lambda *a: guest.calls.append(("tab",) + a[1:]),
                    console_approval=guest.approve, console_finish=guest.finish_approval, guest_action=guest_action,
                    status=lambda *a, **kw: dict(phase="active", protection="protected") if guest.connected else dict(phase="failed", protection="blocked"),
                    pause=lambda seconds: setattr(live.runner, "clock", live.runner.clock + seconds))

@@ -1,0 +1,47 @@
+AXWindow | name=wgex-lab-default | value= | desc= | id= | pos=0,30 size=1024x678
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=0,30 size=1024x678 en=missing value
+AXGroup | name=missing value | value=missing value | desc=group | id=wgex.main.surface | pos=0,30 size=1024x674 en=true
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=8,38 size=250x658 en=missing value
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,82 size=250x21 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,82 size=230x21 en=true
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=22,82 size=234x21 en=missing value
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,103 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,103 size=230x32 en=true
+AXStaticText | name=wgex-lab-default | value=wgex-lab-default | desc=text | id=wgex.main.tunnel.00000000-0000-4000-8000-000000000001 | pos=24,111 size=104x16 en=true
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,148 size=250x21 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,148 size=230x21 en=true
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=22,148 size=234x21 en=missing value
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,169 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,169 size=230x32 en=true
+AXStaticText | name=General | value=General | desc=text | id=wgex.settings.tab.general | pos=24,177 size=47x16 en=true
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,201 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,201 size=230x32 en=true
+AXStaticText | name=Protection | value=Protection | desc=text | id=wgex.settings.tab.protection | pos=24,209 size=63x16 en=true
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,233 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,233 size=230x32 en=true
+AXStaticText | name=Background Service | value=Background Service | desc=text | id=wgex.settings.tab.service | pos=24,241 size=121x16 en=true
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,265 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,265 size=230x32 en=true
+AXStaticText | name=Log | value=Log | desc=text | id=wgex.settings.tab.diagnostics | pos=24,273 size=22x16 en=true
+AXRow | name=missing value | value=missing value | desc=outline row | id= | pos=8,297 size=250x32 en=missing value
+AXCell | name=missing value | value=missing value | desc=cell | id= | pos=18,297 size=230x32 en=true
+AXStaticText | name=About | value=About | desc=text | id=wgex.settings.tab.about | pos=24,305 size=36x16 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.sidebarImport | pos=24,670 size=81x16 en=true
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=0,30 size=1024x674 en=missing value
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=282,82 size=718x34 en=true
+AXStaticText | name=The background service is not approved yet. | value=The background service is not approved yet. | desc=text | id=wgex.main.serviceNotice | pos=287,91 size=269x16 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.openLoginItems | pos=800,87 size=194x24 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.action | pos=922,191 size=73x24 en=false
+AXButton | name=missing value | value=10.77.0.0/24 | desc=button | id=wgex.main.detail.routes | pos=286,319 size=710x16 en=true
+AXButton | name=missing value | value=Off | desc=button | id=wgex.main.detail.killSwitch | pos=286,487 size=710x16 en=true
+AXButton | name=missing value | value=Allowed | desc=button | id=wgex.main.detail.localNetwork | pos=286,515 size=710x16 en=true
+AXButton | name=missing value | value=Off | desc=button | id=wgex.main.detail.onDemand | pos=286,571 size=710x16 en=true
+AXButton | name=missing value | value=Never | desc=button | id=wgex.main.detail.startup | pos=286,599 size=710x16 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.editProfile | pos=278,715 size=58x24 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.export | pos=344,715 size=74x24 en=true
+AXButton | name=missing value | value=missing value | desc=button | id=wgex.main.deleteTunnel | pos=886,715 size=117x24 en=true
+AXToolbar | name=missing value | value=missing value | desc=toolbar | id= | pos=0,30 size=1024x52 en=missing value
+AXButton | name=missing value | value=missing value | desc=Hide Sidebar | id= | pos=211,30 size=47x52 en=true
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=65,49 size=14x14 en=missing value
+AXGroup | name=missing value | value=missing value | desc=group | id= | pos=65,49 size=14x14 en=missing value
+ax-walk: elements=76 truncated=0 errors=0

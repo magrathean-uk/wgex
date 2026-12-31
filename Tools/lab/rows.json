@@ -26,6 +26,7 @@
         "unprotected"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-02": {
@@ -47,6 +48,7 @@
       ],
       "gap": "Requires routable vmnet host IPv6 and peer IPv6; current peer wg0 is IPv4-only. Supply an approved dual-stack topology; no host interface changes by this tool. The second live run also requires the daemon fix for IPv6 ENETUNREACH when the underlay lacks an IPv6 default; dual-stack import alone is not acceptance.",
       "profile": "dual",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-03": {
@@ -68,6 +70,7 @@
       ],
       "gap": "Requires an owner-provided IPv6-only guest network and NAT64/DNS64 router; current shared vmnet is IPv4.",
       "profile": "dual",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-04": {
@@ -87,6 +90,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-05": {
@@ -106,6 +110,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-06": {
@@ -125,6 +130,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-07": {
@@ -144,6 +150,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-08": {
@@ -167,6 +174,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-09": {
@@ -187,6 +195,7 @@
         "ipv4"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.1-10": {
@@ -228,6 +237,7 @@
       ],
       "gap": "Requires controlled A/AAAA endpoint DNS and an IPv6 fixture; current lab profile is a numeric endpoint.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.2-01": {
@@ -246,6 +256,7 @@
       "action": "none",
       "gap": "Gap-declared, the maintainer's call (M1-10h): requires two routable guest adapters with distinct gateways; the Tart ready image has only en0 and the tool will not manufacture host interfaces. Closing it needs G to provide a second adapter in the lab topology or to waive the row.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.2-03": {
@@ -264,6 +275,7 @@
       "action": "none",
       "gap": "Gap-declared, the maintainer's call (M1-10h): requires an owner-controlled second DHCP gateway; a DHCP renewal on the existing network cannot prove a gateway change. Closing it needs G to provide that gateway in the lab topology or to waive the row.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.2-04": {
@@ -285,6 +297,7 @@
         "Down/up tests identity continuity; allocator-driven numeric index reuse remains a separate fixture"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.3-01": {
@@ -302,6 +315,7 @@
       "state": "protected",
       "action": "app-quit",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.3-02": {
@@ -319,6 +333,7 @@
       "state": "blocked",
       "action": "kill-app",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.3-03": {
@@ -336,6 +351,7 @@
       "state": "blocked",
       "action": "kill-no-app",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.3-07": {
@@ -357,6 +373,7 @@
       "state": "protected",
       "action": "update",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "update",
       "limitations": [
@@ -381,6 +398,7 @@
       "action": "none",
       "gap": "Requires a deterministic transaction barrier exposed by the daemon. No lab barrier/injection RPC exists; a random reboot cannot prove this row.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.3-09": {
@@ -399,6 +417,7 @@
       "state": "blocked",
       "action": "logout",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "logout",
       "limitations": [
@@ -427,6 +446,7 @@
       "state": "protected",
       "action": "login-silent",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "login-silent",
       "limitations": [
@@ -461,6 +481,7 @@
       "state": "blocked",
       "action": "captive",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "captive",
       "limitations": [
@@ -484,6 +505,7 @@
       "state": "protected",
       "action": "foreign-up",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.4-02": {
@@ -501,6 +523,7 @@
       "state": "protected",
       "action": "second-anchor",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.4-03": {
@@ -518,6 +541,7 @@
       "state": "protected",
       "action": "resolver",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.4-04": {
@@ -535,6 +559,7 @@
       "state": "protected",
       "action": "dns-edit",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "dns-edit"
     },
@@ -554,6 +579,7 @@
       "action": "none",
       "gap": "Requires guest Internet Sharing entitlement/GUI setup and a second adapter; current ready topology has neither.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.4-06": {
@@ -572,6 +598,7 @@
       "action": "none",
       "gap": "Deferred: hardware. Tart has no AirDrop/Continuity radio path.",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M5.4-07": {
@@ -589,6 +616,7 @@
       "state": "protected",
       "action": "pf-disable",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "pf-disable",
       "detectionWindow": {
@@ -610,6 +638,7 @@
       "state": "protected",
       "action": "second-anchor",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "RT-17": {
@@ -627,6 +656,7 @@
       "state": "protected",
       "action": "rt17",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "rt17",
       "limitations": [
@@ -650,6 +680,7 @@
       "state": "protected",
       "action": "rt21",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "rt21",
       "variants": [
@@ -679,6 +710,7 @@
       "state": "blocked",
       "action": "rt22",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "rt22"
     },
@@ -695,6 +727,7 @@
       "state": "blocked",
       "action": "term",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "CRASH-TOKEN": {
@@ -710,6 +743,7 @@
       "state": "blocked",
       "action": "token",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "token",
       "detectionWindow": {
@@ -730,6 +764,7 @@
       "state": "protected",
       "action": "pf-disable",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "pf-disable",
       "detectionWindow": {
@@ -755,6 +790,7 @@
       "state": "blocked",
       "action": "reboot",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "REBOOT-LOCKDOWN": {
@@ -806,6 +842,7 @@
       "state": "blocked",
       "action": "reboot",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {},
       "checks": "boot-secrets"
     },
@@ -868,6 +905,7 @@
         "protected"
       ],
       "profile": "full4",
+      "killSwitch": true,
       "variants": [
         {
           "name": "short",
@@ -902,6 +940,7 @@
       "action": "kill-app",
       "aliasOf": "M5.3-02",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "CRASH-KILL-NO-APP": {
@@ -920,6 +959,7 @@
       "action": "kill-no-app",
       "aliasOf": "M5.3-03",
       "profile": "full4",
+      "killSwitch": true,
       "dependencies": {}
     },
     "EN0-LOSS": {
@@ -946,6 +986,7 @@
         "protected"
       ],
       "profile": "default",
+      "killSwitch": true,
       "profiles": [
         "default",
         "full4"
@@ -979,6 +1020,7 @@
       "state": "protected",
       "action": "ondemand-eth",
       "profile": "full4",
+      "killSwitch": true,
       "connect": false,
       "lossSeconds": 20,
       "checks": "ondemand-eth",
@@ -1199,6 +1241,7 @@
       ],
       "action": "uninstall",
       "profile": "full4",
+      "killSwitch": true,
       "connect": false,
       "checks": "uninstall",
       "dependencies": {},
@@ -1234,6 +1277,7 @@
         "unprotected"
       ],
       "profile": "full4-name",
+      "killSwitch": true,
       "dependencies": {}
     },
     "M04-T13-NAME-FAIL": {

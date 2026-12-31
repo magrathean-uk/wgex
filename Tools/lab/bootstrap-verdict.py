@@ -5,7 +5,8 @@
 Input (stdin or a file): the key=value facts `tart/guest/bootstrap.sh facts` prints in the guest.
   loaded=1|0            launchd knows the daemon's label in the system domain
   pid=N                 the running daemon's process ID, empty when none
-  exe=PATH              that process's executable, empty when none
+  exe=PATH              that process's executable as the kernel names it, empty when none; when the kernel has no path (the
+                        file was deleted) the `ps` command name, which may be relative
   started=EPOCH         when that process started (guest clock, seconds)
   installed_exe=PATH    the daemon binary inside the installed bundle
   installed_at=EPOCH    when that file arrived in the guest (its change time: a copy makes a new file)
@@ -15,7 +16,9 @@ Input (stdin or a file): the key=value facts `tart/guest/bootstrap.sh facts` pri
 Output: one line, `daemon: ok ...` or `daemon: FAIL <reason>`; exit 0 only for ok. The reasons are fixed words the caller
 acts on (`not-loaded`, `not-running`, `wrong-executable`, `older-than-install`, `not-answering`); a fact that is missing or malformed is
 `facts-unreadable`, never a pass. A reused guest's daemon that has run since before the install is the old build even though
-its label, its executable path and its state all look right, so the start time is compared with the install."""
+its label and its state look right, so the start time is compared with the install. That comparison comes before the path one:
+such a daemon may show the installed path, a renamed one or only a relative name, and the caller restarts it only on
+`older-than-install`."""
 import re
 import sys
 
@@ -55,11 +58,11 @@ def judge(text):
         return "not-running", ""
     if not facts["pid"].isdigit() or not facts.get("exe") or not facts.get("started", "").isdigit():
         return "facts-unreadable", "malformed pid, exe or started"
-    if facts["exe"] != facts["installed_exe"]:
-        return "wrong-executable", f"running {facts['exe']}"
     started, installed = int(facts["started"]), int(facts["installed_at"])
     if started + SLACK < installed:
         return "older-than-install", f"started {installed - started} s before the install"
+    if facts["exe"] != facts["installed_exe"]:
+        return "wrong-executable", f"running {facts['exe']}"
     if facts["answer"] != "ok":
         return "not-answering", f"answer={facts['answer']}"
     return "ok", f"pid {facts['pid']} started {started - installed} s after the install, build {facts['build']}"
