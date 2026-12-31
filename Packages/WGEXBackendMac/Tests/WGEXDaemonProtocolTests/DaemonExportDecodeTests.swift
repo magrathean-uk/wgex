@@ -71,9 +71,12 @@
             return try WireCodec.decode(Reply.self, from: reply)
         }
 
-        /// The time of measurement is the one field that two dispatchers cannot agree on.
-        private func atOneTime(_ reply: Reply) -> Reply {
+        /// The time of measurement and the dispatcher's own ID are the fields that two dispatchers cannot agree on.
+        private func comparable(_ reply: Reply) -> Reply {
             switch reply {
+            case var .hello(hello):
+                hello.instanceID = profile
+                return .hello(hello)
             case var .status(status):
                 status.measuredAt = status.measuredAt.map { _ in .distantPast }
                 return .status(status)
@@ -94,7 +97,7 @@
                 let bytes = try Envelope(body: next).encoded()
                 let expected = try await direct(next, bytes, secrets: Data([7]), on: reference)
                 let actual = try await exported(next, bytes, secrets: Data([7]), on: subject.export)
-                #expect(atOneTime(actual) == atOneTime(expected), "\(next.kind)")
+                #expect(comparable(actual) == comparable(expected), "\(next.kind)")
                 #expect(subject.counter.count == index + 1, "\(next.kind)")
             }
         }
@@ -120,7 +123,7 @@
                 try await actual.append(exported(hello, bytes, secrets: Data(), on: subject.export))
             }
             #expect(expected.last == .error(.rateLimited))
-            #expect(actual == expected)
+            #expect(actual.map(comparable) == expected.map(comparable))
         }
     }
 #endif
