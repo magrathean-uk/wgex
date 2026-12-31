@@ -366,7 +366,7 @@ class TargetedWalkTests(unittest.TestCase):
 
     def test_label_targets_prefix_identifiers_and_post_scroll_lookups_keep_the_full_dump(self):
         runner, live = element.session(element.STARTUP)
-        live.click(LIVE.BOOT_STARTUP_LABEL, LIVE.BOOT_STARTUP_GROUP)
+        live.click(element.OPTION_LABEL, LIVE.BOOT_STARTUP_GROUP)
         self.assertEqual(element.gui(runner, "dump"), [["dump", "WGEX", "1"]])
         runner, live = element.session(element.OFFSCREEN, scroll=b"scroll=none\n")
         live.click_id(LOCKDOWN)

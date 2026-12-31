@@ -203,7 +203,8 @@ case "${1:?action required}" in
     ;;
   # LOGIN-SILENT (DEC-021). Window, Dock and menu bar state of the console session; counts and fixed words only.
   login-item-state)
-    # The profile's Connect at login choice (profile.macOptions.autoConnectAtLogin) and the app's Hide Dock icon preference.
+    # The profile's Connect at login choice (profile.macOptions.autoConnectAtLogin) and whether the app hides its Dock icon:
+    # the preference file holds the opposite, showDockIcon, which is off unless it reads true.
     id="${2:?profile UUID required}"
     [[ "$id" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]] || exit 1
     wanted="$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]')"
@@ -218,8 +219,8 @@ case "${1:?action required}" in
     dock="unset"
     prefs="$support/mac-preferences.json"
     if [[ -f "$prefs" && ! -L "$prefs" ]]; then
-      value="$(/usr/bin/plutil -extract hideDockIcon raw -o - "$prefs" 2>/dev/null)" || value=false
-      [[ "$value" == true ]] && dock=true || dock=false
+      value="$(/usr/bin/plutil -extract showDockIcon raw -o - "$prefs" 2>/dev/null)" || value=false
+      [[ "$value" == true ]] && dock=false || dock=true
     fi
     printf 'autoConnectAtLogin=%s\nhideDockIcon=%s\n' "$login" "$dock"
     ;;
@@ -280,13 +281,6 @@ APPLESCRIPT
     kind="$(sudo -n launchctl asuser "$uid" lsappinfo info -only ApplicationType WGEX 2>/dev/null | awk -F'"' '$2 == "ApplicationType" { print $4; exit }')" || kind=""
     [[ "$kind" =~ ^[A-Za-z]+$ ]] || kind="unknown"
     printf 'appType=%s\n' "$kind"
-    ;;
-  menu-open)
-    # Clicks the WGEX menu bar item (menu bar 2), which shows the menu's window with wgex.menu.openWindow.
-    [[ "$(id -un)" == "$lab_user" && "$(stat -f %Su /dev/console)" == "$lab_user" ]] || exit 1
-    uid="$(id -u)"
-    sudo -n launchctl asuser "$uid" osascript -e 'tell application "System Events" to tell process "WGEX" to click menu bar item 1 of menu bar 2' >/dev/null
-    printf 'menu=opened\n'
     ;;
   # ONDEMAND-ETH. Public evidence only: no key, document or SSID leaves the guest.
   od-policy)

@@ -126,6 +126,19 @@ guest_daemon_plist() {
 guest_process_age() {
   ps -p "$1" -o etime= 2>/dev/null | awk -F'[:-]' 'NF { n = NF; s = $n + 60 * $(n - 1); if (n > 2) s += 3600 * $(n - 2); if (n > 3) s += 86400 * $(n - 3); print s + 0 }'
 }
+# The absolute, symlink-resolved path of the executable of process $1, asked of the kernel (what proc_pidpath returns; no
+# privilege needed). `ps -o comm=` is not that: it shows argv[0], relative for a daemon launchd starts through BundleProgram.
+# Prints nothing and fails when the kernel gives no path (no such process, or its file has been deleted).
+guest_process_path() {
+  # proc_info (syscall 336): PROC_INFO_CALL_PIDINFO (2), PROC_PIDPATHINFO (11).
+  /usr/bin/perl -e '
+    my $buffer = "\0" x 4096;
+    exit 1 if syscall(336, 2, $ARGV[0] + 0, 11, 0, $buffer, 4096) == -1;
+    my $path = unpack("Z*", $buffer);
+    exit 1 unless length $path;
+    print "$path\n";
+  ' "$1" 2>/dev/null
+}
 # launchd's throttle for the daemon, read from the installed plist (60 s today, 10 s after a product change in flight; launchd's
 # own default, 10, when the key is absent). Never a number assumed here.
 guest_throttle_interval() {
@@ -168,7 +181,9 @@ guest_daemon_answer() {
   fi
 }
 # key=value facts for Tools/lab/bootstrap-verdict.py: the installed daemon binary and when it arrived, the loaded job and its
-# process, and a real request. $1 is the daemon label.
+# process, and a real request. exe= is the path the kernel gives; only when it gives none (an install deleted the old bundle
+# under a running daemon) is it the `ps -o comm=` text, which may be relative and is never joined to the installed bundle.
+# $1 is the daemon label.
 guest_daemon_facts() {
   local label="$1" app=/Applications/WGEX.app plist daemon info pid line age
   plist="$app/Contents/Library/LaunchDaemons/$label.plist"
@@ -185,7 +200,7 @@ guest_daemon_facts() {
     done <<<"$info"
     printf 'pid=%s\n' "$pid"
     if [[ -n "$pid" ]]; then
-      printf 'exe=%s\n' "$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+      printf 'exe=%s\n' "$(guest_process_path "$pid" || ps -p "$pid" -o comm= 2>/dev/null || true)"
       age="$(guest_process_age "$pid")"
       if [[ "$age" =~ ^[0-9]+$ ]]; then printf 'started=%s\n' "$(($(date +%s) - age))"; else echo started=; fi
     fi

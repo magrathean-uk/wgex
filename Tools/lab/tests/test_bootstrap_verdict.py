@@ -48,6 +48,17 @@ class DaemonVerdictTests(unittest.TestCase):
         self.assertEqual(V.judge(facts(pid="", exe=None, started=None))[0], "not-running")
         self.assertEqual(V.judge(facts(exe="/tmp/other/WGEXDaemon"))[0], "wrong-executable")
 
+    def test_an_old_daemon_is_older_than_the_install_whatever_path_it_shows(self):
+        # An install renames or deletes the bundle under a running daemon; only this word makes clean-guest.sh restart it.
+        for exe in ("/Applications/WGEX.old.app/Contents/MacOS/WGEXDaemon", "Contents/MacOS/WGEXDaemon"):
+            with self.subTest(exe=exe):
+                self.assertEqual(V.judge(facts(exe=exe, started="400"))[0], "older-than-install")
+
+    def test_a_new_daemon_with_any_other_path_is_the_wrong_executable(self):
+        for exe in ("Contents/MacOS/WGEXDaemon", "/tmp/other/WGEX.app/Contents/MacOS/WGEXDaemon"):
+            with self.subTest(exe=exe):
+                self.assertEqual(V.judge(facts(exe=exe)), ("wrong-executable", f"running {exe}"))
+
     def test_a_fact_that_is_missing_or_malformed_is_never_a_pass(self):
         for text in ("", "loaded=1\n", facts(installed_at=None), facts(installed_at="soon"), facts(build="x"), facts(loaded="maybe"),
                      facts(started=""), facts(started="yesterday"), facts(pid="abc"), facts(exe="")):
