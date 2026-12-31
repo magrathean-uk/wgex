@@ -41,7 +41,7 @@ public protocol DaemonRouteProgramming: Sendable {
     /// Removes only the journalled underlay canary route, preserving tunnel routes.
     func removeCanaryRoute(of generation: Generation) async throws(DaemonFailure)
     /// Removes only the listed journalled routes of the generation, keeping the rest: tunnel routes (an exclusion re-carve,
-    /// DEC-087) and the scoped IPv6 halves. The canary and its IPv4 halves go only together (`removeCanaryRoute`).
+    /// DEC-087), the scoped IPv6 halves and the local route. The canary and its IPv4 halves go only together (`removeCanaryRoute`).
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure)
     /// Reports currently observed owned routes.
     func ownedRoutes() async -> [RouteSpec]
@@ -124,9 +124,10 @@ public actor RouteTable: OwnedRouteInspecting {
                 do { try await installRoute(route, resource: resource, journalled: journalled) }
                 catch {
                     let reported = Self.reported(error, route: route, canary: resource.canaryRoute)
-                    // The local route is an addition and never fails an install: the controller sees that it is absent and
-                    // takes it out of the record (`TunnelController.reconcileLocalRoute`).
-                    guard route == resource.canaryRoute?.localRoute, !(error is CancellationError) else { throw reported }
+                    // The local route is an addition and never fails an install of other routes. Installed alone it reports why,
+                    // and the controller takes it out of the record (`TunnelController.reconcileLocalRoute`).
+                    guard route == resource.canaryRoute?.localRoute, routes.count > 1, !(error is CancellationError)
+                    else { throw reported }
                 }
             }
         } catch let error as DaemonFailure where error.isPortFailure { throw error }

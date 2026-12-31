@@ -184,51 +184,11 @@ private struct LocalRouteTests {
         #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
         #expect(stack.journal.snapshot().schemaVersion == 2)
         #expect(Self.scoped(stack) == Self.halves)
-        // Another route change tries again, stays active and says nothing more.
+        // Another route change tries again, stays active and says nothing more. The system's own route is nothing to report.
         try await stack.controller.networkChanged(trigger: .route)
-        #expect(try await Self.lines(stack).count == 1)
+        #expect(try await Self.lines(stack).count == (systemHolds ? 0 : 1))
         try await Self.stop(stack)
         #expect(stack.model.entries.filter { $0.scope == 4 }.count == (systemHolds ? 1 : 0))
-    }
-
-    enum Sign: CaseIterable { case routeChange, samePath, periodicCheck }
-
-    /// The kernel removes the route when the interface goes down, and the record has not changed.
-    @Test(arguments: Sign.allCases)
-    func `a local route the kernel removed is added again`(sign: Sign) async throws {
-        let stack = try await Self.stack()
-        let generation = try await Self.started(stack)
-        let record = stack.journal.snapshot().resources
-        try stack.model.drop(Self.network)
-        try Self.seedSystemRoute(stack)
-        #expect(Self.scoped(stack) == Self.halves)
-        switch sign {
-        case .routeChange: try await stack.controller.networkChanged(trigger: .route)
-        case .samePath: try await stack.controller.pathChanged(Self.underlay(), satisfied: true)
-        case .periodicCheck:
-            stack.host.clock.advance(.seconds(60))
-            try await stack.controller.tick()
-        }
-        #expect(Self.scoped(stack) == Self.halves.union([Self.ours]))
-        #expect(stack.journal.snapshot().resources.first?.canaryRoute == record.first?.canaryRoute)
-        #expect(await stack.controller.status.phase == .active(generation))
-        try await Self.stop(stack)
-    }
-
-    /// Closing a sign-in window installs the whole record before the local route is looked at again.
-    @Test
-    func `a local route refused when a sign-in window closes does not fail the close`() async throws {
-        let stack = try await Self.stack()
-        let generation = try await Self.started(stack)
-        try await stack.controller.openCaptiveWindow(seconds: 30, connectionUID: ControllerHarness.uid)
-        #expect(stack.model.owned.isEmpty)
-        try stack.model.failAdds(of: Self.network, error: ENETUNREACH, scoped: true)
-        try await stack.controller.closeCaptiveWindow()
-        #expect(await stack.controller.status.phase == .active(generation))
-        #expect(Self.scoped(stack) == Self.halves)
-        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
-        #expect(try await Self.lines(stack).count == 1)
-        try await Self.stop(stack)
     }
 
     @Test
@@ -256,6 +216,112 @@ private struct LocalRouteTests {
         #expect(stack.model.owned.allSatisfy { Self.key($0) != Self.system })
         #expect(await stack.controller.status.phase != .idle)
         #expect(stack.journal.snapshot().generation == generation)
+        try await Self.stop(stack)
+    }
+}
+
+/// Every step that puts the local route back, or takes a refused one out of the record.
+extension LocalRouteTests {
+    private enum Sign: CaseIterable { case routeChange, samePath, periodicCheck, handshake }
+
+    /// Sleeps long enough that the wake asks every server again, so the tunnel is reasserting.
+    private static func wake(_ stack: ModelStack) async throws {
+        try await stack.controller.powerChanged(.sleep)
+        stack.host.clock.advance(.seconds(6))
+        try await stack.controller.powerChanged(.wake)
+    }
+
+    /// The kernel removes the route when the interface goes down, and the record has not changed.
+    @Test(arguments: Sign.allCases)
+    private func `a local route the kernel removed is added again`(sign: Sign) async throws {
+        let stack = try await Self.stack()
+        let generation = try await Self.started(stack)
+        let record = stack.journal.snapshot().resources
+        if sign == .handshake {
+            try await Self.wake(stack)
+            #expect(await stack.controller.status.phase == .reasserting(generation, reason: .wake))
+        }
+        try stack.model.drop(Self.network)
+        try Self.seedSystemRoute(stack)
+        #expect(Self.scoped(stack) == Self.halves)
+        switch sign {
+        case .routeChange: try await stack.controller.networkChanged(trigger: .route)
+        case .samePath: try await stack.controller.pathChanged(Self.underlay(), satisfied: true)
+        case .periodicCheck:
+            stack.host.clock.advance(.seconds(60))
+            try await stack.controller.tick()
+        case .handshake: await stack.host.handshake(generation, on: stack.controller)
+        }
+        #expect(Self.scoped(stack) == Self.halves.union([Self.ours]))
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute == record.first?.canaryRoute)
+        #expect(await stack.controller.status.phase == .active(generation))
+        try await Self.stop(stack)
+    }
+
+    private enum Repair: CaseIterable { case routeChange, wake }
+
+    /// The install that follows would add the recorded route or swallow its refusal: only the step before it can take a
+    /// route the system now refuses out of the record, which the check after it needs.
+    @Test(arguments: Repair.allCases)
+    private func `a local route the kernel removed and now refuses leaves the record`(repair: Repair) async throws {
+        let stack = try await Self.stack()
+        let generation = try await Self.started(stack)
+        try stack.model.drop(Self.network)
+        try Self.seedSystemRoute(stack)
+        try stack.model.failAdds(of: Self.network, error: ENETUNREACH, scoped: true)
+        switch repair {
+        case .routeChange: try await stack.controller.networkChanged(trigger: .route)
+        case .wake: try await Self.wake(stack)
+        }
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
+        let phase: TunnelPhase = repair == .wake ? .reasserting(generation, reason: .wake) : .active(generation)
+        #expect(await stack.controller.status.phase == phase)
+        #expect(try await Self.lines(stack).count == 1)
+        try await Self.stop(stack)
+    }
+
+    /// The server is looked up again after a network change, and that lookup needs the router: the route for the new network
+    /// is in place before it, and stays when the lookup fails.
+    @Test
+    private func `a network change brings the local route up to date before the server is looked up`() async throws {
+        let stack = try await Self.stack()
+        // No handshake: the change has to look the server up again, and no earlier answer is remembered.
+        _ = try await stack.start()
+        stack.host.trace.fail(at: "resolver.resolve", repeating: true)
+        await #expect(throws: (any Error).self) {
+            try await stack.controller.pathChanged(Self.underlay(lan: ["192.0.2.128/25"]), satisfied: true)
+        }
+        #expect(Self.scoped(stack) == Self.halves.union(["192.0.2.128/25@4"]))
+        stack.host.trace.fail(at: nil)
+        try await Self.stop(stack)
+    }
+
+    /// A server that moves under the tunnel's own ranges brings the halves, and with them the local route.
+    @Test
+    private func `a tunnel that gains the halves at an endpoint refresh gains its local route`() async throws {
+        let stack = try await Self.stack(allowedIPs: ["10.77.0.0/24", "203.0.113.0/24"])
+        let generation = try await stack.start()
+        #expect(Self.scoped(stack) == ["192.0.2.1/host@4"])
+        await stack.host.ports.setAnswers(["203.0.113.7"])
+        try await stack.controller.refreshEndpoints(generation: generation)
+        #expect(Self.scoped(stack) == Self.halves.union([Self.ours]))
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == "192.0.2.0/24")
+        try await Self.stop(stack)
+    }
+
+    /// Closing a sign-in window installs the whole record before the local route is looked at again.
+    @Test
+    private func `a local route refused when a sign-in window closes does not fail the close`() async throws {
+        let stack = try await Self.stack()
+        let generation = try await Self.started(stack)
+        try await stack.controller.openCaptiveWindow(seconds: 30, connectionUID: ControllerHarness.uid)
+        #expect(stack.model.owned.isEmpty)
+        try stack.model.failAdds(of: Self.network, error: ENETUNREACH, scoped: true)
+        try await stack.controller.closeCaptiveWindow()
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(Self.scoped(stack) == Self.halves)
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.localNetwork == nil)
+        #expect(try await Self.lines(stack).count == 1)
         try await Self.stop(stack)
     }
 }

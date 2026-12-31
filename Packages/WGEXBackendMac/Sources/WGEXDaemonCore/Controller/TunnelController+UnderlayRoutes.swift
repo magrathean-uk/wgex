@@ -69,7 +69,8 @@ package extension TunnelController {
     /// Brings the scoped link-level route for the local network (`OwnedCanaryRoute.localRoute`) to what the underlay needs,
     /// and adds it again when it is gone although the record holds it: the kernel removes it when the interface goes down.
     /// It is an addition like the IPv6 halves: when the system does not take it, or holds its own scoped route there, the
-    /// record drops it, the tunnel log says so once and the tunnel goes on.
+    /// record drops it and the tunnel goes on. A refusal is said once in the tunnel log; the system's own route does the
+    /// same job, so nothing is said about it.
     func reconcileLocalRoute(generation: Generation) async throws {
         guard journal.snapshot().captiveWindow == nil, let canary = resource(generation).canaryRoute else { return }
         let network = underlay.v4 == canary.identity.interfaceIndex
@@ -99,10 +100,10 @@ package extension TunnelController {
             try recordUnderlayRoutes(next.withLocalNetwork(nil), generation: generation)
             // Every route change tries again; the log says it once for each tunnel and network.
             let refused = "\(generation.rawValue) \(next.localNetwork ?? "")"
-            if refusedLocalNetwork != refused, let profileID = intended?.profileID {
+            if error as? DaemonFailure != .foreignRoute, refusedLocalNetwork != refused, let profileID = intended?.profileID {
                 tunnelLog(profileID, "The route to the local network was not added; the tunnel may stop if the router is forgotten")
+                refusedLocalNetwork = refused
             }
-            refusedLocalNetwork = refused
         }
         try check(generation)
     }

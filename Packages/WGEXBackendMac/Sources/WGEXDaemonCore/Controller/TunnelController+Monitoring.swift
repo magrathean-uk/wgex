@@ -481,6 +481,8 @@ extension TunnelController {
                         .connected(interfaceName: identity.name, endpoints: controller.endpointAddresses),
                         generation: epoch,
                     )
+                    // The check below needs every recorded route, and the kernel may have just dropped the local one.
+                    try await controller.reconcileLocalRoute(generation: epoch)
                     try await controller.verifyOffActor(ProtectionExpectation(
                         resources: controller.resource(epoch), policy: controller.journal.snapshot().pfPolicy, engine: engine,
                     ))
